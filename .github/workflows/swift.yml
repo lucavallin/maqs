@@ -40,12 +40,35 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - name: MapLibre is imported only by MaqsUI and its test target
+      - name: MapLibre is imported only by MaqsUI's map layer and its test target
         run: |
           # MaqsUITests draws maps in the package's test bundle, so it imports MapLibre too; nothing else may.
-          if grep -rl --include='*.swift' -E '^\s*(@_exported\s+)?import\s+MapLibre' Sources Tests Examples 2>/dev/null | grep -v -E '^(Sources/MaqsUI|Tests/MaqsUITests)/'; then
+          # Any spelling of the import counts (access level, attributes, import kind). Inside MaqsUI only the
+          # map view layer under Map/ imports it, and no public declaration names an MLN type (ADR 0017).
+          # .claude/hooks/guard-edit.py checks edits with the same patterns; test_claude_hooks.py keeps them equal.
+          import_re='^\s*(@\w+\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+(\w+\s+)?MapLibre\b'
+          if grep -rlE --include='*.swift' "$import_re" Sources Tests Examples 2>/dev/null | grep -v -E '^(Sources/MaqsUI|Tests/MaqsUITests)/'; then
             echo 'import MapLibre outside Sources/MaqsUI and Tests/MaqsUITests' >&2; exit 1
           fi
+          if grep -rlE --include='*.swift' "$import_re" Sources/MaqsUI | grep -E '^Sources/MaqsUI/((Style|Content|Gateway|Attribution|Public)/|Map/(MaqsMap|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)'; then
+            echo 'inside MaqsUI only the map view layer under Map/ imports MapLibre' >&2; exit 1
+          fi
+          if grep -rnE --include='*.swift' '^\s*public\b.*\bMLN[A-Z]' Sources/MaqsUI; then
+            echo 'a public MaqsUI declaration names a MapLibre type' >&2; exit 1
+          fi
+      - name: SwiftUI code is MV, with no ViewModels or Combine-era observation
+        run: |
+          # Views read @Observable models through @State, @Environment, @Bindable or a plain property (CLAUDE.md).
+          if grep -rnE --include='*.swift' '\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject)\b|@Published\b|\.environmentObject\(|\b[A-Za-z]*(ViewModel|VM)\b' Sources Tests Examples; then
+            echo 'a ViewModel or Combine-era observation' >&2; exit 1
+          fi
+          if git ls-files | grep -E '(ViewModel|VM)\.swift$'; then
+            echo 'a Swift file named like a ViewModel' >&2; exit 1
+          fi
+      # The PreToolUse edit guard sees only Claude's file-tool edits; this scan holds Bash and human edits to
+      # the same block-level checks (standard-library Python, under a second on the whole tree).
+      - name: The edit guard's checks hold for the whole tree
+        run: python3 .claude/hooks/guard-edit.py --scan
       - name: Bundled sources.json matches config/sources.json
         run: cmp config/sources.json Sources/MaqsCore/Resources/sources.json
       - name: MaqsTerrain and MaqsCore carry the same version

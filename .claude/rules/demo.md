@@ -1,0 +1,21 @@
+---
+paths:
+  - "Examples/MaqsDemo/**"
+---
+
+# The demo app
+
+The minimal SwiftUI app in `Examples/MaqsDemo`.
+
+## Rules
+
+- `Examples/MaqsDemo` is a minimal SwiftUI app to eyeball everything (`MaqsDemo.xcodeproj` with a shared scheme, its own `Package.resolved`, sources in the synchronized folder `MaqsDemo/`); not a product, no tests, CI only builds it. It is the only consumer in this repository and deliberately boring; it never names or imitates an app.
+- Never hand-edit `project.pbxproj`, entitlements or Info.plist capability keys (edits to them ask first): change build settings in Xcode's editor. After the root `Package.resolved` changes, run the skill `/resolve-demo-packages`.
+- Before a package release, check by hand (steps in the README): the online map, downloading `friuli-venezia-giulia` (the `test` region is never published, ADR 0017), the airplane-mode map, trail search, places along a bearing, the elevation profile.
+
+## Traps
+
+- **Xcode has no `INFOPLIST_KEY_UIApplicationSupportsMultipleScenes`**, and a generated scene manifest always allows several scenes. The demo turns `INFOPLIST_KEY_UIApplicationSceneManifest_Generation` off and supplies the manifest in `Examples/MaqsDemo/MaqsDemo-Info.plist`, kept outside the synchronized folder so it is not also copied as a resource.
+- **A `-key NO` launch argument reaches `UserDefaults` as the string `"NO"`**: `object(forKey:) as? Bool` is nil and `bool(forKey:)` is false. The demo's `-onlineTiles NO` relies on `bool(forKey:)`.
+- **UIKit's background-session completion handler is not `@Sendable`**, but `Maqs.handleEventsForBackgroundURLSession` takes an `@Sendable` one, so a Swift 6 app forwards it through a `nonisolated(unsafe)` capture, as the demo's `AppDelegate` does.
+- **A `GeometryReader` that ignores the safe area reports zero `safeAreaInsets`.** To give `MaqsMap.contentInsets` the bars, read them in a reader that keeps to the safe area and let only the map view ignore it.

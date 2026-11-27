@@ -7,13 +7,14 @@ import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ALL_WORKFLOWS = ["pipeline.yml", "build-maps.yml", "swift.yml", "claude-config.yml"]
 
 
 def load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("name", ["pipeline.yml", "build-maps.yml", "swift.yml"])
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_every_action_is_pinned(name):
     doc = load(name)
     uses = [s["uses"] for job in doc["jobs"].values() for s in job["steps"] if "uses" in s]
@@ -80,6 +81,14 @@ def test_build_maps_checkouts_do_not_persist_credentials():
     assert len(checkouts) == 3
     for step in checkouts:
         assert step["with"]["persist-credentials"] is False
+
+
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_checkouts_do_not_persist_credentials(name):
+    for job in load(name)["jobs"].values():
+        for step in job["steps"]:
+            if step.get("uses", "").startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False, name
 
 
 def test_build_maps_run_bodies_take_matrix_values_through_env():
@@ -229,7 +238,7 @@ def test_gh_release_create_is_off_latest_and_targets_the_built_commit():
     assert "--latest=false" in line and '--target "$GITHUB_SHA"' in line
 
 
-@pytest.mark.parametrize("name", ["pipeline.yml", "build-maps.yml"])
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_run_bodies_take_no_expressions(name):
     for job in load(name)["jobs"].values():
         for step in job["steps"]:
@@ -248,6 +257,64 @@ def test_pipeline_workflow_runs_when_swift_workflow_changes():
     on_key = True if True in doc else "on"
     for event in ("push", "pull_request"):
         assert ".github/workflows/swift.yml" in doc[on_key][event]["paths"], event
+
+
+CLAUDE_CONFIG_PATHS = {".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json"}
+
+
+def test_pipeline_workflow_runs_when_claude_config_workflow_changes():
+    doc = load("pipeline.yml")
+    on_key = True if True in doc else "on"
+    for event in ("push", "pull_request"):
+        assert ".github/workflows/claude-config.yml" in doc[on_key][event]["paths"], event
+
+
+def test_claude_config_changes_do_not_start_the_smoke_build():
+    # The smoke job makes Geofabrik and VersaTiles requests; the Claude Code files need neither.
+    doc = load("pipeline.yml")
+    on_key = True if True in doc else "on"
+    for event in ("push", "pull_request"):
+        assert not CLAUDE_CONFIG_PATHS & set(doc[on_key][event]["paths"]), event
+
+
+def test_claude_config_workflow_runs_the_config_tests_when_those_files_change():
+    doc = load("claude-config.yml")
+    on_key = True if True in doc else "on"
+    for event in ("push", "pull_request"):
+        assert CLAUDE_CONFIG_PATHS | {".github/workflows/claude-config.yml"} <= set(
+            doc[on_key][event]["paths"]
+        ), event
+    assert doc["permissions"] == {"contents": "read"}
+    assert [s["run"] for job in doc["jobs"].values() for s in job["steps"] if "run" in s] == [
+        "uv sync --frozen",
+        "uv run pytest -q tests/test_claude_config.py tests/test_claude_hooks.py",
+    ]
+
+
+def test_swift_guards_run_the_edit_guard_scan():
+    # Bash and human edits never meet the PreToolUse hook; the scan applies its block checks.
+    steps = load("swift.yml")["jobs"]["guards"]["steps"]
+    assert {
+        "name": "The edit guard's checks hold for the whole tree",
+        "run": "python3 .claude/hooks/guard-edit.py --scan",
+    } in steps
+
+
+def test_swift_guards_check_maplibre_imports_and_mv():
+    # The patterns themselves are compared with .claude/hooks/guard-edit.py in test_claude_hooks.py.
+    steps = {
+        s.get("name"): s["run"] for s in load("swift.yml")["jobs"]["guards"]["steps"] if "run" in s
+    }
+    maplibre = steps["MapLibre is imported only by MaqsUI's map layer and its test target"]
+    assert (
+        "Sources Tests Examples" in maplibre
+        and "Sources/MaqsUI |" in maplibre
+        and "MLN[A-Z]" in maplibre
+    )
+    mv = steps["SwiftUI code is MV, with no ViewModels or Combine-era observation"]
+    assert (
+        "Sources Tests Examples" in mv and "git ls-files | grep -E '(ViewModel|VM)\\.swift$'" in mv
+    )
 
 
 def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():

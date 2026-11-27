@@ -19,6 +19,10 @@ build-backend = "hatchling.build"
 packages = ["src/maqs"]
 
 [tool.pytest.ini_options]
+# strict turns on strict_config, strict_markers, strict_parametrization_ids and strict_xfail (pytest 9.0+).
+minversion = "9.0"
+strict = true
+addopts = ["-p", "no:legacypath"]
 testpaths = ["tests"]
 markers = ["network: builds against live sources; skipped unless --run-network"]
 
@@ -27,4 +31,5 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "PTH"]
+# TD003: a task comment carries an issue link.
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "TD003"]

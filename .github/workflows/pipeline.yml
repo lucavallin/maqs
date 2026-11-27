@@ -3,10 +3,12 @@ name: pipeline
 on:
   push:
     branches: [main]
-    # build-maps.yml and swift.yml are listed because tests/test_workflows.py checks them.
-    paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml"]
+    # build-maps.yml, swift.yml and claude-config.yml are listed because tests/test_workflows.py checks them.
+    # The Claude Code files are not: claude-config.yml runs their tests without the smoke job's Geofabrik and
+    # VersaTiles requests.
+    paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml", ".github/workflows/claude-config.yml"]
   pull_request:
-    paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml"]
+    paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml", ".github/workflows/claude-config.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +26,7 @@ jobs:
     defaults: { run: { working-directory: pipeline } }
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with: { enable-cache: true }
       - run: uv sync --frozen
@@ -40,6 +43,7 @@ jobs:
       TOOLS_KEY: versatiles-5.16.0-pmtiles-1.31.2-osmium-1.19.1-tippecanoe-2.79.0
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with: { enable-cache: true }
       - name: Cache tool binaries

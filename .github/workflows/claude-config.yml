@@ -1,0 +1,33 @@
+name: claude-config
+
+# The Claude Code configuration's own tests: settings, hooks, rules, skills, agents and CLAUDE.md.
+# They run here rather than in pipeline.yml so that a change to these files never starts the smoke
+# job, which builds the test region against Geofabrik and VersaTiles. pipeline.yml still runs them
+# with the rest of pytest.
+on:
+  push:
+    branches: [main]
+    paths: [".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json", ".github/workflows/claude-config.yml"]
+  pull_request:
+    paths: [".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json", ".github/workflows/claude-config.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-config-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  config:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults: { run: { working-directory: pipeline } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with: { enable-cache: true }
+      - run: uv sync --frozen
+      - run: uv run pytest -q tests/test_claude_config.py tests/test_claude_hooks.py
