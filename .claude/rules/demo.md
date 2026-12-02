@@ -10,7 +10,7 @@ The minimal SwiftUI app in `Examples/MaqsDemo`.
 ## Rules
 
 - `Examples/MaqsDemo` is a minimal SwiftUI app to eyeball everything (`MaqsDemo.xcodeproj` with a shared scheme, its own `Package.resolved`, sources in the synchronized folder `MaqsDemo/`); not a product, no tests, CI only builds it. It is the only consumer in this repository and deliberately boring; it never names or imitates an app.
-- Never hand-edit `project.pbxproj`, entitlements or Info.plist capability keys (edits to them ask first): change build settings in Xcode's editor. After the root `Package.resolved` changes, run the skill `/resolve-demo-packages`.
+- Never hand-edit `project.pbxproj`, entitlements or Info.plist capability keys: change build settings in Xcode's editor. After the root `Package.resolved` changes, run the skill `/resolve-demo-packages`.
 - Before a package release, check by hand (steps in the README): the online map, downloading `friuli-venezia-giulia` (the `test` region is never published, ADR 0017), the airplane-mode map, trail search, places along a bearing, the elevation profile.
 
 ## Traps

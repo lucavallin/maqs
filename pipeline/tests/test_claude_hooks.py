@@ -203,12 +203,10 @@ def test_guard_warns_without_blocking(project):
     assert "W04" in context["additionalContext"]
 
 
-def test_guard_asks_before_production_and_project_files(project):
+def test_guard_never_asks_for_permission(project):
     result = guard(project, "Write", "config/sources.json", content="{}\n")
     assert result.returncode == 0
-    output = json.loads(result.stdout)["hookSpecificOutput"]
-    assert output["permissionDecision"] == "ask"
-    assert output["permissionDecisionReason"].startswith("A01 config/sources.json")
+    assert "permissionDecision" not in result.stdout
 
 
 def test_guard_ignores_other_tools(project):

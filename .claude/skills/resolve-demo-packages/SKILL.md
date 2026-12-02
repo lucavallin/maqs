@@ -6,13 +6,13 @@ description: Re-resolve the demo app's Package.resolved after the root Package.r
 
 The demo (`Examples/MaqsDemo/MaqsDemo.xcodeproj`) has its own `Package.resolved`, which Xcode writes and which must pin the same MapLibre revision as the root `Package.resolved`. Resolving keeps the pins a file already has, so the file is deleted first. Both files are generated: never edit either by hand.
 
-1. Confirm the root `Package.resolved` changed only through `swift package resolve` or `swift package update` (the latter asks first).
+1. Confirm the root `Package.resolved` changed only through `swift package resolve` or `swift package update`.
 2. Delete the demo's file and resolve again:
    ```sh
    rm Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
    xcodebuild -resolvePackageDependencies -project Examples/MaqsDemo/MaqsDemo.xcodeproj
    ```
-   If the `rm` is refused (an Edit deny rule protects that file; whether it also stops `rm` is unverified), ask the maintainer to run these two commands.
+   If the `rm` is refused, ask the maintainer to run these two commands.
 3. Compare the two pins; both lines must be equal:
    ```sh
    for f in Package.resolved Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved; do

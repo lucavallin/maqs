@@ -5,9 +5,8 @@ Claude Code runs this before every Edit or Write (.claude/settings.json) and sen
 JSON on stdin. The guard simulates the edit, counts each check's matches before and after, and acts
 only on an increase, so code that already exists never blocks an edit. A block exits 2 with the
 reasons on stderr; a warning exits 0 with `additionalContext` for Claude. A generated file is
-refused whatever the edit, and a production or project file asks first, as the settings' deny and
-ask rules do. The guard never returns an allow decision and never rewrites the tool input: it only
-adds checks. Edits made through Bash, and human edits, are not seen here; `--scan` covers them in CI.
+refused whatever the edit. The guard never asks for permission, never returns an allow decision and
+never rewrites the tool input: it only adds checks. Edits made through Bash, and human edits, are not seen here; `--scan` covers them in CI.
 
 `guard-edit.py --scan [ROOT]` reports block-level matches in the files under ROOT (default: the
 repository) and exits 1 if there are any. swift.yml's guards job runs it, and so does
@@ -72,17 +71,12 @@ SECRET_PATTERNS = [
 SECRET = re.compile("|".join(SECRET_PATTERNS))
 SIDE_EFFECT = re.compile(r"gh workflow run|gh release (?:create|upload|delete|edit)|git push|git tag")
 
-# The same paths as the Edit deny and ask rules in .claude/settings.json. Those rules anchor at the
-# session's primary working directory; these anchor at the repository root, wherever a session runs.
+# Generated files, anchored at the repository root wherever a session runs.
 GENERATED = re.compile(
     r"^(?:Package\.resolved|pipeline/uv\.lock"
     r"|Examples/MaqsDemo/MaqsDemo\.xcodeproj/project\.xcworkspace/xcshareddata/swiftpm/Package\.resolved"
     r"|Sources/MaqsCore/Resources/sources\.json|Sources/MaqsUI/MapAssets/(?:glyphs|sprite|styles)/.*"
     r"|Tests/MaqsTestSupport/Fixtures/.*|dist/.*|\.cache/.*)$")
-ASK_FIRST = re.compile(
-    r"^(?:config/sources\.json|\.github/workflows/build-maps\.yml"
-    r"|Examples/MaqsDemo/MaqsDemo\.xcodeproj/project\.pbxproj|Examples/MaqsDemo/MaqsDemo-Info\.plist)$"
-    r"|\.entitlements$")
 GENERATED_MESSAGE = "N01 a generated file; regenerate it with its command or script (CLAUDE.md, Generated files)"
 
 
@@ -339,11 +333,6 @@ def hook() -> int:
     output = {"hookEventName": "PreToolUse"}
     if warns:
         output["additionalContext"] = f"guard-edit warnings for {rel}: " + "; ".join(warns)
-    if ASK_FIRST.search(rel):
-        output["permissionDecision"] = "ask"
-        output["permissionDecisionReason"] = (f"A01 {rel} is production or project configuration: shipped apps "
-                                              "read it, it publishes data, or Xcode owns it; approve the edit "
-                                              "deliberately (CLAUDE.md)")
     if len(output) > 1:
         print(json.dumps({"hookSpecificOutput": output}))
     return 0

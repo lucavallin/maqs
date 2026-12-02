@@ -106,79 +106,26 @@ def test_bash_allow_rules_name_the_subcommand_and_end_in_a_spaced_wildcard():
             assert re.fullmatch(r"Bash\([^*]+ \*\)|Bash\([^*]+\)", rule), rule
 
 
-def test_generated_files_are_denied_to_the_edit_tools():
-    expected = {
-        "Edit(/Package.resolved)",
-        "Edit(/pipeline/uv.lock)",
-        "Edit(/Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)",
-        "Edit(/Sources/MaqsCore/Resources/sources.json)",
-        "Edit(/Sources/MaqsUI/MapAssets/glyphs/**)",
-        "Edit(/Sources/MaqsUI/MapAssets/sprite/**)",
-        "Edit(/Sources/MaqsUI/MapAssets/styles/**)",
-        "Edit(/Tests/MaqsTestSupport/Fixtures/**)",
-        "Edit(/dist/**)",
-        "Edit(/.cache/**)",
-    }
-    assert expected <= set(PERMISSIONS["deny"])
-    assert not any("LICENSES.md" in rule for rule in PERMISSIONS["deny"])
-
-
-def test_publishing_and_force_pushes_are_denied():
-    expected = {
-        "Bash(gh release create*)",
-        "Bash(gh release upload*)",
-        "Bash(gh release delete*)",
-        "Bash(gh release edit*)",
-        "Bash(git push --force*)",
-        "Bash(git push -f*)",
-        "Bash(git push * --force*)",
-        "Bash(git push * -f*)",
-    }
-    assert expected <= set(PERMISSIONS["deny"])
-
-
-def test_production_files_dispatches_and_dependency_changes_ask_first():
-    expected = {
-        "Bash(git push*)",
-        "Bash(git tag *)",
-        "Bash(gh pr merge *)",
-        "Bash(gh workflow run *)",
-        "Bash(gh run rerun *)",
-        "Bash(gh run cancel *)",
-        "Bash(gh api*-X*)",
-        "Bash(gh api*--method*)",
-        "Bash(uv lock --upgrade*)",
-        "Bash(uv lock -U*)",
-        "Bash(uv lock -P*)",
-        "Bash(uv sync --upgrade*)",
-        "Bash(uv sync -U*)",
-        "Bash(uv sync -P*)",
-        "Bash(uv add *)",
-        "Bash(uv remove *)",
-        "Bash(swift package update *)",
-        "Bash(uv run *--run-network*)",
-        "Edit(/config/sources.json)",
-        "Edit(/.github/workflows/build-maps.yml)",
-        "Edit(/Examples/MaqsDemo/MaqsDemo.xcodeproj/project.pbxproj)",
-        "Edit(/Examples/MaqsDemo/MaqsDemo-Info.plist)",
-        "Edit(**/*.entitlements)",
-    }
-    assert expected <= set(PERMISSIONS["ask"])
-    # The lock and sync forms that keep the pins are the only ones allowed without asking.
-    assert {r for r in PERMISSIONS["allow"] if r.startswith(("Bash(uv lock", "Bash(uv sync"))} == {
-        "Bash(uv lock)",
-        "Bash(uv lock --check)",
-        "Bash(uv sync)",
-        "Bash(uv sync --frozen)",
-    }
-
-
 def test_secret_files_are_unreadable():
-    assert {"Read(./.env)", "Read(./.env.*)", "Read(**/*.p8)"} <= set(PERMISSIONS["deny"])
+    assert {
+        "Read(~/.appstoreconnect/**)",
+        "Read(**/*.p8)",
+        "Read(**/*.p12)",
+        "Read(**/*.mobileprovision)",
+        "Read(./.env)",
+        "Read(./.env.*)",
+    } <= set(PERMISSIONS["deny"])
 
 
-def test_bypass_mode_is_off_and_nothing_widens_the_session():
-    assert PERMISSIONS["disableBypassPermissionsMode"] == "disable"
+def test_only_secret_reads_are_denied_and_nothing_asks():
+    # The owner's ruling (2026-12-02): auto mode's classifier decides what runs; the only rules on
+    # top of it keep Claude from reading secrets, and bypass mode is not switched off.
+    assert all(rule.startswith("Read(") for rule in PERMISSIONS["deny"])
+    assert "ask" not in PERMISSIONS
+    assert "disableBypassPermissionsMode" not in PERMISSIONS
+
+
+def test_nothing_widens_the_session():
     assert "defaultMode" not in PERMISSIONS
     assert SETTINGS.get("enableAllProjectMcpServers") is not True
     assert not any(rule == "Workflow" for rule in PERMISSIONS["allow"])
@@ -333,14 +280,6 @@ MECHANISMS = {
     "pipeline.yml unit job": lambda: "uv run ruff check" in workflow("pipeline.yml"),
     "pipeline/src/maqs/validate.py": lambda: (
         "SIZE_CAP" in (REPO / "pipeline/src/maqs/validate.py").read_text("utf-8")
-    ),
-    "settings.json deny rules": lambda: bool(PERMISSIONS["deny"]),
-    "settings.json ask rules": lambda: any(r.startswith("Edit(") for r in PERMISSIONS["ask"]),
-    "settings.json Edit deny rules": lambda: any(
-        r.startswith("Edit(") for r in PERMISSIONS["deny"]
-    ),
-    "settings.json deny and ask rules": lambda: (
-        bool(PERMISSIONS["deny"]) and bool(PERMISSIONS["ask"])
     ),
 }
 

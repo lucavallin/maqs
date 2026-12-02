@@ -5,7 +5,7 @@ disable-model-invocation: true
 
 # Dispatch build-maps.yml
 
-Only `build-maps.yml` publishes data; a release is never uploaded, edited or deleted by hand (deny rules stop `gh release create`, `upload`, `delete` and `edit`, and `gh workflow run` asks first).
+Only `build-maps.yml` publishes data; a release is never uploaded, edited or deleted by hand.
 
 1. Choose the run. A subset run never publishes and uploads `dist-<target>` artifacts:
    ```sh

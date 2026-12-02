@@ -5,7 +5,7 @@ disable-model-invocation: true
 
 # Regenerate fixtures and goldens
 
-Everything under `Tests/MaqsTestSupport/Fixtures/` and the bundled `Sources/MaqsCore/Resources/sources.json` is generated; Edit deny rules stop hand edits. Pick the narrowest script:
+Everything under `Tests/MaqsTestSupport/Fixtures/` and the bundled `Sources/MaqsCore/Resources/sources.json` is generated; the edit guard refuses hand edits. Pick the narrowest script:
 
 | Need | Script | Network |
 |---|---|---|
