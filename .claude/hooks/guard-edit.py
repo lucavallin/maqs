@@ -51,7 +51,7 @@ DENIED_IMPORTS = {"MaqsCore": {"SQLite3"}}
 MAPLIBRE_IMPORT_ERE = (r"^\s*(@\w+\s+)*((public|package|internal|fileprivate|private)\s+)?"
                        r"import\s+(\w+\s+)?MapLibre\b")
 MAPLIBRE_DENIED_IN_UI_ERE = (r"^Sources/MaqsUI/((Style|Content|Gateway|Attribution|Public)/"
-                             r"|Map/(MaqsMap|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)")
+                             r"|Map/(MaqsMap(\+[^/]*)?|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)")
 MV_ERE = (r"\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject)\b|@Published\b"
           r"|\.environmentObject\(|\b[A-Za-z]*(ViewModel|VM)\b")
 

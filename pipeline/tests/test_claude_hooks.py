@@ -75,6 +75,7 @@ BLOCKED = [
         {"content": "@preconcurrency internal import MapLibre\n"},
     ),
     ("S04", "Write", "Sources/MaqsUI/Style/S.swift", {"content": "import MapLibre\n"}),
+    ("S04", "Write", "Sources/MaqsUI/Map/MaqsMap+Style.swift", {"content": "import MapLibre\n"}),
     (
         "S06",
         "Edit",
@@ -153,6 +154,18 @@ ALLOWED = [
         "Write",
         "Sources/MaqsUI/Map/MaqsMapView+Coordinator.swift",
         {"content": "import MapLibre\n"},
+    ),
+    (
+        "MapLibre in the map view",
+        "Write",
+        "Sources/MaqsUI/Map/MaqsMapView.swift",
+        {"content": "internal import MapLibre\n"},
+    ),
+    (
+        "MapLibre in the map view's taps",
+        "Write",
+        "Sources/MaqsUI/Map/MaqsMapView+Taps.swift",
+        {"content": "internal import MapLibre\n"},
     ),
     (
         "SQLite in MaqsData",

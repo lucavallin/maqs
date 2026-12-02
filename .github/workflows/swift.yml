@@ -61,7 +61,7 @@ jobs:
           if [ -n "$outside" ]; then
             printf '%s\n' "$outside"; echo 'import MapLibre outside Sources/MaqsUI and Tests/MaqsUITests' >&2; exit 1
           fi
-          inside=$(printf '%s\n' "$files" | grep -E '^Sources/MaqsUI/((Style|Content|Gateway|Attribution|Public)/|Map/(MaqsMap|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)') || [ "$?" -eq 1 ]
+          inside=$(printf '%s\n' "$files" | grep -E '^Sources/MaqsUI/((Style|Content|Gateway|Attribution|Public)/|Map/(MaqsMap(\+[^/]*)?|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)') || [ "$?" -eq 1 ]
           if [ -n "$inside" ]; then
             printf '%s\n' "$inside"; echo 'inside MaqsUI only the map view layer under Map/ imports MapLibre' >&2; exit 1
           fi
