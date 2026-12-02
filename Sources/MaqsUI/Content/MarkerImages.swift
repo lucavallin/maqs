@@ -24,8 +24,8 @@ enum MarkerImages {
     private static let plateRed = UIColor(hex: MapPalette.plateRed)
     static let plateCaps = UIEdgeInsets(top: 4, left: 2, bottom: 4, right: 2)
 
-    /// The kinds with a place-kind image; `maqs-place-other` covers every other kind. Settlements (`village`, `hamlet`,
-    /// `isolated_dwelling`) have none: the style draws them as a name only.
+    /// The kinds with a place-kind image; `maqs-place-other` covers every other kind. Settlements (`city`, `town`,
+    /// `village`, `hamlet`, `isolated_dwelling`) have none: the style draws them as a name only.
     static let placeKinds = ["peak", "volcano", "saddle", "pass", "alpine_hut", "wilderness_hut", "shelter"]
 
     // MARK: Names

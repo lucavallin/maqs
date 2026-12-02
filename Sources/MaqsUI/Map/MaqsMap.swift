@@ -30,7 +30,7 @@ struct MapStyles: Sendable, Equatable {
 /// or requested: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with
 /// `.trails` and `.places`.
 ///
-/// Every map of a process shares one tile gateway, so all of them use the same ``Maqs``. Create the first `MaqsMap`
+/// Every map of a process shares one tile gateway, so all of them use the same `Maqs`. Create the first `MaqsMap`
 /// before any map view exists in the process: its initialiser puts the gateway in front of MapLibre's network, which
 /// MapLibre reads once, when its first view is created. A map view created earlier, even by other code, leaves every
 /// tile of the process outside the gateway.
@@ -58,6 +58,8 @@ struct MapStyles: Sendable, Equatable {
 
     /// The one line drawn in the accent; every other solid line is grey. An id no line has marks none.
     public var activeLineID: MapLine.ID? {
+        // Pushed rather than applied in `updateUIView`, as `lines` is: it only redraws the `maqs-lines` data, with no
+        // style load.
         didSet { if activeLineID != oldValue { coordinator?.showLines() } }
     }
 
@@ -70,6 +72,8 @@ struct MapStyles: Sendable, Equatable {
 
     /// The one selected marker, drawn larger with an accent halo above the others. An id no marker has selects none.
     public var selectedMarkerID: MapMarker.ID? {
+        // Pushed rather than applied in `updateUIView`, as `markers` is: it only redraws the `maqs-markers` data, with
+        // no style load.
         didSet { if selectedMarkerID != oldValue { coordinator?.showMarkers() } }
     }
 
@@ -83,6 +87,8 @@ struct MapStyles: Sendable, Equatable {
     /// apart, so a place's feature would name some other trail. The trails overlay must be shown (``overlays``) for the
     /// trail to be seen.
     public var selectedOverlayFeature: OverlayFeature? {
+        // Pushed rather than applied in `updateUIView`: it only refilters each region's `-selected` trail layer, with
+        // no style load.
         didSet { if selectedOverlayFeature != oldValue { coordinator?.showSelectedOverlayFeature() } }
     }
 
@@ -102,6 +108,8 @@ struct MapStyles: Sendable, Equatable {
     /// the status bar or the home indicator in when the map runs under them. A change keeps the coordinate at the
     /// centre, which moves to the middle of what is left.
     public var contentInsets = EdgeInsets() {
+        // Applied to the view at once, not at SwiftUI's next update, because `show(_:)` and the followed location fit
+        // to the inset in effect when they run.
         didSet { if contentInsets != oldValue { coordinator?.showContentInsets() } }
     }
 
@@ -112,6 +120,8 @@ struct MapStyles: Sendable, Equatable {
     /// permission, and again when the user allows it after denying it; with ``UserLocationMode/provided`` it is what
     /// the app passes to ``provide(_:)``. Hiding the location stops following it.
     public var userLocation: UserLocationMode = .hidden {
+        // Applied to the view at once, not at SwiftUI's next update, because `follow(_:)` and `provide(_:)` act on
+        // the view in the same turn and need its location manager in place.
         didSet {
             guard userLocation != oldValue else { return }
             coordinator?.showUserLocation()

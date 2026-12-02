@@ -6,6 +6,9 @@ import UIKit
 @testable import MaqsUI
 
 /// On the main actor, as the map names its marker images there.
+///
+/// UIKit only: runs on the iOS Simulator leg, because `MarkerImages` and `ImageDigests` use UIKit and do not exist on
+/// macOS.
 @MainActor @Suite struct MarkerImagesTests {
     private static let accent = UIColor(red: 0.1, green: 0.4, blue: 0.9, alpha: 1)
 

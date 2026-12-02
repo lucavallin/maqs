@@ -1,6 +1,8 @@
 import Foundation
 
 /// What can go wrong when the map prepares its style or reads its bundled resources.
+///
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
 public enum MapError: Error, Equatable, LocalizedError {
     /// The style JSON is not usable. The associated value says why, for example which key is missing.
     case invalidStyle(String)
@@ -11,6 +13,7 @@ public enum MapError: Error, Equatable, LocalizedError {
     /// A file bundled with the package is absent. The associated value is the file's last path component.
     case resourcesMissing(String)
 
+    /// A message for the user that says what to do.
     public var errorDescription: String? {
         switch self {
         case .invalidStyle(let reason):

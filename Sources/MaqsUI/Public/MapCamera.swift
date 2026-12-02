@@ -23,6 +23,7 @@ public struct MapCamera: Sendable, Equatable {
         self.visibleBounds = visibleBounds
     }
 
+    /// Two cameras are equal when every field is equal, the centre by latitude and longitude.
     public static func == (lhs: MapCamera, rhs: MapCamera) -> Bool {
         lhs.center.latitude == rhs.center.latitude && lhs.center.longitude == rhs.center.longitude
             && lhs.zoom == rhs.zoom && lhs.heading == rhs.heading && lhs.pitch == rhs.pitch

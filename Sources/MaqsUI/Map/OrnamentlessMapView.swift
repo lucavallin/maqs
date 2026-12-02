@@ -8,14 +8,16 @@ import UIKit
 /// show, so the accessibility tree keeps both nodes while the map hides them, and VoiceOver could open MapLibre's own
 /// credits sheet. This view leaves them and the logo out and passes every other child through in MapLibre's order:
 /// the user's location, annotations and the map element itself. After them come the markers MapLibre drew, which
-/// VoiceOver cannot otherwise reach: one button each, made by ``markerElements`` and kept until
-/// ``invalidateMarkerElements()``.
+/// VoiceOver cannot otherwise reach: one element each, a button or, when the app sets no `onTap`, text, labelled with
+/// the marker's `accessibilityLabel`, else its label, else the number or plate it shows, else its id, made by
+/// ``markerElements`` and kept until ``invalidateMarkerElements()``.
 final class OrnamentlessMapView: MLNMapView {
-    /// Makes the accessibility buttons of the markers drawn now.
+    /// Makes the accessibility elements of the markers drawn now.
     var markerElements: () -> [Any] = { [] }
     private var cachedMarkerElements: [Any]?
 
-    /// Forgets the marker buttons, after the camera or the markers changed; the next accessibility call makes them again.
+    /// Forgets the marker elements, after the camera or the markers changed; the next accessibility call makes them
+    /// again.
     func invalidateMarkerElements() {
         cachedMarkerElements = nil
     }

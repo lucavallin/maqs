@@ -16,6 +16,7 @@ public struct MaqsMapView: View {
         self.map = map
     }
 
+    /// The map, drawn by MapLibre.
     public var body: some View {
         let dark = colorScheme == .dark
         // makeCoordinator runs once per identity, so another map needs a new map view.

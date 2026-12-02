@@ -229,13 +229,13 @@ Inside an installed region the map draws everything from the downloaded files an
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
-A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. Each marker the map draws is also a button for VoiceOver, labelled with its label, or with the number or plate it shows when it has none.
+A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
 `MaqsUI` never asks for location permission. An app that shows the user's location sets `NSLocationWhenInUseUsageDescription` in its Info.plist and asks for permission itself, with `CLLocationManager.requestWhenInUseAuthorization()`, before it sets the map's `userLocation` to `.system`; `.provided` shows the fixes the app passes to `provide(_:)` instead. One prompt can still come from MapLibre: if the app's Info.plist declares `NSLocationTemporaryUsageDescriptionDictionary` with an `MLNAccuracyAuthorizationDescription` purpose, MapLibre may ask for temporary full accuracy.
 
-`swift build` and `swift test` run from a clean checkout: the tests read the `test` region's files committed under `Tests/MaqsTestSupport/Fixtures/`. `scripts/update-fixtures.sh` rebuilds them with the pipeline, writes the pipeline's terrain and data-layer values that the Swift tests compare against, and refreshes the copy of `sources.json` bundled in the package. The map's glyphs, sprite and default styles under `Sources/MaqsUI/MapAssets/` come from pinned VersaTiles releases through `scripts/update-map-assets.sh`. `swift test` on macOS runs the map's pure tests; the tests that draw a map run on the iOS Simulator, with the command in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+`swift build` and `swift test` run from a clean checkout: the tests read the `test` region's files committed under `Tests/MaqsTestSupport/Fixtures/`. `scripts/update-fixtures.sh` rebuilds them with the pipeline, writes the pipeline's terrain and data-layer values that the Swift tests compare against, and refreshes the copy of `sources.json` bundled in the package. The map's glyphs, sprite and default styles under `Sources/MaqsUI/MapAssets/` come from pinned VersaTiles releases through `scripts/update-map-assets.sh`. `swift test` on macOS runs the map's pure tests; the tests that draw a map or need UIKit, such as those of the marker images, run on the iOS Simulator, with the command in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Demo app
 
@@ -526,7 +526,9 @@ MaqsPMTiles/
 
 ```
 MaqsUI/
-├── MaqsUI.swift                   # the module's overview
+├── MaqsUI.swift                   # the module's name, for the package test
+├── MaqsUI.docc/MaqsUI.md          # the DocC landing page: what the map draws on iOS, what drops out on macOS, and
+│                                  #   its public types by topic
 ├── Map/
 │   ├── MaqsMap.swift              # the map's model: style, lines, markers, overlays, camera, location, taps,
 │   │                              #   connectivity, credits; the first one in a process sets up the gateway

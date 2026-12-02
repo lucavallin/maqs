@@ -25,7 +25,9 @@ struct MarkerAccessibilityItem: Equatable {
     var frame: CGRect
 }
 
-/// The accessibility buttons for the markers MapLibre drew, which VoiceOver cannot see on its own.
+/// The accessibility elements for the markers MapLibre drew, which VoiceOver cannot see on its own: a button each, or
+/// text when the app sets no `onTap`, labelled with the marker's `accessibilityLabel`, else its label, else the number
+/// or plate it shows, else its id.
 enum MarkerAccessibility {
     /// The button's side, the minimum hit area.
     static let side: CGFloat = 44

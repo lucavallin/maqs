@@ -14,7 +14,9 @@ import UIKit
 /// weakly and compare them by identity. A picture with no size gets a token of its own instead, so two such pictures
 /// never share a name.
 @MainActor final class ImageDigests {
-    /// The table the map uses.
+    /// The table every map uses. It is process-wide because ``MarkerImages/name(for:hidden:selected:accent:dark:)`` is
+    /// a static function that every map calls, with no map to own a table, and a picture shown in several maps is then
+    /// drawn and hashed once. It is bounded by the pictures still alive, which it holds weakly.
     static let shared = ImageDigests()
 
     private let filled = NSMapTable<UIImage, NSString>(

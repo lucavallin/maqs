@@ -12,8 +12,9 @@ extension MaqsMapView.Coordinator {
 
     // MARK: Markers for VoiceOver
 
-    /// One element per marker drawn in the view, labelled with its label: a button whose activation taps the map on
-    /// it, or text when the app handles no tap.
+    /// One element per marker drawn in the view, labelled with its `accessibilityLabel`, else its label, else the
+    /// number or plate it shows, else its id: a button whose activation taps the map on it, or text when the app
+    /// handles no tap.
     func markerAccessibilityElements() -> [Any] {
         guard let style = mapView.style else { return [] }
         let layers = Set(["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"].filter {

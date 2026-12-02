@@ -55,6 +55,8 @@ public struct MapLine: Identifiable, Sendable, Equatable {
         segments.flatMap(\.self)
     }
 
+    /// Two lines are equal when their id, style and glow are equal and so is every point of every run, by latitude and
+    /// longitude.
     public static func == (lhs: MapLine, rhs: MapLine) -> Bool {
         lhs.id == rhs.id && lhs.style == rhs.style && lhs.glows == rhs.glows
             && lhs.segments.count == rhs.segments.count

@@ -229,7 +229,7 @@ extension SharedGatewaySuite {
             #expect(logged.events == [.archiveUnreadable(file: name, error: "notPMTiles")])
         }
 
-        /// Review Focus 3: the open descriptor keeps a removed file readable.
+        /// The open descriptor keeps a removed file readable.
         @Test func anArchiveDeletedAfterItWasOpenedStillAnswers() async throws {
             let first = Data("first".utf8)
             let second = Data("second".utf8)

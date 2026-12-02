@@ -8,7 +8,7 @@ Status values: **accepted**, **proposed** (needs the owner's go-ahead), **supers
 
 ## 0001 — Phase 0 verification of the brief's locked decisions
 
-**Date:** 2026-10-07 · **Status:** accepted (findings) · **Scope:** every item under "Decisions already made" in `BRIEF.md`.
+**Date:** 2026-10-07 · **Status:** accepted (findings); amended 2026-12-03: VersaTiles now sends `Retry-After` and ETags (*Amendment*, below) · **Scope:** every item under "Decisions already made" in `BRIEF.md`.
 
 Everything was checked against the live source on 2026-10-07 (web pages, GitHub APIs, release assets, and local runs on this machine: macOS 27, Xcode 27, iOS 27 simulator, Swift 6.4). Items marked **CONTRADICTS BRIEF** need an owner decision before the phase that depends on them.
 
@@ -133,6 +133,8 @@ iOS 18 and macOS 15 runtimes are not installed here; the public record (communit
 The test region's 5-minute budget is met with a wide margin; the dominant cost per real region is network, not CPU. The `curvature` chain is the only CPU-bound step and the slowest per region; it is single-threaded Python.
 
 **Test region note:** the bbox around Nevegal (12.23,46.09,12.27,46.12, ~10 km²) holds only 3 hiking relations. Phase 1 may widen it slightly so the fixtures exercise more than a trivial trail set while staying under a few MB.
+
+**Amendment (2026-12-03): VersaTiles' `Retry-After` and ETags.** The *VersaTiles terms* row above no longer holds on two points. The terms (last changed 2026-11-23) ask clients to "Respect 429 answers and their Retry-After header", and the guide says that requests beyond the rate limit "are answered with 429 Too Many Requests and a Retry-After header" and that "tiles and all other files carry an ETag" (both fetched 2026-11-27). The operator's published proxy configuration (`nginx/templates/proxy.conf.template` in `github.com/versatiles-org/tiles.versatiles.org`, checked 2026-11-28) sends `Retry-After: 1` with every 429. Neither the tile gateway's pause (`RateLimitPause`, ADR 0017) nor `MaqsTerrain`'s (`CoolDown`, ADR 0015) reads the header; both wait at least 60 s after a 429, longer than the server asks, so the package keeps to the terms as they stand. Honouring a larger `Retry-After` needs a code change that has not been made. With ETags, a revalidation can end in a 304 instead of a full download, as ADR 0012 saw for one tile on 2026-10-16. The row above stays as it was verified on 2026-10-07.
 
 ---
 

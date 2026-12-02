@@ -22,6 +22,7 @@ public struct MapAttributionView: View {
         self.map = map
     }
 
+    /// The credits of the sources the map draws, collapsed or expanded.
     public var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Button {
