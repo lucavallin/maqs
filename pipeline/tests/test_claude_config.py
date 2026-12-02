@@ -95,6 +95,11 @@ def test_settings_name_their_schema():
     assert SETTINGS["$schema"] == "https://json.schemastore.org/claude-code-settings.json"
 
 
+def test_commits_and_pull_requests_carry_no_claude_attribution():
+    # The owner's rule (2026-12-02): Claude must not appear among the repository's contributors.
+    assert SETTINGS["attribution"] == {"commit": "", "pr": "", "sessionUrl": False}
+
+
 def test_bash_allow_rules_name_the_subcommand_and_end_in_a_spaced_wildcard():
     for rule in PERMISSIONS["allow"]:
         if rule.startswith("Bash("):
