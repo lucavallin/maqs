@@ -196,6 +196,20 @@ import MaqsTestSupport
               message: "basemap.[0].tilejson: must be an https URL with a host and no credentials"),
         .init(name: "id not kebab-case", layer: "basemap", change: { $0["id"] = "Versa_Tiles" },
               message: "basemap.[0].id: must be lowercase kebab-case"),
+        .init(name: "id in uppercase", layer: "basemap", change: { $0["id"] = "VersaTiles" },
+              message: "basemap.[0].id: must be lowercase kebab-case"),
+        .init(name: "id with a non-ASCII letter", layer: "basemap", change: { $0["id"] = "versatiles-osm\u{E9}" },
+              message: "basemap.[0].id: must be lowercase kebab-case"),
+        .init(name: "id with a combining mark", layer: "terrain", change: { $0["id"] = "mapterhorne\u{301}" },
+              message: "terrain.[0].id: must be lowercase kebab-case"),
+        .init(name: "id with a full-width letter", layer: "terrain", change: { $0["id"] = "\u{FF4D}apterhorn" },
+              message: "terrain.[0].id: must be lowercase kebab-case"),
+        .init(name: "id with a leading hyphen", layer: "basemap", change: { $0["id"] = "-versatiles" },
+              message: "basemap.[0].id: must be lowercase kebab-case"),
+        .init(name: "id with a trailing hyphen", layer: "basemap", change: { $0["id"] = "versatiles-" },
+              message: "basemap.[0].id: must be lowercase kebab-case"),
+        .init(name: "id with a doubled hyphen", layer: "landcover", change: { $0["id"] = "versatiles--landcover" },
+              message: "landcover.[0].id: must be lowercase kebab-case"),
         .init(name: "basemap schema", layer: "basemap", change: { $0["schema"] = "terrarium" },
               message: "basemap.[0].schema: must be shortbread-1.0"),
         .init(name: "basemap format", layer: "basemap", change: { $0["format"] = "png" },
@@ -225,6 +239,14 @@ import MaqsTestSupport
         object["layers"] = layers
         let data = try JSONSerialization.data(withJSONObject: object)
         #expect(throws: SourcesError.invalid("\(layer): must not be empty")) { try SourcesDocument.decode(data) }
+    }
+
+    @Test("a kebab-case source id longer than a pack id's 64 characters is accepted, as the schema sets no limit")
+    func longSourceID() throws {
+        let id = Array(repeating: "versatiles", count: 9).joined(separator: "-")
+        try #require(id.count > 64)
+        let data = try bundledData(layer: "basemap") { $0["id"] = id }
+        #expect(try SourcesDocument.decode(data).basemap.first?.id == id)
     }
 
     @Test("a corrupt cached file falls back to the bundled copy and a refresh overwrites it without If-None-Match")

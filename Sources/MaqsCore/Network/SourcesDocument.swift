@@ -74,7 +74,8 @@ enum SourcesDocument {
                 .invalid("\(layer).[\(index)].\(field): \(reason)")
             }
             if source.id.isEmpty { throw fail("id", "must not be empty") }
-            if source.id.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*/) == nil { throw fail("id", "must be lowercase kebab-case") }
+            // Kebab-case with no length limit: the schema sets none on a source id, unlike a pack id's 64.
+            if !PackID.isKebabCase(source.id.unicodeScalars) { throw fail("id", "must be lowercase kebab-case") }
             if source.provider.isEmpty { throw fail("provider", "must not be empty") }
             guard source.tiles.lowercased().hasPrefix("https://"), ["{z}", "{x}", "{y}"].allSatisfy(source.tiles.contains) else {
                 throw fail("tiles", "must be https and contain {z}, {x} and {y}")

@@ -68,14 +68,22 @@ struct Manifest: Decodable, Sendable, Equatable {
     /// one path component (`<id>.v<n>.<ext>`, at most 128 characters), so it never leaves its directory. `.resume` is
     /// the suffix of the download session's resume files, so a file may not end in it (`DownloadSession.Request`).
     static func isValidFileName(_ name: String) -> Bool {
-        name.count <= 128 && name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*\.v[1-9][0-9]*\.[a-z0-9]+/) != nil
-            && !name.hasSuffix(".resume")
+        // `[a-z0-9]+(-[a-z0-9]+)*\.v[1-9][0-9]*\.[a-z0-9]+`, scalar by scalar like `PackID.isKebabCase(_:)`. No part
+        // holds a dot, so the name has exactly three.
+        guard name.count <= 128, !name.hasSuffix(".resume") else { return false }
+        let parts = name.unicodeScalars.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1].first == "v" else { return false }
+        let version = parts[1].dropFirst()
+        return PackID.isKebabCase(parts[0])
+            && !version.isEmpty && version.first != "0" && version.allSatisfy { ("0"..."9").contains($0) }
+            && !parts[2].isEmpty && parts[2].allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) }
     }
 
     /// The one implementation of the digest rule, 64 lowercase hex digits; `PackStore` checks `pack.json` with it too.
     /// A digest names a directory of installed files, so it is a path component as well.
     static func isValidSHA256(_ digest: String) -> Bool {
-        digest.wholeMatch(of: /[0-9a-f]{64}/) != nil
+        digest.unicodeScalars.count == 64
+            && digest.unicodeScalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
     }
 
     private func validate(manifestHost: String) throws {
@@ -199,7 +207,7 @@ struct ManifestEntry: Decodable, Sendable, Equatable {
         sha256 = try c.decode(String.self, forKey: .sha256)
         let day = try c.decode(String.self, forKey: .dataDate)
         let dayStyle = Date.ISO8601FormatStyle().year().month().day()
-        guard day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil,
+        guard hasDigitLayout(day, "####-##-##"),
               let parsed = try? Date(day, strategy: dayStyle),
               parsed.formatted(dayStyle) == day
         else {
@@ -222,12 +230,22 @@ struct ISO8601Seconds: Decodable {
     let date: Date
     init(from decoder: any Decoder) throws {
         let text = try decoder.singleValueContainer().decode(String.self)
-        guard text.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z/) != nil,
+        // The layout first: the parser also takes an offset, fractional seconds, a lowercase `z` or a trailing newline.
+        guard hasDigitLayout(text, "####-##-##T##:##:##Z"),
               let parsed = try? Date(text, strategy: .iso8601)
         else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not an ISO 8601 UTC timestamp"))
         }
         date = parsed
+    }
+}
+
+/// Whether `text` follows `layout` scalar by scalar: an ASCII digit where the layout has `#`, the layout's own scalar
+/// elsewhere, and nothing more. The date and timestamp checks of every entry use it instead of Regex literals, which
+/// Swift compiles again at every call.
+private func hasDigitLayout(_ text: String, _ layout: String) -> Bool {
+    text.unicodeScalars.elementsEqual(layout.unicodeScalars) { scalar, expected in
+        expected == "#" ? ("0"..."9").contains(scalar) : scalar == expected
     }
 }
 

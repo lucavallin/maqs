@@ -31,10 +31,15 @@ public enum PackID: Hashable, Sendable, Codable {
 
     /// The one implementation of the id rule; the manifest validates its ids with it too.
     static func isValidID(_ id: String) -> Bool {
-        let scalars = id.unicodeScalars
-        guard !scalars.isEmpty, scalars.count <= 64 else { return false }
+        id.unicodeScalars.count <= 64 && isKebabCase(id.unicodeScalars)
+    }
+
+    /// Lowercase kebab-case, `[a-z0-9]+(-[a-z0-9]+)*`, and not empty: the id rule without its length limit, which a
+    /// file name's stem and a `sources.json` source id follow too. A plain loop rather than a Regex literal, which Swift
+    /// compiles again at every call and the manifest would pay for at every entry.
+    static func isKebabCase(_ scalars: some Sequence<Unicode.Scalar>) -> Bool {
         // Scalar by scalar, so a combining mark or a non-ASCII letter can never pass as part of a range.
-        var afterHyphen = true   // at the start, too: an id cannot begin with a hyphen
+        var afterHyphen = true   // at the start, too: an id cannot begin with a hyphen, and an empty one fails
         for scalar in scalars {
             switch scalar {
             case "a"..."z", "0"..."9":

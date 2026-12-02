@@ -150,6 +150,25 @@ import MaqsTestSupport
         }
     }
 
+    @Test("plain versioned file names up to 128 characters are valid", arguments: [
+        "a.v1.b", "test-trails.v1.sqlite", "x9-0b.v10.pmtiles", "a.v1.resumes", "a.v1.resume0",
+        String(repeating: "a", count: 118) + ".v1.sqlite",
+    ])
+    func validFileName(name: String) {
+        #expect(Manifest.isValidFileName(name))
+    }
+
+    @Test("a file name with a non-ASCII character, a misplaced dot, hyphen or zero, or over 128 characters is invalid",
+          arguments: [
+              "caf\u{E9}.v1.sqlite", "cafe\u{301}.v1.sqlite", "\u{FF41}b.v1.sqlite", "ab.v\u{FF11}.sqlite", "ab.v\u{661}.sqlite",
+              "ab.v1.sqlit\u{435}", "ab\u{FF0E}v1.sqlite", "ab.v1.sqlite\n", String(repeating: "a", count: 119) + ".v1.sqlite",
+              "ab.v01.sqlite", "ab.v.sqlite", "ab.1.sqlite", ".v1.sqlite", "ab.v1.", "-ab.v1.sqlite", "ab-.v1.sqlite",
+              "a--b.v1.sqlite", "ab.V1.sqlite", "ab.v1.SQLITE", "ab.v1.sql_ite", "ab.v1.sqlite.gz", "ab.v1",
+          ])
+    func invalidFileName(name: String) {
+        #expect(!Manifest.isValidFileName(name))
+    }
+
     @Test("a file name used twice is invalid")
     func duplicateFileName() throws {
         let data = try mutatingEntry("trails", 1) { $0["file"] = "test-trails.v1.sqlite" }
@@ -191,6 +210,19 @@ import MaqsTestSupport
         #expect(throws: ManifestError.invalid("regions.[0].layers.trails.[0].sha256: not a lowercase hex SHA-256")) {
             try Manifest.decode(data, manifestHost: host)
         }
+    }
+
+    @Test("a sha256 of 64 lowercase hex digits is valid")
+    func validSHA256() {
+        #expect(Manifest.isValidSHA256(String(repeating: "0123456789abcdef", count: 4)))
+    }
+
+    @Test("a sha256 of 63 digits, or with a non-ASCII digit, letter or mark, is invalid", arguments: [
+        String(repeating: "a", count: 63), String(repeating: "a", count: 63) + "\u{FF41}",
+        String(repeating: "a", count: 63) + "\u{661}", String(repeating: "a", count: 63) + "a\u{301}",
+    ])
+    func nonHexSHA256(value: String) {
+        #expect(!Manifest.isValidSHA256(value))
     }
 
     @Test("a layer_schema_version below 1 is invalid", arguments: [0, -1])
@@ -282,6 +314,32 @@ import MaqsTestSupport
         let data = try mutatingEntry("places", 0) { $0["data_date"] = "2026-02-30" }
         #expect(throws: ManifestError.invalid("regions.[0].layers.places.[0].data_date: not YYYY-MM-DD")) {
             try Manifest.decode(data, manifestHost: host)
+        }
+    }
+
+    @Test("a data_date with a five-digit year, a non-ASCII digit or a trailing newline is invalid", arguments: [
+        "10000-01-01", "2026-10-1\u{661}", "2026-10-\u{FF11}6", "2026-10-16\n",
+    ])
+    func dateLayout(value: String) throws {
+        let data = try mutatingEntry("places", 0) { $0["data_date"] = value }
+        #expect(throws: ManifestError.invalid("regions.[0].layers.places.[0].data_date: not YYYY-MM-DD")) {
+            try Manifest.decode(data, manifestHost: host)
+        }
+    }
+
+    @Test("a timestamp that is not exactly YYYY-MM-DDTHH:MM:SSZ in ASCII digits is invalid, though the parser takes most",
+          arguments: [
+              "2026-10-16T10:00:00.5Z", "2026-10-16T10:00:00z", "2026-10-16T10:00:00Z\n", "10000-01-01T00:00:00Z",
+              "2026-10-16T10:00:0ZZ", "2026-10-16T10:00:0\u{661}Z",
+          ])
+    func timestampLayout(value: String) throws {
+        let created = try Fixtures.manifestJSON { $0["created_at"] = value }
+        #expect(throws: ManifestError.invalid("created_at: not an ISO 8601 UTC timestamp")) {
+            try Manifest.decode(created, manifestHost: host)
+        }
+        let osm = try mutatingEntry("trails", 0) { $0["osm_timestamp"] = value }
+        #expect(throws: ManifestError.invalid("regions.[0].layers.trails.[0].osm_timestamp: not an ISO 8601 UTC timestamp")) {
+            try Manifest.decode(osm, manifestHost: host)
         }
     }
 
