@@ -174,6 +174,22 @@ import Testing
         }
     }
 
+    // SQLite loads a schema row as a view whenever its stored type, read as text up to the first NUL, is `view` in any
+    // ASCII case, as text or as a blob; a check of the stored type must read it the same way.
+    @Test("a view is corrupt however its stored type is spelled", arguments: [
+        LayerFileWriter.SchemaType.text("VIEW"), .text("View"), .text("view\u{0}x"), .blob("view"),
+    ])
+    func viewTypeSpelling(type: LayerFileWriter.SchemaType) throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "spelled-view.sqlite")
+        try write(.places, to: url)
+        try LayerFileWriter.execute("CREATE TABLE places_rows AS SELECT * FROM places", in: url)
+        try LayerFileWriter.rewriteAsView("places", selecting: "SELECT * FROM places_rows", typed: type, in: url)
+        #expect(throws: QueryError.corruptData(file: "spelled-view.sqlite", detail: "the file defines a view")) {
+            _ = try LayerFile.open(url, as: .places)
+        }
+    }
+
     @Test("a missing column is incompatible", arguments: [
         (Layer.trails, "metadata.region"), (.places, "metadata.layer"), (.curvature, "metadata.schema_version"),
         (.trails, "trails.ref_rei"), (.trails, "trails.secondary_of"), (.places, "places.rank_score"),

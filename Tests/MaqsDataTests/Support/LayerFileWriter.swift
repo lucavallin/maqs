@@ -408,24 +408,38 @@ enum LayerFileWriter {
         try database.execute(sql)
     }
 
+    /// The `type` value of a crafted `sqlite_schema` record, stored as text or as a blob of the string's UTF-8 bytes.
+    enum SchemaType: Sendable {
+        case text(String)
+        case blob(String)
+    }
+
     /// Turns the `sqlite_schema` row of `table` into a view of the same name, `CREATE VIEW "<table>" AS <select>`, as
-    /// a crafted file can (a shadow table of an FTS5 or R*Tree index included, which SQL cannot drop).
+    /// a crafted file can (a shadow table of an FTS5 or R*Tree index included, which SQL cannot drop). `type` is the
+    /// row's stored type: SQLite loads the row as a view whenever that type, read as text up to its first NUL, is
+    /// `view` in any ASCII case.
     ///
     /// Apple's SQLite runs in defensive mode, where `PRAGMA writable_schema` cannot change the schema table, so the
     /// row's record is patched in the file's bytes. The view's SQL is padded with spaces to keep the record's length,
     /// and the file is vacuumed first so the record is stored exactly once.
-    static func rewriteAsView(_ table: String, selecting select: String, in url: URL) throws {
+    static func rewriteAsView(
+        _ table: String, selecting select: String, typed type: SchemaType = .text("view"), in url: URL
+    ) throws {
         let row: (rootPage: Int64, sql: String)
         do {
             let database = try Database(path: url.path(percentEncoded: false), create: false)
             try database.execute("VACUUM")
             row = try database.schemaRow(of: table)
         }
-        let old = try schemaRecord(type: "table", name: table, rootPage: row.rootPage, sql: row.sql)
+        let old = try schemaRecord(type: .text("table"), name: table, rootPage: row.rootPage, sql: row.sql)
         let view = "CREATE VIEW \"\(table)\" AS \(select)"
-        let padding = old.count - (try schemaRecord(type: "view", name: table, rootPage: 0, sql: view)).count
+        let padding = old.count - (try schemaRecord(type: type, name: table, rootPage: 0, sql: view)).count
         guard padding >= 0 else { throw Failure(description: "the view of \(table) is longer than its table's SQL") }
-        let new = try schemaRecord(type: "view", name: table, rootPage: 0, sql: view + String(repeating: " ", count: padding))
+        // Padding can widen the SQL's serial type from a one-byte to a two-byte varint; one space less then fits.
+        var new: [UInt8] = []
+        for spaces in [padding, padding - 1] where spaces >= 0 && new.count != old.count {
+            new = try schemaRecord(type: type, name: table, rootPage: 0, sql: view + String(repeating: " ", count: spaces))
+        }
         guard new.count == old.count else { throw Failure(description: "the view of \(table) changes the record length") }
         var data = try Data(contentsOf: url)
         guard let range = data.firstRange(of: Data(old)), data[range.upperBound...].firstRange(of: Data(old)) == nil else {
@@ -436,17 +450,22 @@ enum LayerFileWriter {
     }
 
     /// A `sqlite_schema` record (type, name, tbl_name, rootpage, sql) in SQLite's record format: a header of serial
-    /// types, then the values. Text is serial type 13 + 2 × its length, a root page of 0 type 8 (no bytes) and one
-    /// under 128 type 1 (one byte); every serial type fits a two-byte varint.
-    private static func schemaRecord(type: String, name: String, rootPage: Int64, sql: String) throws -> [UInt8] {
+    /// types, then the values. Text is serial type 13 + 2 × its length, a blob 12 + 2 × its length, a root page of 0
+    /// type 8 (no bytes) and one under 128 type 1 (one byte); every serial type fits a two-byte varint.
+    private static func schemaRecord(type: SchemaType, name: String, rootPage: Int64, sql: String) throws -> [UInt8] {
         guard (0..<128).contains(rootPage) else { throw Failure(description: "root page \(rootPage) needs a wider integer") }
-        let texts = [type, name, name].map { Array($0.utf8) }
+        let (typeBytes, typeSerial) = switch type {
+        case .text(let text): (Array(text.utf8), 13 + 2 * text.utf8.count)
+        case .blob(let blob): (Array(blob.utf8), 12 + 2 * blob.utf8.count)
+        }
+        let nameBytes = Array(name.utf8)
         let sqlBytes = Array(sql.utf8)
-        let types = texts.map { 13 + 2 * $0.count } + [rootPage == 0 ? 8 : 1, 13 + 2 * sqlBytes.count]
+        let types = [typeSerial, 13 + 2 * nameBytes.count, 13 + 2 * nameBytes.count, rootPage == 0 ? 8 : 1,
+                     13 + 2 * sqlBytes.count]
         guard types.allSatisfy({ $0 < 1 << 14 }) else { throw Failure(description: "a schema value of \(name) is too long") }
         let header = types.flatMap { $0 < 0x80 ? [UInt8($0)] : [UInt8(0x80 | ($0 >> 7)), UInt8($0 & 0x7F)] }
         // The header's length counts its own varint, one byte while the header is under 128 bytes.
-        var record = [UInt8(header.count + 1)] + header + texts.joined()
+        var record = [UInt8(header.count + 1)] + header + typeBytes + nameBytes + nameBytes
         if rootPage != 0 { record.append(UInt8(rootPage)) }
         return record + sqlBytes
     }

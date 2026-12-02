@@ -85,7 +85,12 @@ struct LayerFile {
     static func open(_ url: URL, as layer: Layer) throws(QueryError) -> LayerFile {
         let connection = try Connection(url: url)
         let file = connection.fileName
-        let views = try connection.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'view' LIMIT 1")
+        // SQLite loads a schema row as a view whenever its stored type, read as text up to the first NUL, is `view` in
+        // any ASCII case (it refuses any other spelling of a view as a malformed schema), and LIKE reads it the same
+        // way; `=`, `COLLATE NOCASE` and `lower()` miss a blob or a NUL. `pragma_table_list` would give the parsed type,
+        // but it connects every virtual table first and FTS5 reads `_config` when it connects, so a view there would
+        // run inside this check.
+        let views = try connection.prepare("SELECT 1 FROM sqlite_schema WHERE type LIKE 'view' LIMIT 1")
         defer { views.reset() }
         guard try !views.step() else { throw .corruptData(file: file, detail: "the file defines a view") }
         try require("metadata", columns: metadataColumns, in: connection)
