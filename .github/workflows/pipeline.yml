@@ -56,7 +56,8 @@ jobs:
             /usr/local/bin/osmium
             /usr/local/bin/tippecanoe
             /usr/local/bin/tile-join
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ env.TOOLS_KEY }}
+          # Hashing bootstrap.sh makes a change to it (a digest, a commit) reinstall through it on the next smoke job.
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ env.TOOLS_KEY }}-${{ hashFiles('pipeline/bootstrap.sh') }}
       # The extract is the one config/regions.yaml gives the test region (europe/italy/nord-est);
       # keying the cache on Geofabrik's published md5 re-downloads only when the file changes.
       - name: Geofabrik extract checksum

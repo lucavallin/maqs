@@ -277,6 +277,20 @@ def test_claude_config_changes_do_not_start_the_smoke_build():
         assert not CLAUDE_CONFIG_PATHS & set(doc[on_key][event]["paths"]), event
 
 
+def test_smoke_reinstalls_the_tools_when_bootstrap_changes():
+    """The tools cache key hashes bootstrap.sh, so a change to it (a version, a digest, a commit)
+    misses the cache and the smoke job runs the verified install before a release does."""
+    steps = load("pipeline.yml")["jobs"]["smoke"]["steps"]
+    cache = next(s for s in steps if s.get("name") == "Cache tool binaries")
+    assert cache["with"]["key"] == (
+        "tools-${{ runner.os }}-${{ runner.arch }}-${{ env.TOOLS_KEY }}"
+        "-${{ hashFiles('pipeline/bootstrap.sh') }}"
+    )
+    bootstrap = next(s for s in steps if s.get("name") == "Bootstrap tools")
+    assert bootstrap["if"] == "steps.tools-cache.outputs.cache-hit != 'true'"
+    assert bootstrap["run"] == "pipeline/bootstrap.sh"
+
+
 def test_claude_config_workflow_runs_the_config_tests_when_those_files_change():
     doc = load("claude-config.yml")
     on_key = True if True in doc else "on"

@@ -613,7 +613,8 @@ Examples/MaqsDemo/
 ```
 pipeline/
 ├── pyproject.toml · uv.lock · .python-version (3.12)
-├── bootstrap.sh                   # installs the pinned CLIs on macOS or Ubuntu 24.04; --check verifies
+├── bootstrap.sh                   # installs the pinned CLIs on macOS or Ubuntu 24.04, on Ubuntu each download
+│                                  #   checked by SHA-256 and each source clone by commit; --check verifies
 ├── src/maqs/
 │   ├── cli.py                     # maqs build, regions, fetch, check-tools, check-config, manifest,
 │   │                              #   previous-manifest, release-check
@@ -644,9 +645,10 @@ pipeline/
 │   ├── map_style.py               # the package's default styles from VersaTiles' styles
 │   └── terrain_golden.py · data_golden.py # the values the Swift tests compare against
 └── tests/                         # pytest, no network unless --run-network: one test file per module and
-                                   #   step, the workflows' shape (pinned actions, least privilege), the golden
-                                   #   comparisons, and a live test-region build; helpers build tiny PMTiles
-                                   #   and OSM files so no binary is committed
+                                   #   step, the workflows' shape (pinned actions, least privilege), the
+                                   #   bootstrap's digest and commit checks, the golden comparisons, and a live
+                                   #   test-region build; helpers build tiny PMTiles and OSM files so no binary
+                                   #   is committed
 ```
 
 ### `config/`, `scripts/`, `docs/`, `.github/`
