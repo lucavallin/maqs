@@ -80,15 +80,11 @@ extension MaqsMapView {
         /// The map's own long press, which ``MaqsMap/onLongPress`` hears.
         let longPressRecognizer: UILongPressGestureRecognizer
         @ObservationIgnored private weak var map: MaqsMap?
-        /// The style last handed to MapLibre, the last one that loaded, and one MapLibre failed to load, which is not
-        /// handed over again.
-        @ObservationIgnored private(set) var appliedStyle: String?
+        /// What MapLibre was handed and what loaded. SwiftUI applies the style on every update, so observation ignores
+        /// it and sees ``loadedStyle`` instead.
+        @ObservationIgnored private var styleLoad = StyleLoadState()
+        /// The style that last loaded, for whoever waits on the map.
         private(set) var loadedStyle: String?
-        @ObservationIgnored private var failedStyle: String?
-        /// Whether the applied and the loaded style are the dark ones. The images of the content follow the scheme of
-        /// the style that loaded.
-        @ObservationIgnored private var appliedDark = false
-        @ObservationIgnored private var loadedDark = false
         /// The marker images added to the loaded style. A style load drops every image added at run time.
         @ObservationIgnored private var markerImages: Set<String> = []
         /// How often an assembled style loaded, and how often the map became idle since the last load, for whoever
@@ -152,11 +148,8 @@ extension MaqsMapView {
 
         /// Loads `style`, the dark one when `dark` says so, unless it is already loaded or MapLibre has rejected it.
         func apply(_ style: String?, dark: Bool) {
-            guard let style, style != appliedStyle, style != failedStyle else { return }
-            appliedStyle = style
-            appliedDark = dark
-            failedStyle = nil
-            mapView.styleJSON = style
+            guard let json = styleLoad.apply(style, dark: dark) else { return }
+            mapView.styleJSON = json
         }
 
         func detach() {
@@ -286,7 +279,7 @@ extension MaqsMapView {
 
         private func showMarkers(on style: MLNStyle) {
             guard let map, let source = style.source(withIdentifier: "maqs-markers") as? MLNShapeSource else { return }
-            let dark = loadedDark
+            let dark = styleLoad.loadedDark
             let accent = map.accentColor(dark: dark)
             let keys = map.markers.map { marker in
                 let selected = marker.id == map.selectedMarkerID
@@ -392,26 +385,19 @@ extension MaqsMapView {
             onTap(MapTap(coordinate: mapView.convert(point, toCoordinateFrom: mapView), hits: hits(at: point)))
         }
 
-        /// Asks MapLibre once per run of `maqs-` layers with one source, from the top of the style down, so the hits
-        /// are topmost first and each knows its region. MapLibre returns a feature once per tile it lies in, so a hit
-        /// is kept once.
+        /// Asks MapLibre once per ``TapRun``, from the top of the style down, so the hits are topmost first and each
+        /// knows its region. MapLibre returns a feature once per tile it lies in, so a hit is kept once.
         private func hits(at point: CGPoint) -> [MapHit] {
             guard let style = mapView.style else { return [] }
             let rect = CGRect(x: point.x - Self.tapSide / 2, y: point.y - Self.tapSide / 2,
                               width: Self.tapSide, height: Self.tapSide)
-            var runs: [(target: TapTarget, layers: Set<String>)] = []
-            for layer in style.layers.reversed() {
-                guard let layer = layer as? MLNVectorStyleLayer, layer.identifier.hasPrefix(StyleAssembler.reservedPrefix),
-                      let target = layer.sourceIdentifier.flatMap(TapTarget.init(source:)) else { continue }
-                if runs.last?.target == target {
-                    runs[runs.count - 1].layers.insert(layer.identifier)
-                } else {
-                    runs.append((target, [layer.identifier]))
-                }
+            let layers = style.layers.reversed().compactMap { layer -> (layer: String, source: String)? in
+                guard let layer = layer as? MLNVectorStyleLayer, let source = layer.sourceIdentifier else { return nil }
+                return (layer.identifier, source)
             }
             var hits: [MapHit] = []
             var seen: Set<MapHit> = []
-            for run in runs {
+            for run in TapRuns.group(layers) {
                 for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: run.layers) {
                     guard let hit = run.target.hit(feature), seen.insert(hit).inserted else { continue }
                     hits.append(hit)
@@ -437,11 +423,10 @@ extension MaqsMapView {
         /// A load drops every image and every GeoJSON payload added at run time, whoever started it (a new style, the
         /// scheme, or MapLibre itself), so the content comes back here.
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            guard let appliedStyle else { return }
-            loadedStyle = appliedStyle
-            loadedDark = appliedDark
+            guard let dark = styleLoad.didLoad() else { return }
+            loadedStyle = styleLoad.loaded
             markerImages = []
-            addOverlayImages(to: style, dark: loadedDark)
+            addOverlayImages(to: style, dark: dark)
             showLines(on: style)
             showMarkers(on: style)
             showSelectedOverlayFeature(on: style)
@@ -455,13 +440,10 @@ extension MaqsMapView {
         /// the `styleJSON` setter.
         func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: any Error) {
             map?.styleDidFail(error)
-            guard let loadedStyle, appliedStyle != loadedStyle else { return }
-            failedStyle = appliedStyle
-            appliedStyle = loadedStyle
-            appliedDark = loadedDark
+            guard let reload = styleLoad.didFail() else { return }
             Task { @MainActor [weak self] in
-                guard let self, self.appliedStyle == loadedStyle else { return }
-                self.mapView.styleJSON = loadedStyle
+                guard let self, self.styleLoad.applied == reload else { return }
+                self.mapView.styleJSON = reload
             }
         }
 
@@ -509,47 +491,23 @@ extension MaqsMapView {
             mapView.showsUserLocation = true
         }
     }
+}
 
-    /// What the features of a `maqs-` layer are, told by the layer's source: the app's markers or lines, or one
-    /// region's trails or places overlay (`maqs-trails-<region>`, `maqs-places-<region>`).
-    private enum TapTarget: Equatable {
-        case marker
-        case line
-        case trail(region: String)
-        case place(region: String)
-
-        static let trailsPrefix = "maqs-trails-"
-        static let placesPrefix = "maqs-places-"
-
-        init?(source: String) {
-            if source == "maqs-markers" {
-                self = .marker
-            } else if source == "maqs-lines" {
-                self = .line
-            } else if source.hasPrefix(Self.trailsPrefix) {
-                self = .trail(region: String(source.dropFirst(Self.trailsPrefix.count)))
-            } else if source.hasPrefix(Self.placesPrefix) {
-                self = .place(region: String(source.dropFirst(Self.placesPrefix.count)))
-            } else {
-                return nil
-            }
+private extension TapTarget {
+    /// The hit for one of these features; `nil` for a feature without the id this kind needs.
+    func hit(_ feature: any MLNFeature) -> MapHit? {
+        switch self {
+        case .marker: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.marker)
+        case .line: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.line)
+        case .trail(let region): Self.featureID(feature).map { .trail(OverlayFeature(region: region, featureID: $0)) }
+        case .place(let region): Self.featureID(feature).map { .place(OverlayFeature(region: region, featureID: $0)) }
         }
+    }
 
-        /// The hit for one of these features; `nil` for a feature without the id this kind needs.
-        func hit(_ feature: any MLNFeature) -> MapHit? {
-            switch self {
-            case .marker: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.marker)
-            case .line: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.line)
-            case .trail(let region): Self.featureID(feature).map { .trail(OverlayFeature(region: region, featureID: $0)) }
-            case .place(let region): Self.featureID(feature).map { .place(OverlayFeature(region: region, featureID: $0)) }
-            }
-        }
-
-        /// An overlay feature's `id` property, the row of its region's SQLite file. The tiles carry it as a property,
-        /// not as the vector tile feature id.
-        private static func featureID(_ feature: any MLNFeature) -> Int64? {
-            (feature.attribute(forKey: "id") as? NSNumber)?.int64Value
-        }
+    /// An overlay feature's `id` property, the row of its region's SQLite file. The tiles carry it as a property, not as
+    /// the vector tile feature id.
+    static func featureID(_ feature: any MLNFeature) -> Int64? {
+        (feature.attribute(forKey: "id") as? NSNumber)?.int64Value
     }
 }
 

@@ -511,6 +511,7 @@ MaqsUI/
 │   ├── MaqsMap.swift              # the map's model: style, lines, markers, overlays, camera, location, taps,
 │   │                              #   connectivity, credits; the first one in a process sets up the gateway
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
+│   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it
 │   ├── MapNetwork.swift           # MapLibre's network set-up, once per process, before the first map view
@@ -534,6 +535,7 @@ MaqsUI/
 │   ├── MarkerImages.swift         # the markers' images, named by a stable SHA-256
 │   ├── ImageDigests.swift         # one digest per image instance
 │   ├── MarkerAccessibility.swift  # the drawn markers read back for VoiceOver
+│   ├── TapRuns.swift              # the map's own layers a tap asks MapLibre about, in runs by source
 │   └── GeoJSONInput.swift         # input hygiene for lines and markers
 ├── Attribution/
 │   ├── Credits.swift              # the credits for the layers being drawn
@@ -582,8 +584,8 @@ Tests/
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, bundled assets, credits, lines and markers, marker
     │                               #   images and accessibility, the gateway, router and templates, the pause,
-    │                               #   region offers; on the simulator, real MapLibre views (loading, content,
-    │                               #   camera, attribution) behind a network tripwire
+    │                               #   region offers, style loads, tap runs; on the simulator, real MapLibre
+    │                               #   views (loading, content, camera, attribution) behind a network tripwire
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AccessibilityTree, Waiting
 ```
 
