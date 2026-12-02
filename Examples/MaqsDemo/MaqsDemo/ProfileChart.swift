@@ -14,12 +14,12 @@ struct ProfileChart: View {
                     .foregroundStyle(.gray.opacity(0.2))
                 LineMark(x: .value("Distance", sample.distance / 1000), y: .value("Elevation", sample.elevation),
                          series: .value("Stretch", sample.stretch))
-                    .foregroundStyle(sample.inSight ? Color.primary : Color.secondary.opacity(0.5))
+                    .foregroundStyle(sample.seen == .inSight ? Color.primary : Color.secondary.opacity(0.5))
             }
             ForEach(line.sights.filter { $0.found.place.elevation != nil }) { sight in
                 PointMark(x: .value("Distance", sight.found.distance / 1000),
                           y: .value("Elevation", sight.found.place.elevation ?? 0))
-                    .foregroundStyle(sight.visible ? Color.brown : Color.gray)
+                    .foregroundStyle(sight.seen == .inSight ? Color.brown : Color.gray)
             }
         }
         .chartXScale(domain: 0...(SightLine.length / 1000))

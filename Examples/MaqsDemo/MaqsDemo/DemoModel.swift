@@ -27,6 +27,9 @@ final class DemoModel {
     private(set) var terrain: Terrain?
     /// The sight line the map shows, with its profile and places; `nil` when none is shown.
     private(set) var sightLine: SightLine?
+    /// Why the sight-line sheet shows no line: elevations are not ready yet, or the line could not be computed; `nil`
+    /// while one is computed or shown.
+    private(set) var sightLineProblem: String?
     /// The sheet on screen, if any.
     var sheet: DemoSheet?
     /// How much of the map's bottom a sheet that keeps the map in use covers, in points; 0 for none.
@@ -305,10 +308,14 @@ final class DemoModel {
     // MARK: Sight line
 
     /// Computes the sight line from `origin` along `bearing` and draws it: the stretches in sight solid, those out of
-    /// sight dashed, and the places near the line as markers, muted when they cannot be seen.
+    /// sight dashed, none where elevations are missing, and the places near the line as markers, muted unless they are
+    /// in sight. When there is no line to draw, the previous one leaves the map and ``sightLineProblem`` says why, in
+    /// the sheet that covers the map's banner.
     func showSightLine(from origin: CLLocationCoordinate2D, bearing: Double) async {
+        sightLineProblem = nil
         guard let terrain else {
-            message = "Elevations are not available yet."
+            // `start()` makes it first thing; the sheet asks again once it exists.
+            failSightLine("Elevations are not available yet.")
             return
         }
         do {
@@ -316,20 +323,38 @@ final class DemoModel {
             // A sheet closed while the line was computed has cleared the map; this result must not come back.
             try Task.checkCancellation()
             sightLine = line
+            sightLineProblem = nil
             // The line and its places replace the overlays, whose grey trails would hide the line's solid stretches.
             map.overlays = MapOverlays(trails: false, places: [])
             map.selectedMarkerID = nil
             map.activeLineID = nil
             map.lines = line.mapLines
             map.markers = line.mapMarkers
-            let seen = line.samples.filter(\.inSight).count
-            logger.info("sight line: \(line.mapLines.count, privacy: .public) stretches, \(seen, privacy: .public) of \(line.samples.count, privacy: .public) samples in sight, \(line.sights.filter(\.visible).count, privacy: .public) of \(line.sights.count, privacy: .public) places")
+            let seen = line.samples.filter { $0.seen == .inSight }.count
+            let placesSeen = line.sights.filter { $0.seen == .inSight }.count
+            let placesUnknown = line.sights.filter { $0.seen == .unknown }.count
+            let missing = line.missing.map { String(describing: $0) } ?? "none"
+            logger.info("sight line: \(line.mapLines.count, privacy: .public) stretches drawn, \(seen, privacy: .public) of \(line.samples.count, privacy: .public) samples in sight, \(placesSeen, privacy: .public) of \(line.sights.count, privacy: .public) places in sight and \(placesUnknown, privacy: .public) unknown, missing elevations: \(missing, privacy: .public)")
         } catch is CancellationError {
             // A newer bearing replaced this one; its result is the one to draw.
             return
         } catch {
-            report("The sight line could not be computed", error)
+            logger.error("sight line not computed: \(error.localizedDescription, privacy: .public)")
+            // Cancelled while it failed: a newer bearing or a closed sheet owns the map and the sheet now.
+            guard !Task.isCancelled else { return }
+            failSightLine("The sight line could not be computed: \(error.localizedDescription)")
         }
+    }
+
+    /// Takes the previous line and its places off the map and says why no line is shown. The overlays stay as they
+    /// are, so the map does not bring every trail back between two bearings.
+    private func failSightLine(_ problem: String) {
+        sightLineProblem = problem
+        sightLine = nil
+        map.lines = []
+        map.markers = []
+        map.activeLineID = nil
+        map.selectedMarkerID = nil
     }
 
     /// Fits the circle the sight line can reach around `origin`, so every bearing stays in view.
@@ -340,9 +365,10 @@ final class DemoModel {
                              maxLon: origin.longitude + longitude, maxLat: origin.latitude + latitude))
     }
 
-    /// Takes the sight line off the map.
+    /// Takes the sight line off the map and forgets why there was none.
     func clearSightLine() {
         sightLine = nil
+        sightLineProblem = nil
         map.overlays = Self.overlays
         map.lines = []
         map.markers = []

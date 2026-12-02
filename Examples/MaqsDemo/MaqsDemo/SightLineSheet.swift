@@ -1,4 +1,5 @@
 import CoreLocation
+import MaqsTerrain
 import SwiftUI
 
 /// Places along a bearing from the map's centre: a bearing slider, the sight line and the places on the map, and the
@@ -8,7 +9,7 @@ struct SightLineSheet: View {
     @State private var bearing = 0.0
     @State private var detent = PresentationDetent.medium
     @State private var origin: CLLocationCoordinate2D?
-    /// The origin the map was last fitted around.
+    /// The origin the map was last fitted around, with the bearing and terrain fixed so only the origin counts.
     @State private var framed: Request?
     @Environment(\.dismiss) private var dismiss
 
@@ -29,9 +30,15 @@ struct SightLineSheet: View {
                     Text("Bearing \(Int(bearing))°, \(Int(SightLine.length / 1000)) km")
                 }
                 if let line = model.sightLine {
-                    Section("Elevation profile") {
+                    Section {
                         ProfileChart(line: line)
                             .frame(height: 180)
+                    } header: {
+                        Text("Elevation profile")
+                    } footer: {
+                        if let reason = line.missing {
+                            Text(missingNote(reason, profileIsEmpty: line.samples.isEmpty))
+                        }
                     }
                     Section("Places near the line") {
                         if line.sights.isEmpty {
@@ -39,11 +46,13 @@ struct SightLineSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(line.sights) { sight in
-                            LabeledContent(sight.found.place.name ?? sight.found.place.kind.displayName) {
-                                Text("\(distance(sight.found.distance)), \(sight.visible ? "in sight" : "out of sight")")
+                            LabeledContent(sight.name) {
+                                Text("\(distance(sight.found.distance)), \(sight.seen.words)")
                             }
                         }
                     }
+                } else if let problem = model.sightLineProblem {
+                    ContentUnavailableView("No sight line", systemImage: "eye.slash", description: Text(problem))
                 } else {
                     ProgressView("Sampling the terrain")
                 }
@@ -66,7 +75,7 @@ struct SightLineSheet: View {
             model.sheetHeight = 0
             model.clearSightLine()
         }
-        .task(id: Request(origin: origin, bearing: bearing)) {
+        .task(id: Request(origin: origin, bearing: bearing, hasTerrain: model.terrain != nil)) {
             guard let origin else { return }
             do {
                 try await Task.sleep(for: .milliseconds(200))
@@ -74,7 +83,7 @@ struct SightLineSheet: View {
                 // The slider moved again; that bearing replaces this one.
                 return
             }
-            let place = Request(origin: origin, bearing: 0)
+            let place = Request(origin: origin, bearing: 0, hasTerrain: false)
             if framed != place {
                 framed = place
                 model.frameSightLine(around: origin)
@@ -88,16 +97,32 @@ struct SightLineSheet: View {
             .formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(1))))
     }
 
-    /// What the line depends on, so a new origin or bearing computes it again.
+    /// What missing elevations leave out, and why: ``SightLine/missing``, the reason to act on first.
+    private func missingNote(_ reason: MissingReason, profileIsEmpty: Bool) -> String {
+        let what = profileIsEmpty
+            ? "No elevations along the line, so there is no profile and no line on the map."
+            : "Some elevations are unknown. Where the line needs them it breaks on the map, and places that need them read \"elevation unknown\"."
+        let why = switch reason {
+        case .rateLimited: "The online elevation source asked the app to pause; try again later."
+        case .networkFailure: "Online elevations could not be loaded; check the connection."
+        case .requestCap: "The line needs more online elevation tiles than the app fetches at once."
+        case .noData: "No downloaded region or online source has elevations there."
+        }
+        return "\(what) \(why)"
+    }
+
+    /// What the line depends on, so a new origin or bearing computes it again, as does the terrain `start()` makes.
     private struct Request: Equatable {
         let latitude: Double?
         let longitude: Double?
         let bearing: Double
+        let hasTerrain: Bool
 
-        init(origin: CLLocationCoordinate2D?, bearing: Double) {
+        init(origin: CLLocationCoordinate2D?, bearing: Double, hasTerrain: Bool) {
             latitude = origin?.latitude
             longitude = origin?.longitude
             self.bearing = bearing
+            self.hasTerrain = hasTerrain
         }
     }
 }
