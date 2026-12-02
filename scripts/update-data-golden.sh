@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates the golden corner analyses the Swift MaqsData tests compare against, from the
-# committed curvature fixture and the pipeline's curvature code. Run from the repository root.
+# committed curvature fixture and the pipeline's curvature code. Run from anywhere.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates the golden terrain values the Swift tests compare against, from the committed
-# terrain fixture and the pipeline's reader and sampler. Run from the repository root.
+# terrain fixture and the pipeline's reader and sampler. Run from anywhere.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

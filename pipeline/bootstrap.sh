@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs the pinned external CLIs the maqs pipeline uses, on macOS (Homebrew) and
-# Ubuntu 24.04 (release binaries or source builds). `--check` only verifies versions.
+# Ubuntu 24.04 (release binaries or source builds). `--check` installs nothing: it prints each
+# tool's version and fails only when one is missing; `maqs check-tools` compares them with the pins.
 # Pins here must match maqs/tools.py PINS; `maqs check-tools` is the authority.
 # On Ubuntu nothing is installed unverified: each download must match its pinned SHA-256
 # (in install_ubuntu, per architecture) and each source clone its pinned commit (below),

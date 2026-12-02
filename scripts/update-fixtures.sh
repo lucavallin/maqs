@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Regenerates the Swift test fixtures from the pipeline and refreshes the bundled sources.json copy.
-# Run from the repository root. Needs the pipeline toolchain (pipeline/bootstrap.sh) and about 5 minutes.
+# Regenerates the Swift test fixtures from the pipeline, rewrites both golden files from them and
+# refreshes the bundled sources.json copy. Run from anywhere. Needs the pipeline toolchain
+# (pipeline/bootstrap.sh), about 5 minutes and the network: the builds download the Geofabrik extract
+# into .cache/ when it is not there and cut the tiles from VersaTiles by range requests.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)

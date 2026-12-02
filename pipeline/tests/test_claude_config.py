@@ -2,12 +2,13 @@
 
 Claude Code drops a settings file that fails to parse, deny rules and all, so the file is loaded
 strictly here. Each `[ENFORCED: …]` marker in CLAUDE.md and the rule files must name a check that
-exists. Reads files only; spawns nothing.
+exists. Reads files, and spawns nothing but `git check-ignore`, which reads the ignore rules.
 """
 
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -236,6 +237,25 @@ def test_forked_skills_run_a_known_agent_and_remove_no_tools():
             assert header.get("agent") in agents | BUILT_IN_AGENTS, path.parent.name
 
 
+# Sample paths of each kind of file that must never be committed: machine-local state, secrets,
+# signing material and the workspace Xcode writes for the package.
+NEVER_COMMITTED = [
+    ".claude/settings.local.json",
+    ".claude/worktrees/session/notes.md",
+    "CLAUDE.local.md",
+    "profile.trace",
+    ".env",
+    ".env.local",
+    "AuthKey_ABC123.p8",
+    "certificate.p12",
+    "private.pem",
+    "signing.key",
+    "distribution.cer",
+    "Development.mobileprovision",
+    ".swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata",
+]
+
+
 def test_local_and_personal_files_are_ignored():
     lines = set((REPO / ".gitignore").read_text(encoding="utf-8").splitlines())
     assert {
@@ -244,6 +264,18 @@ def test_local_and_personal_files_are_ignored():
         "CLAUDE.local.md",
         "*.trace",
     } <= lines
+    # A line can be present and still match nothing, so git itself is asked. Without -q git takes
+    # several paths and prints the ignored ones. The global excludes file is switched off, so only
+    # the repository's own rules count (a developer's may ignore some of these already).
+    result = subprocess.run(
+        ["git", "-c", f"core.excludesFile={os.devnull}", "check-ignore", "--", *NEVER_COMMITTED],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode in (0, 1), result.stderr
+    assert [p for p in NEVER_COMMITTED if p not in result.stdout.splitlines()] == []
 
 
 def test_no_project_mcp_file_carries_a_literal_credential():

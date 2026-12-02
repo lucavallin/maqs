@@ -51,4 +51,5 @@ done
   uv run python -m maqs.map_style "$work/styles" "$assets/styles"
 )
 
-echo "MapAssets: $(find "$assets" -type f -exec stat -f %z {} + | awk '{s += $1} END {print s}') bytes"
+# wc, not stat: stat's size format differs between BSD and GNU; tr drops macOS wc's padding.
+echo "MapAssets: $(find "$assets" -type f -exec cat {} + | wc -c | tr -d ' ') bytes"

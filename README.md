@@ -360,7 +360,8 @@ maqs/
 ├── scripts/                 # fixture, golden and map-asset generators (below)
 ├── docs/                    # architecture, data format, decisions, specs and plans
 ├── .github/workflows/       # swift.yml, pipeline.yml, build-maps.yml (see Continuous integration)
-├── .gitignore               # Xcode and Swift build output, .cache/, dist/, Python caches, machine-local tool state
+├── .gitignore               # Xcode and Swift build output, .cache/, dist/, Python caches, machine-local tool state,
+│                            #   environment files, private keys, certificates and provisioning profiles
 ├── README.md                # this file
 ├── CONTRIBUTING.md          # the commands for the pipeline and the package; how to propose a change
 ├── SECURITY.md              # how to report a vulnerability
@@ -633,7 +634,8 @@ Examples/MaqsDemo/
 pipeline/
 ├── pyproject.toml · uv.lock · .python-version (3.12)
 ├── bootstrap.sh                   # installs the pinned CLIs on macOS or Ubuntu 24.04, on Ubuntu each download
-│                                  #   checked by SHA-256 and each source clone by commit; --check verifies
+│                                  #   checked by SHA-256 and each source clone by commit; --check installs
+│                                  #   nothing and prints each tool's version; maqs check-tools checks the pins
 ├── src/maqs/
 │   ├── cli.py                     # maqs build, regions, fetch, check-tools, check-config, manifest,
 │   │                              #   previous-manifest, release-check

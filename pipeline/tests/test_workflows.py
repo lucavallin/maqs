@@ -287,6 +287,27 @@ def test_smoke_reinstalls_the_tools_when_bootstrap_changes():
     assert bootstrap["run"] == "pipeline/bootstrap.sh"
 
 
+def smoke_step(name: str) -> dict:
+    steps = load("pipeline.yml")["jobs"]["smoke"]["steps"]
+    return next(s for s in steps if s.get("name") == name)
+
+
+def test_smoke_retries_the_geofabrik_checksum_instead_of_failing_the_gate():
+    """A moment of Geofabrik refusing or resetting GitHub's runners must not turn a pull request
+    red: curl retries with its doubling backoff for up to five minutes, as build-maps.yml does."""
+    run = smoke_step("Geofabrik extract checksum")["run"]
+    assert "--retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20" in run
+    assert "--retry-delay" not in run
+
+
+def test_smoke_shows_the_build_report_after_a_failed_build():
+    # A failed build still writes the report and its error says to read it; a step without a
+    # condition is skipped once an earlier one has failed.
+    step = smoke_step("Show the build report")
+    assert step["if"] == "${{ !cancelled() }}"
+    assert step["run"] == "cat dist/test/build-report.json"
+
+
 @pytest.mark.parametrize("event", EVENTS)
 def test_claude_config_workflow_runs_when_those_files_change(event):
     paths = triggers(load("claude-config.yml"))[event]["paths"]
