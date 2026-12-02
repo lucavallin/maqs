@@ -1,12 +1,17 @@
 import io
+import os
+import struct
+from collections.abc import Sequence
+from itertools import pairwise
+from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import EpsImagePlugin, Image
 
 from maqs.osm.terrain_sampler import TerrainSampler, ascent_descent, lonlat_to_pixel, terrarium_to_m
 from maqs.pmtiles_header import PMTilesError
 from maqs.pmtiles_reader import zxy_to_tile_id
-from tests.helpers import write_pmtiles
+from tests.helpers import _varint, write_pmtiles
 
 SIZE = 512
 TEST_TILE = zxy_to_tile_id(12, 2187, 1455)
@@ -24,6 +29,39 @@ def terrarium_tile(elevation_at) -> bytes:
     out = io.BytesIO()
     img.save(out, "WEBP", lossless=True)
     return out.getvalue()
+
+
+def tile_archive(path: Path, tile: bytes) -> Path:
+    """A terrain archive whose one tile, 12/2187/1455, is these bytes."""
+    return write_pmtiles(
+        path, tile_type=4, max_zoom=12, tile_compression=1, tile=tile, tile_id=TEST_TILE
+    )
+
+
+def tile_row_archive(path: Path, tile: bytes, xs: Sequence[int]) -> Path:
+    """An uncompressed z12 terrain archive whose tiles (x, 1455), for x in xs, share one blob."""
+    ids = sorted(zxy_to_tile_id(12, x, 1455) for x in xs)
+    root = (
+        _varint(len(ids))
+        + b"".join(_varint(b - a) for a, b in pairwise([0, *ids]))
+        + _varint(1) * len(ids)  # run lengths
+        + _varint(len(tile)) * len(ids)
+        + _varint(1) * len(ids)  # offset 0 + 1 each time (0 would mean "after the previous tile")
+    )
+    data_offset = 127 + len(root)
+    header = bytearray(b"PMTiles\x03")
+    header += struct.pack(
+        "<QQQQQQQQQQQ",
+        *(127, len(root)),  # root directory
+        *(data_offset, 0),  # metadata
+        *(data_offset, 0),  # leaf directories
+        *(data_offset, len(tile)),  # tile data
+        *(len(ids), len(ids), 1),  # addressed tiles, entries, contents
+    )
+    header += bytes([0, 1, 1, 4, 0, 12])  # not clustered, no compression, WebP, z0-12
+    header += struct.pack("<iiii", 0, 0, 0, 0) + bytes([0]) + struct.pack("<ii", 0, 0)
+    path.write_bytes(bytes(header) + root + tile)
+    return path
 
 
 def test_terrarium_decode():
@@ -67,11 +105,24 @@ def test_elevation_is_none_outside_coverage(archive):
     assert sampler.elevation(float("nan"), 46.105) is None
 
 
-def test_tile_cache_is_bounded(archive):
-    sampler = TerrainSampler(archive, max_tiles=2)
-    for lon in (13.0, 13.1, 13.2, 13.3):
-        sampler.elevation(lon, 46.105)
-    assert len(sampler._tiles) == 2
+def test_tile_cache_evicts_the_least_recently_used_tile(tmp_path, monkeypatch):
+    a, b, c = 2187, 2188, 2189
+    path = tile_row_archive(
+        tmp_path / "row.pmtiles", terrarium_tile(lambda px, py: 1000.0), (a, b, c)
+    )
+    sampler = TerrainSampler(path, max_tiles=2)
+    reads: list[int] = []
+    read_tile = sampler.archive.tile
+
+    def counting_read(z: int, x: int, y: int) -> bytes | None:
+        reads.append(x)
+        return read_tile(z, x, y)
+
+    monkeypatch.setattr(sampler.archive, "tile", counting_read)
+    for x in (a, b, a, c, a, b):  # a is used again before c arrives, so b is the one evicted
+        centre_lon = (x + 0.5) / (1 << 12) * 360.0 - 180.0
+        assert sampler.elevation(centre_lon, 46.105) == pytest.approx(1000.0)
+    assert reads == [a, b, c, b]
 
 
 def test_undecodable_tile_is_a_typed_error(tmp_path):
@@ -87,6 +138,43 @@ def test_undecodable_tile_is_a_typed_error(tmp_path):
         TerrainSampler(p).elevation(12.25, 46.105)
 
 
+def test_a_tile_in_another_image_format_never_reaches_its_decoder(tmp_path, monkeypatch):
+    # Pillow renders EPS by running Ghostscript, found as `gs` on PATH, on the tile bytes. The
+    # stand-in records whether it ran; Pillow caches that lookup per process, so reset it.
+    marker = tmp_path / "gs-ran"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gs = bin_dir / "gs"
+    gs.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    gs.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(EpsImagePlugin, "gs_binary", None)
+    eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 1 1\nshowpage\n"
+    p = tile_archive(tmp_path / "eps.pmtiles", eps)
+    with pytest.raises(PMTilesError, match="not a readable image"):
+        TerrainSampler(p).elevation(12.25, 46.105)
+    assert not marker.exists()
+
+
+def test_an_oversized_tile_is_refused_before_it_is_decoded(tmp_path):
+    out = io.BytesIO()
+    Image.new("RGB", (2 * SIZE, 2 * SIZE)).save(out, "PNG")
+    png = out.getvalue()
+    # Cut just after the IDAT chunk type: the header still names the size, but decoding fails as
+    # truncated, so only a check made before decoding can report the size.
+    p = tile_archive(tmp_path / "big.pmtiles", png[: png.index(b"IDAT") + 4])
+    with pytest.raises(PMTilesError, match="1024x1024, not a square of at most 512 px"):
+        TerrainSampler(p).elevation(12.25, 46.105)
+
+
+def test_a_non_square_tile_is_refused(tmp_path):
+    out = io.BytesIO()
+    Image.new("RGB", (SIZE, SIZE // 2)).save(out, "WEBP", lossless=True)
+    p = tile_archive(tmp_path / "wide.pmtiles", out.getvalue())
+    with pytest.raises(PMTilesError, match="512x256, not a square of at most 512 px"):
+        TerrainSampler(p).elevation(12.25, 46.105)
+
+
 def test_ascent_descent_with_hysteresis(archive, monkeypatch):
     sampler = TerrainSampler(archive)
     # 9 samples: 0, 25, ..., 175 m and the endpoint at ~190 m. +12 (the +2/+4 steps stay under
@@ -96,6 +184,15 @@ def test_ascent_descent_with_hysteresis(archive, monkeypatch):
     coords = [(12.25, 46.10), (12.2525, 46.10)]  # ~190 m
     ascent, descent, missing = ascent_descent(sampler, coords)
     assert ascent == pytest.approx(29.0) and descent == pytest.approx(9.0) and missing == 0
+
+
+def test_a_step_of_exactly_the_hysteresis_is_not_counted(archive, monkeypatch):
+    sampler = TerrainSampler(archive)
+    # 5 samples: 0, 25, 50, 75 m and the endpoint at ~77 m, each within 5 m of the first
+    profile = iter([100.0, 105.0, 100.0, 95.0, 100.0])
+    monkeypatch.setattr(sampler, "elevation", lambda lon, lat: next(profile))
+    ascent, descent, missing = ascent_descent(sampler, [(12.25, 46.10), (12.2510, 46.10)])
+    assert (ascent, descent, missing) == (0.0, 0.0, 0)
 
 
 def test_ascent_descent_counts_missing_samples(archive, monkeypatch):

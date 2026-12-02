@@ -3,6 +3,10 @@
 Tiles are 512 px WebP at the archive's max zoom (12). Sampling is bilinear inside a tile and
 clamped at its edges (no cross-tile interpolation). Ascent and descent use a hysteresis so that
 sensor-scale noise does not add up (ADR 0011).
+
+The tile bytes are the provider's, unchecked by the terrain step beyond the archive's declared tile
+type, so a tile is decoded only as WebP or PNG, and only after its header shows a square of at most
+512 px.
 """
 
 from __future__ import annotations
@@ -36,7 +40,13 @@ def lonlat_to_pixel(
     return tx, ty, (x - tx) * tile_size, (y - ty) * tile_size
 
 
+MAX_TILE_PX = 512
+
+
 class TerrainSampler:
+    # A decoded tile is at most 512 x 512 px x 4 bytes (Pillow stores RGB in 32 bits) = 1 MiB, so
+    # the default cache holds at most 64 MiB, plus one raw tile (up to
+    # pmtiles_reader.MAX_TILE_BYTES) while it decodes.
     def __init__(self, path: Path, *, max_tiles: int = 64) -> None:
         self.archive = PMTilesArchive(path)
         self.zoom = self.archive.header.max_zoom
@@ -57,14 +67,20 @@ class TerrainSampler:
 
     def _decode(self, raw: bytes) -> Image.Image:
         try:
-            image = Image.open(io.BytesIO(raw)).convert("RGB")
+            # The two formats the terrain step accepts; any other decoder would be reachable from
+            # the tile bytes, and EPS runs Ghostscript on them. Opening reads only the header, so
+            # the size is checked before any pixel is decoded.
+            image = Image.open(io.BytesIO(raw), formats=("WEBP", "PNG"))
+            if not image.width == image.height <= MAX_TILE_PX:
+                raise PMTilesError(
+                    f"{self.archive.path}: terrain tile is {image.width}x{image.height}, "
+                    f"not a square of at most {MAX_TILE_PX} px"
+                )
+            return image.convert("RGB")
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
             raise PMTilesError(
                 f"{self.archive.path}: terrain tile is not a readable image"
             ) from exc
-        if image.width != image.height:
-            raise PMTilesError(f"{self.archive.path}: terrain tile is not square")
-        return image
 
     def elevation(self, lon: float, lat: float) -> float | None:
         """Metres above sea level, or None where the archive has no tile."""
