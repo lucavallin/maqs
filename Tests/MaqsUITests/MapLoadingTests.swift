@@ -104,6 +104,53 @@ extension SharedGatewaySuite {
             #expect(map.lastError == nil)
         }
 
+        /// With online tiles off the map sends no tile request anywhere, even with a network and nothing installed: its
+        /// sources name the reserved host, and the gateway fails their tiles without asking the network.
+        @Test func withOnlineTilesOffTheMapMakesNoNetworkRequest() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap, .landcover, .terrain], in: directory,
+                                           onlineTiles: false)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+
+            // MapLibre keeps retrying tiles that fail, so the map never becomes idle here: wait for the gateway instead.
+            try await host.waitForStyle { $0.source(withIdentifier: "basemap") != nil }
+            try await waitUntil { map.gatewayCounters != GatewayCounters() }
+            // The gateway is shared, and right after this test's reset it can still settle a previous test's last
+            // requests, counted as passed through. What this map asks for from here on is its own.
+            let before = counters
+            host.mapView.setCenter(TestRegion.center, zoomLevel: 6, animated: false)
+            try await waitUntil {
+                _ = map.gatewayCounters
+                return counters != before
+            }
+
+            #expect(map.connectivity == .online)
+            #expect(server.requests.isEmpty)
+            #expect(NetworkTripwire.requests.isEmpty)
+            #expect(counters.failed > before.failed)
+            #expect(counters.passedThrough == before.passedThrough)
+            #expect(counters.online == 0)
+            #expect(map.lastError == nil)
+        }
+
+        /// The download offer follows the settled camera and the packs: the region under the centre is offered until
+        /// it is installed. The map needs no view for that, so the camera is reported as the view reports it.
+        @Test func theRegionUnderTheCameraIsOfferedUntilItIsInstalled() async throws {
+            try Fixtures.serveRelease(on: server)
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            _ = try await maqs.refreshCatalog()
+
+            map.cameraDidSettle(MapCamera(
+                center: TestRegion.center, zoom: 13, heading: 0, pitch: 0,
+                visibleBounds: BoundingBox(minLon: 12.22, minLat: 46.09, maxLon: 12.28, maxLat: 46.12)))
+            try await waitUntil { map.uninstalledRegion?.id == TestRegion.id }
+
+            try await maqs.install(TestRegion.id)
+            try await waitUntil { map.uninstalledRegion == nil }
+        }
+
         @Test func installingAPackWhileTheMapShowsChangesItsSources() async throws {
             try Fixtures.serveRelease(on: server)
             let maqs = try TestRegion.maqs(on: server, layers: [.basemap, .trails], in: directory)

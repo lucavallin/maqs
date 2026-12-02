@@ -14,21 +14,23 @@ import Testing
         ("test", [12.21, 46.08, 12.29, 46.13]),
     ]
 
-    private func catalog(installed: [PackID: InstalledPack] = [:]) throws -> Catalog {
+    private func catalog(installed: [PackID: InstalledPack] = [:],
+                         sourceLocation: SourceLocation = #_sourceLocation) throws -> Catalog {
         let data = try Fixtures.manifestJSON { object in
-            var list = object["regions"] as! [[String: Any]]
-            let template = list[0]
-            list = Self.regions.map { entry in
+            let template = try #require((object["regions"] as? [[String: Any]])?.first, sourceLocation: sourceLocation)
+            object["regions"] = try Self.regions.map { entry in
                 var region = template
                 region["id"] = entry.id
                 region["bbox"] = entry.bbox
                 // File names are unique across a manifest, so each copy gets its own.
-                var layers = region["layers"] as! [String: [[String: Any]]]
+                var layers = try #require(
+                    region["layers"] as? [String: [[String: Any]]], sourceLocation: sourceLocation)
                 for (layer, entries) in layers {
-                    layers[layer] = entries.map { item in
+                    layers[layer] = try entries.map { item in
                         var item = item
                         for key in ["file", "url"] {
-                            item[key] = (item[key] as! String).replacingOccurrences(of: "test-", with: "\(entry.id)-")
+                            let name = try #require(item[key] as? String, sourceLocation: sourceLocation)
+                            item[key] = name.replacingOccurrences(of: "test-", with: "\(entry.id)-")
                         }
                         return item
                     }
@@ -36,7 +38,6 @@ import Testing
                 region["layers"] = layers
                 return region
             }
-            object["regions"] = list
             object["base"] = []
         }
         let manifest = try Manifest.decode(data, manifestHost: "github.com")
@@ -44,11 +45,12 @@ import Testing
             manifest: manifest, fetchedAt: Date(timeIntervalSince1970: 0), layers: [.trails], installed: installed)
     }
 
-    private func installedPack(_ id: String, in catalog: Catalog) throws -> InstalledPack {
+    private func installedPack(_ id: String, in catalog: Catalog,
+                               sourceLocation: SourceLocation = #_sourceLocation) throws -> InstalledPack {
         // Files matching the catalog's manifest entries, so the status is `.installed`.
         let data = try Fixtures.manifestData()
         let manifest = try Manifest.decode(data, manifestHost: "github.com")
-        let entries = manifest.regions[0].entries(for: .trails)!
+        let entries = try #require(manifest.regions.first?.entries(for: .trails), sourceLocation: sourceLocation)
         let files = entries.map {
             InstalledFile(
                 url: URL(filePath: "/x/\($0.file)"), role: $0.role, schemaVersion: 1, sha256: $0.sha256, bytes: $0.bytes,
@@ -57,7 +59,10 @@ import Testing
         return InstalledPack(id: .region(id), release: "data-ci", files: [.trails: files], bundled: false)
     }
 
-    private func status(_ catalog: Catalog, _ id: String) -> PackStatus { catalog.pack(.region(id))!.status }
+    private func status(_ catalog: Catalog, _ id: String,
+                        sourceLocation: SourceLocation = #_sourceLocation) throws -> PackStatus {
+        try #require(catalog.pack(.region(id)), sourceLocation: sourceLocation).status
+    }
 
     private let nevegal = CLLocationCoordinate2D(latitude: 46.10, longitude: 12.25)
     private let padova = CLLocationCoordinate2D(latitude: 45.4, longitude: 11.9)
@@ -77,7 +82,7 @@ import Testing
     @Test func nothingWhenALargerRegionIsInstalled() throws {
         let base = try catalog()
         let installed = try catalog(installed: [.region("triveneto"): try installedPack("triveneto", in: base)])
-        #expect(status(installed, "triveneto") != .notInstalled)
+        #expect(try status(installed, "triveneto") != .notInstalled)
         #expect(RegionOffer.region(at: padova, catalog: installed, packs: [:]) == nil)
     }
 
@@ -89,8 +94,9 @@ import Testing
             files: pack.files.mapValues { $0.map { InstalledFile(url: $0.url, role: $0.role, schemaVersion: 1, sha256: "00", bytes: $0.bytes, dataDate: $0.dataDate) } },
             bundled: false)
         let outdated = try catalog(installed: [.region("veneto"): pack])
-        guard case .updateAvailable = status(outdated, "veneto") else {
-            Issue.record("expected updateAvailable, got \(status(outdated, "veneto"))")
+        let outdatedStatus = try status(outdated, "veneto")
+        guard case .updateAvailable = outdatedStatus else {
+            Issue.record("expected updateAvailable, got \(outdatedStatus)")
             return
         }
         #expect(RegionOffer.region(at: padova, catalog: outdated, packs: [:]) == nil)
@@ -104,7 +110,7 @@ import Testing
         let wider = CatalogBuilder.build(
             manifest: manifest, fetchedAt: Date(timeIntervalSince1970: 0), layers: [.trails, .places],
             installed: [.region("test"): pack])
-        guard case .partiallyInstalled = wider.pack(.region("test"))!.status else {
+        guard case .partiallyInstalled = try #require(wider.pack(.region("test"))).status else {
             Issue.record("expected partiallyInstalled")
             return
         }
@@ -120,7 +126,7 @@ import Testing
     /// Right after an install the packs say installed while the catalog, rebuilt a moment later, still says not.
     @Test func aRegionThePacksShowInstalledIsNotOfferedBeforeTheCatalogCatchesUp() throws {
         let stale = try catalog()
-        #expect(status(stale, "veneto") == .notInstalled)
+        #expect(try status(stale, "veneto") == .notInstalled)
         let pack = try installedPack("veneto", in: stale)
         #expect(RegionOffer.region(at: padova, catalog: stale, packs: [.region("veneto"): .installed(pack)]) == nil)
         #expect(RegionOffer.region(at: nevegal, catalog: stale, packs: [.region("triveneto"): .installed(pack)]) == nil)
@@ -136,14 +142,12 @@ import Testing
         #expect(RegionOffer.region(at: padova, catalog: nil, packs: [:]) == nil)
     }
 
-    @Test func nothingForAnInvalidCentre() throws {
-        let catalog = try catalog()
-        for centre in [
-            CLLocationCoordinate2D(latitude: .nan, longitude: 11.9),
-            CLLocationCoordinate2D(latitude: 45.4, longitude: .infinity),
-            CLLocationCoordinate2D(latitude: 95, longitude: 11.9),
-        ] {
-            #expect(RegionOffer.region(at: centre, catalog: catalog, packs: [:]) == nil)
-        }
+    @Test(arguments: [
+        CLLocationCoordinate2D(latitude: .nan, longitude: 11.9),
+        CLLocationCoordinate2D(latitude: 45.4, longitude: .infinity),
+        CLLocationCoordinate2D(latitude: 95, longitude: 11.9),
+    ])
+    func nothingForAnInvalidCentre(_ centre: CLLocationCoordinate2D) throws {
+        #expect(RegionOffer.region(at: centre, catalog: try catalog(), packs: [:]) == nil)
     }
 }

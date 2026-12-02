@@ -72,18 +72,21 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
         task?.cancel()
     }
 
-    /// Queues an online answer on the loading thread's run loop, unless the load was stopped. The Core Foundation
-    /// calls are the thread-safe way in (`RunLoop`'s methods are for the run loop's own thread); they only queue the
-    /// block and wake the loop, so nothing re-enters the lock.
+    /// Queues an online answer on the loading thread's run loop, unless the load was stopped: then the answer is
+    /// dropped and the gateway told so, outside this lock. The Core Foundation calls are the thread-safe way in
+    /// (`RunLoop`'s methods are for the run loop's own thread); they only queue the block and wake the loop, so nothing
+    /// re-enters the lock.
     private func handOver(_ answer: TileAnswer) {
-        loading.withLock { loading in
-            guard !loading.stopped, let runLoop = loading.runLoop else { return }
+        let queued = loading.withLock { loading in
+            guard !loading.stopped, let runLoop = loading.runLoop else { return false }
             loading.pending = answer
             let modes = loading.modes.map(\.rawValue) as CFArray
             // `@Sendable` keeps the block out of this caller's region; it captures only this Sendable instance.
             CFRunLoopPerformBlock(runLoop, modes) { @Sendable in self.deliverPending() }
             CFRunLoopWakeUp(runLoop)
+            return true
         }
+        if !queued { GatewayState.shared.answerDropped() }
     }
 
     /// Runs on the loading thread, where `stopLoading` runs too, so a stopped load is never answered.

@@ -23,8 +23,8 @@ import UIKit
     static func show(_ map: MaqsMap, size: CGSize = CGSize(width: 390, height: 600),
                      layoutDirection: LayoutDirection = .leftToRight) async throws -> MapHost {
         NetworkTripwire.install()
-        let error: (any Error)? = await withCheckedContinuation { continuation in
-            MLNOfflineStorage.shared.clearAmbientCache { continuation.resume(returning: $0) }
+        let error: (any Error)? = try await waitForCallback {
+            MLNOfflineStorage.shared.clearAmbientCache(completionHandler: $0)
         }
         if let error { throw error }
         return try MapHost(map: map, size: size, layoutDirection: layoutDirection)

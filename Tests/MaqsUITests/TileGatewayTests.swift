@@ -131,17 +131,21 @@ extension SharedGatewaySuite {
             return url
         }
 
-        private func get(_ tile: TileRequest, headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+        private func get(_ tile: TileRequest, headers: [String: String] = [:],
+                         sourceLocation: SourceLocation = #_sourceLocation) async throws -> (Data, HTTPURLResponse) {
             var request = URLRequest(url: try Self.url(tile))
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             let (data, response) = try await session.data(for: request)
-            return (data, try #require(response as? HTTPURLResponse))
+            return (data, try #require(response as? HTTPURLResponse, sourceLocation: sourceLocation))
         }
 
         /// The code of the `URLError` a tile request fails with; nil, and a recorded issue, when it does not fail so.
-        private func failure(_ tile: TileRequest) async throws -> URLError.Code? {
+        private func failure(_ tile: TileRequest,
+                             sourceLocation: SourceLocation = #_sourceLocation) async throws -> URLError.Code? {
             let url = try Self.url(tile)
-            let error = await #expect(throws: URLError.self) { _ = try await session.data(from: url) }
+            let error = await #expect(throws: URLError.self, sourceLocation: sourceLocation) {
+                _ = try await session.data(from: url)
+            }
             return error?.code
         }
 
@@ -385,6 +389,25 @@ extension SharedGatewaySuite {
             #expect(!GatewayState.shared.isPaused)
         }
 
+        /// A 304 is the provider answering: after the pause it sets the next pause back to 60 s, as a 200 does, and it
+        /// goes back to MapLibre, whose cached copy it revalidates.
+        @Test func a304AfterThePauseResetsTheDoublingAndIsPassedBack() async throws {
+            server.route(try Self.url(Self.outside), status: 429, body: Data())
+            server.route(try Self.url(Self.outsideOther), status: 304, headers: ["ETag": "\"v1\""], body: Data())
+            configure()
+            _ = try await failure(Self.outside)
+            clock.advance(by: .seconds(61))
+            let (_, response) = try await get(Self.outsideOther, headers: ["If-None-Match": "\"v1\""])
+            #expect(response.statusCode == 304)
+            #expect(counters.online == 1)
+            _ = try await failure(Self.outside)
+            #expect(server.requests.count == 3)
+            clock.advance(by: .seconds(59))
+            #expect(GatewayState.shared.isPaused)
+            clock.advance(by: .seconds(2))
+            #expect(!GatewayState.shared.isPaused)
+        }
+
         /// A 200 for a request sent before the 429 came back says nothing about the server's limit now.
         @Test func aTileFromBeforeThePauseDoesNotUndoTheDoubling() async throws {
             let gate = StubGate()
@@ -436,6 +459,20 @@ extension SharedGatewaySuite {
             #expect(server.requests.count == 1)
             #expect(counters.base == 1)
             #expect(counters.failed == 0)
+        }
+
+        /// Any other transport error means the network was reached: it is counted, goes back to MapLibre as it came,
+        /// and the base pack that covers the tile does not answer in its place.
+        @Test func aTransportErrorThatIsNoConnectionFailureIsPassedBackAndNoBasePackAnswers() async throws {
+            server.route(try Self.url(Self.outside)) { _ in StubResponse(transportError: .cannotDecodeRawData) }
+            configure()
+            GatewayState.shared.setTable(
+                Self.basePack(try writeArchive("base.pmtiles", [(Self.outside, Data("base tile".utf8))])))
+            #expect(try await failure(Self.outside) == .cannotDecodeRawData)
+            #expect(server.requests.count == 1)
+            #expect(counters.failed == 1)
+            #expect(counters.base == 0)
+            #expect(counters.online == 0)
         }
 
         @Test func withNoNetworkABasePackAnswers() async throws {
@@ -498,9 +535,8 @@ extension SharedGatewaySuite {
             let headers = length.map { ["Content-Length": String($0)] } ?? [:]
             let response = try #require(
                 HTTPURLResponse(url: try url(outside), statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers))
-            return await withCheckedContinuation { continuation in
-                collector.urlSession(session, dataTask: task, didReceive: response,
-                                     completionHandler: { continuation.resume(returning: $0) })
+            return try await waitForCallback {
+                collector.urlSession(session, dataTask: task, didReceive: response, completionHandler: $0)
             }
         }
 
@@ -553,20 +589,43 @@ extension SharedGatewaySuite {
             #expect(value.error == nil)
         }
 
+        // MARK: Stopped loads
+
+        /// MapLibre cancels the tiles that leave the view all the time. Stopping a load cancels the gateway's own
+        /// request, and its answer (cancelled, as the held response shows) is dropped and counted nowhere. The load is
+        /// cancelled through a session, whose loading thread runs its run loop: started from a test's task, the gateway
+        /// would queue an answer on a run loop that never runs, and a broken stop would pass.
+        @Test func aStoppedOnlineLoadCancelsItsRequestAndDropsTheAnswerUncounted() async throws {
+            let gate = StubGate()
+            defer { gate.release() }
+            server.route(try Self.url(Self.outside)) { _ in
+                StubResponse(status: 200, body: Data("online tile".utf8), gate: gate)
+            }
+            configure()
+            let load = Task { try await get(Self.outside) }
+            try await Self.waitUntil { server.requests.count == 1 }
+            load.cancel()
+            try await Self.waitUntil { !logged.events.isEmpty }
+            #expect(logged.events == [.answerDropped])
+            #expect(counters == GatewayCounters())
+            #expect(server.requests.count == 1)
+        }
+
         // MARK: The gateway's own session
 
         /// The second step of an online tile, as `TileGateway` takes it; the answer the completion or the call gives.
-        private static func send(_ online: OnlineTile) async -> TileAnswer {
-            await withCheckedContinuation { continuation in
-                let sent = GatewayState.shared.send(online) { continuation.resume(returning: $0) }
-                if case .answer(let answer) = sent { continuation.resume(returning: answer) }
+        private static func send(_ online: OnlineTile) async throws -> TileAnswer {
+            try await waitForCallback { resume in
+                let sent = GatewayState.shared.send(online, completion: resume)
+                if case .answer(let answer) = sent { resume(answer) }
             }
         }
 
         /// The online step of a tile request, from `start`; nil, and a recorded issue, when it is not routed online.
-        private static func routedOnline(_ tile: TileRequest) throws -> OnlineTile? {
+        private static func routedOnline(_ tile: TileRequest,
+                                         sourceLocation: SourceLocation = #_sourceLocation) throws -> OnlineTile? {
             guard case .online(let online) = GatewayState.shared.start(URLRequest(url: try url(tile))) else {
-                Issue.record("the tile was not routed online")
+                Issue.record("the tile was not routed online", sourceLocation: sourceLocation)
                 return nil
             }
             return online
@@ -582,7 +641,7 @@ extension SharedGatewaySuite {
             let body = Data("new session".utf8)
             replacement.route(try Self.url(Self.outside), body: body)
             configure(sessionConfiguration: replacement.configuration)
-            guard case .response(let response, let data) = await Self.send(online) else {
+            guard case .response(let response, let data) = try await Self.send(online) else {
                 Issue.record("no response")
                 return
             }
@@ -597,7 +656,7 @@ extension SharedGatewaySuite {
             configure()
             let online = try #require(try Self.routedOnline(Self.outside))
             configure(onlineAllowed: false)
-            guard case .failure(let error) = await Self.send(online) else {
+            guard case .failure(let error) = try await Self.send(online) else {
                 Issue.record("not a failure")
                 return
             }

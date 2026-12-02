@@ -60,6 +60,8 @@ enum GatewayLogEvent: Sendable, Equatable {
     case pauseStarted(seconds: Int64)
     /// A pause was seen over.
     case pauseEnded
+    /// An online answer, the cancelled one `stopLoading` causes included, arrived after `stopLoading` and was dropped.
+    case answerDropped
 }
 
 /// What `TileGateway` does with a request it accepted.
@@ -337,6 +339,13 @@ final class GatewayState: Sendable {
         request.setValue(nil, forHTTPHeaderField: "If-None-Match")
         request.setValue(nil, forHTTPHeaderField: "If-Modified-Since")
         return request
+    }
+
+    /// `TileGateway` dropped an online answer because its load was stopped. MapLibre cancels tiles that leave the view
+    /// all the time, so the line is debug (memory only).
+    func answerDropped() {
+        logger.debug("map tile answer dropped: its load was stopped")
+        state.withLock { $0.report(.answerDropped) }
     }
 
     /// The configuration of the gateway's current session (a copy), for tests.

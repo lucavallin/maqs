@@ -471,12 +471,21 @@ import Testing
         #expect(ids(style).last == "maqs-markers-selected")
     }
 
-    @Test func rejectsABaseWithMaqsIds() throws {
-        let layerClash = Data(#"{"sources":{"basemap":{"type":"vector"}},"layers":[{"id":"maqs-x","type":"background"}]}"#.utf8)
-        let sourceClash = Data(#"{"sources":{"basemap":{"type":"vector"},"maqs-s":{"type":"vector"}},"layers":[]}"#.utf8)
-        for base in [layerClash, sourceClash] {
-            #expect(throws: MapError.self) { try StyleAssembler.assemble(base, Self.inputs()) }
+    /// Each base with the part of the `invalidStyle` reason that names the clash; the rest of the wording is not pinned.
+    @Test(arguments: [
+        (#"{"sources":{"basemap":{"type":"vector"}},"layers":[{"id":"maqs-x","type":"background"}]}"#,
+         #"layer id "maqs-x""#),
+        (#"{"sources":{"basemap":{"type":"vector"},"maqs-s":{"type":"vector"}},"layers":[]}"#, #"source id "maqs-s""#),
+    ])
+    func rejectsABaseWithMaqsIds(_ base: String, reason: String) throws {
+        let error = try #require(throws: MapError.self) {
+            try StyleAssembler.assemble(Data(base.utf8), Self.inputs())
         }
+        guard case .invalidStyle(let given) = error else {
+            Issue.record("not an invalid style: \(error)")
+            return
+        }
+        #expect(given.contains(reason), "\(given)")
     }
 
     @Test func dropsASourceURLSoTheTemplateApplies() throws {
@@ -493,21 +502,26 @@ import Testing
         }
     }
 
-    @Test func rejectsUnusableBases() {
-        let bases = [
-            "not json", "[]", #"{"sources":{"basemap":{"type":"vector"}}}"#, #"{"layers":[]}"#,
-            #"{"sources":{"other":{"type":"vector"}},"layers":[]}"#, #"{"sources":{"basemap":{"type":"raster"}},"layers":[]}"#,
-            #"{"sources":{"basemap":{"type":"vector"}},"layers":[{"id":"a","type":"background"},"x"]}"#,
-            #"{"sources":{"basemap":{"type":"vector"},"extra":3},"layers":[]}"#,
-        ]
-        for base in bases {
-            do {
-                _ = try StyleAssembler.assemble(Data(base.utf8), Self.inputs())
-                Issue.record("accepted \(base)")
-            } catch {
-                guard case .invalidStyle(let reason) = error else { Issue.record("wrong error for \(base)"); continue }
-                #expect(!reason.isEmpty)
-            }
+    /// Each base with the part of the `invalidStyle` reason that says what is wrong with it.
+    @Test(arguments: [
+        ("not json", "not valid JSON"),
+        ("[]", "style is not a JSON object"),
+        (#"{"sources":{"basemap":{"type":"vector"}}}"#, #"no "layers" array"#),
+        (#"{"layers":[]}"#, #"no "basemap" source"#),
+        (#"{"sources":{"other":{"type":"vector"}},"layers":[]}"#, #"no "basemap" source"#),
+        (#"{"sources":{"basemap":{"type":"raster"}},"layers":[]}"#, "not a vector source"),
+        (#"{"sources":{"basemap":{"type":"vector"}},"layers":[{"id":"a","type":"background"},"x"]}"#,
+         #"a "layers" element is not a JSON object"#),
+        (#"{"sources":{"basemap":{"type":"vector"},"extra":3},"layers":[]}"#, #"source "extra" is not a JSON object"#),
+    ])
+    func rejectsUnusableBases(_ base: String, reason: String) throws {
+        let error = try #require(throws: MapError.self) {
+            try StyleAssembler.assemble(Data(base.utf8), Self.inputs())
         }
+        guard case .invalidStyle(let given) = error else {
+            Issue.record("not an invalid style: \(error)")
+            return
+        }
+        #expect(given.contains(reason), "\(given)")
     }
 }
