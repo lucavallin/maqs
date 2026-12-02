@@ -2,7 +2,7 @@
 
 VersaTiles only hosts the planet at z0-12; Mapterhorn publishes z13-17 per zoom-6 tile as
 `6-<x>-<y>.pmtiles`. Coverage is partial, so each archive is dry-run first and skipped
-when it holds no tiles for the bbox. Opt-in: z14 for Veneto is ~1 GB (ADR 0001).
+when it holds no tiles for the bbox. Opt-in: z13-15 for Veneto is ~2.7 GB (ADR 0001).
 """
 
 from __future__ import annotations

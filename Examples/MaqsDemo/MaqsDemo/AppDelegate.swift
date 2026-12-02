@@ -14,7 +14,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             completionHandler()
             return
         }
-        // UIKit does not mark the handler Sendable. Maqs calls it once, on the main thread, which is what UIKit asks.
+        // UIKit does not mark the handler Sendable. Maqs calls it once, on the main thread, which is what UIKit asks
+        // (ADR 0017, Consequences).
         nonisolated(unsafe) let handler = completionHandler
         maqs.handleEventsForBackgroundURLSession(identifier: identifier) { handler() }
     }

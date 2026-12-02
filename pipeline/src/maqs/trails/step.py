@@ -152,7 +152,9 @@ class TrailsStep:
                 try:
                     _add_elevation(record, sampler, anomalies)
                 except PMTilesError as exc:
-                    # A broken archive is a data condition here; the terrain step fails it itself.
+                    # A tile the sampler cannot read is a data condition here: the terrain step
+                    # checks only the header, section bounds and metadata, never a directory or a
+                    # tile, so this anomaly is the only record of it.
                     sampler = None
                     record.ascent_m = record.descent_m = None
                     anomalies.append(Anomaly("terrain_unreadable", terrain.name, str(exc)))

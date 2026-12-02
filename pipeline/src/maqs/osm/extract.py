@@ -1,6 +1,9 @@
 """Geofabrik input and the per-region osmium cuts every data layer reads.
 
-The extract is downloaded once per run and never re-downloaded (delete it to refresh).
+The extract is downloaded once and reused, --force included. To refresh it, delete it and
+rebuild with --force, because the cuts made from it (including
+`.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers
+trails,places,curvature` does that without asking VersaTiles for the tile layers again.
 Hiking relations are completed across the clip boundary with osmium's smart strategy, so
 a relation that crosses a region border keeps all its member ways (ADR 0006).
 """
