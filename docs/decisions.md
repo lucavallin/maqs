@@ -821,7 +821,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 ## 0017 — `MaqsUI`: the map, the tile gateway and the demo app
 
-**Date:** 2026-10-29 · **Status:** accepted (owner decisions 2026-10-28, look decisions 2026-10-29); closes the question ADR 0014 left open for `MaqsUI`; puts ADR 0007's base pack in use; amended 2026-11-25: long press, ranked markers, lines in several stretches and markers for VoiceOver (*Amendment*, below)
+**Date:** 2026-10-29 · **Status:** accepted (owner decisions 2026-10-28, look decisions 2026-10-29); closes the question ADR 0014 left open for `MaqsUI`; puts ADR 0007's base pack in use; amended 2026-11-25: long press, ranked markers, lines in several stretches and markers for VoiceOver (*Amendment*, below); amended 2026-12-02: the compiler enforces the MapLibre boundary (*Amendment*, below)
 
 **Context.** `MaqsUI` is the last of the four sub-projects of Phase 4 (ADR 0014): a SwiftUI map over MapLibre Native that shows the basemap online or from installed regions, draws what an app hands it and credits the sources it shows. Three uses set the requirements: a ride, where the map follows the rider and the recorded track grows behind them; a hike, where a trail picked from the trails layer is drawn in the accent deep in valleys with no signal; and a sight line, a great-circle line along a bearing with the places along it as markers and the stretches out of sight drawn differently. The logic behind each (recording, the sight-line maths, search) stays in the app. The brief asks for the switching strategy between downloaded files and online tiles as an ADR. MapLibre's SwiftPM binary is iOS only (ADR 0003). The design is in `docs/superpowers/specs/2026-10-28-maqs-ui-design.md`, and [`docs/architecture.md`](architecture.md#map) describes the result.
 
@@ -923,6 +923,8 @@ The full circle needed sorting on number keys and skipping the repeat check acro
   - a public point-to-coordinate conversion, so apps build their own gestures: it would put MapLibre's coordinate space in the public API;
   - several active line ids: one active line made of runs keeps "the one line in the accent" true.
 - **Not verified:** the long press with real touches (the tests call the handler and check the recognizer's settings), and VoiceOver on a device.
+
+**Amendment (2026-12-02): the compiler enforces the MapLibre boundary.** `MaqsUI` imports MapLibre with `internal import` (SE-0409), as it imports `MaqsPMTiles`, CryptoKit, Network and Synchronization, so a public declaration that names one of their types no longer compiles ("uses an internal type"). That covers what the line-based checks of the `guards` job of `swift.yml` can miss, such as a public signature split over several lines. A module takes the most permissive import of a dependency across its files, and the compiler refuses a plain import beside the internal ones ("ambiguous implicit access level"): only an explicit `public import` could make the dependency public again. The line-based checks stay as a backstop. Built with Xcode 27.2 (Swift 6.4.2) for macOS and the iOS simulator; CI's Xcode 26.6 has not built it yet.
 
 ## 0018 — Warnings as errors from the CI commands, not from `Package.swift`
 

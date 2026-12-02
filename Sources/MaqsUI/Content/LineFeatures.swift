@@ -1,4 +1,6 @@
+import CoreLocation
 import Foundation
+import os
 
 /// Builds the GeoJSON of the `maqs-lines` source from the app's lines.
 enum LineFeatures {

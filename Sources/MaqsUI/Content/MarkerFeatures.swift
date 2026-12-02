@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import os
 
 /// What the GeoJSON of a marker needs, without the UIKit content type.
 struct MarkerKey: Equatable {

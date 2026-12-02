@@ -1,6 +1,6 @@
-import CoreGraphics
+internal import CoreGraphics
 import Foundation
-import ImageIO
+internal import ImageIO
 
 /// Turns a terrarium image into an `ElevationTile` through ImageIO. Only PNG and WebP bytes reach an ImageIO decoder:
 /// tiles come from the network and from downloaded archives, and every other format ImageIO reads is one more parser

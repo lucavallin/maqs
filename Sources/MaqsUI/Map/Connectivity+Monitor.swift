@@ -1,5 +1,5 @@
 import Foundation
-import Network
+internal import Network
 
 extension Connectivity {
     /// The device's connectivity from `NWPathMonitor`: the current path first, then every change. The monitor stops

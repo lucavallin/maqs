@@ -1,5 +1,5 @@
 import Foundation
-import MaqsPMTiles
+internal import MaqsPMTiles
 
 /// Elevation tiles from an installed PMTiles archive. Immutable over a `Sendable` archive.
 final class LocalTileProvider: TileProvider {

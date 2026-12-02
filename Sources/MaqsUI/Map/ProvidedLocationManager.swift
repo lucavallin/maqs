@@ -1,6 +1,6 @@
 #if canImport(MapLibre)
 import CoreLocation
-import MapLibre
+internal import MapLibre
 
 /// The location manager of a map whose app passes the locations itself (``UserLocationMode/provided``): MapLibre gets
 /// what ``provide(_:)`` is given and nothing else. It never asks for permission and reports when-in-use authorisation,

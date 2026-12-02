@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+internal import SQLite3
 
 /// A read-only SQLite connection to one layer file, opened as an immutable URI: no locks, no journal, no `-wal` or
 /// `-shm` file. No value it reads or binds is longer than ``maximumValueBytes``.

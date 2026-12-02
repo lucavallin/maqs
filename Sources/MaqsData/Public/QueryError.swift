@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+internal import SQLite3
 
 /// Why a reader could not open its files or answer a query.
 ///

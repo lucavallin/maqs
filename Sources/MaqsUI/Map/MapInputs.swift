@@ -1,5 +1,6 @@
 import Foundation
 import MaqsCore
+import os
 
 /// The zoom range and bounds of a tile archive, read once from its header.
 struct ArchiveInfo: Sendable, Equatable {

@@ -1,5 +1,5 @@
 import Foundation
-import MaqsPMTiles
+internal import MaqsPMTiles
 
 /// Why a PMTiles file could not be read. A file that throws any of these is damaged, truncated or not a PMTiles archive.
 public enum PMTilesError: Error, Equatable, LocalizedError {

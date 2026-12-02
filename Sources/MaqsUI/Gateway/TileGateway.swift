@@ -1,5 +1,5 @@
 import Foundation
-import Synchronization
+internal import Synchronization
 
 /// Answers MapLibre's tile requests: from an installed region's archive, from the network through the gateway's own
 /// session, or from a base pack when the network cannot answer. ``GatewayState`` makes every decision; this class is

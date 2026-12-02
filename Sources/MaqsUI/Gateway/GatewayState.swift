@@ -1,6 +1,7 @@
 import Foundation
-import MaqsPMTiles
-import Synchronization
+internal import MaqsPMTiles
+internal import Synchronization
+import os
 
 /// What the gateway needs from the map: the online tile templates, whether it may use them, and how to reach them.
 struct GatewayConfiguration: Sendable {

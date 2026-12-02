@@ -1,5 +1,5 @@
 #if canImport(UIKit)
-import CryptoKit
+internal import CryptoKit
 import Foundation
 import UIKit
 

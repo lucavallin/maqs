@@ -2,9 +2,10 @@
 import CoreLocation
 import Foundation
 import MaqsCore
-import MaqsPMTiles
+internal import MaqsPMTiles
 import SwiftUI
 import UIKit
+import os
 
 /// What a map needs from its surroundings, replaced in tests: the base of the gateway's session, where connectivity
 /// comes from and how often the gateway's pause and counters are read.

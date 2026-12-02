@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The glyphs, sprite and default styles that ship in the package bundle, so an installed region
 /// draws labels and icons with no network. `scripts/update-map-assets.sh` generates the files.

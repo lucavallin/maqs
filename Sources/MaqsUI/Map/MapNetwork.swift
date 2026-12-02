@@ -1,6 +1,7 @@
 #if canImport(MapLibre)
 import Foundation
-import MapLibre
+internal import MapLibre
+import os
 
 /// MapLibre's network set-up, done once per process before the first map view exists.
 ///

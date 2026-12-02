@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The SQLite layers `MaqsData` reads, by their `metadata.layer` value.
 enum Layer: String, Sendable {

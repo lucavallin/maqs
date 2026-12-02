@@ -1,5 +1,5 @@
 #if canImport(MapLibre)
-import MapLibre
+internal import MapLibre
 import UIKit
 
 /// MapLibre's view without its ornaments among its accessibility children, and with the app's markers among them.

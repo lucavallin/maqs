@@ -1,5 +1,5 @@
 import Foundation
-import SQLite3
+internal import SQLite3
 
 /// The rule every full-text search shares: what the user typed becomes an FTS5 expression with no syntax of its own.
 enum FullText {

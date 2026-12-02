@@ -1,9 +1,10 @@
 #if canImport(MapLibre)
 import CoreLocation
-import MapLibre
+internal import MapLibre
 import MaqsCore
 import SwiftUI
 import UIKit
+import os
 
 /// Shows a ``MaqsMap``. The view follows the colour scheme of its environment: the light style in light mode, the dark
 /// one in dark mode. It draws no controls, no compass, logo or scale; the app places its own chrome, and
