@@ -8,6 +8,12 @@ from maqs.cache import TIMEOUT_S, FetchError, download, md5_of, parse_md5_sideca
 
 
 class FakeResponse(io.BytesIO):
+    """What urlopen returns, as far as download reads it: a body and the final URL."""
+
+    def __init__(self, body: bytes, url: str = "https://example.test/x.pbf"):
+        super().__init__(body)
+        self.url = url
+
     def __enter__(self):
         return self
 
@@ -48,6 +54,27 @@ def test_download_failure_leaves_no_file(tmp_path):
     with pytest.raises(FetchError, match="connection reset"):
         download("https://example.test/x.pbf", dest, user_agent="t", opener=opener)
     assert not dest.exists() and not list(tmp_path.iterdir())
+
+
+def test_download_refuses_a_non_https_url_without_opening_it(tmp_path):
+    opened = []
+
+    def opener(request, timeout=None):
+        opened.append(request)
+        return FakeResponse(b"127.0.0.1 localhost\n")
+
+    with pytest.raises(FetchError, match="only https URLs"):
+        download("file:///etc/hosts", tmp_path / "hosts", user_agent="t", opener=opener)
+    assert opened == [] and list(tmp_path.iterdir()) == []
+
+
+def test_download_refuses_a_redirect_off_https_and_leaves_no_file(tmp_path):
+    def opener(request, timeout=None):
+        return FakeResponse(b"payload", url="http://example.test/x.pbf")
+
+    with pytest.raises(FetchError, match=r"redirected to a non-https URL \(http\)"):
+        download("https://example.test/x.pbf", tmp_path / "x.pbf", user_agent="t", opener=opener)
+    assert list(tmp_path.iterdir()) == []
 
 
 class TruncatedResponse(FakeResponse):

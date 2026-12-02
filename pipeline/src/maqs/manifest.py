@@ -59,26 +59,73 @@ def asset_url(release: str, file: str) -> str:
     return f"https://github.com/{REPO}/releases/download/{release}/{file}"
 
 
+def _check_report_shape(report: object, label: str) -> dict:
+    """The shape `report.py` writes, for the fields the manifest reads.
+
+    Reports come from other jobs' artifacts, so a malformed one stops the release with a
+    `ManifestError` rather than a traceback. The types of `bytes`, `sha256` and `data_date` are
+    left to the manifest schema, checked before anything is written.
+    """
+    where = f"{label}: build-report.json"
+    if not isinstance(report, dict):
+        raise ManifestError(f"{where}: expected a JSON object")
+    if not isinstance(report.get("region"), str):
+        raise ManifestError(f"{where}: region must be a string")
+    validation = report.get("validation")
+    if not isinstance(validation, dict) or not isinstance(validation.get("ok"), bool):
+        raise ManifestError(f"{where}: validation needs a boolean ok")
+    failures = validation.get("failures", [])
+    if not isinstance(failures, list) or not all(isinstance(f, str) for f in failures):
+        raise ManifestError(f"{where}: validation.failures must be a list of strings")
+    steps = report.get("steps")
+    if not isinstance(steps, list):
+        raise ManifestError(f"{where}: steps must be a list")
+    for i, step in enumerate(steps):
+        if not (
+            isinstance(step, dict)
+            and isinstance(step.get("name"), str)
+            and isinstance(step.get("status"), str)
+            and isinstance(step.get("outputs"), list)
+        ):
+            raise ManifestError(
+                f"{where}: steps[{i}] needs a string name and status and a list of outputs"
+            )
+        for j, output in enumerate(step["outputs"]):
+            if not isinstance(output, dict):
+                raise ManifestError(f"{where}: steps[{i}].outputs[{j}] must be an object")
+            if not output.keys() >= VERSIONED_KEYS:
+                raise ManifestError(f"{where} predates the versioned outputs; rebuild with --force")
+            version = output["layer_schema_version"]
+            if not (
+                isinstance(output.get("file"), str)
+                and isinstance(output["layer"], str)
+                and isinstance(version, int)
+                and not isinstance(version, bool)
+                and output.keys() >= {"bytes", "sha256"}
+            ):
+                raise ManifestError(
+                    f"{where}: steps[{i}].outputs[{j}] needs a string file and layer, an integer"
+                    " layer_schema_version, bytes and sha256"
+                )
+    return report
+
+
 def read_report(dist: Path, label: str) -> dict:
     path = report_path(dist / label)
     if not path.exists():
         raise ManifestError(f"{label}: build-report.json not found")
     try:
-        report = json.loads(path.read_text(encoding="utf-8"))
+        loaded = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ManifestError(f"{label}: build-report.json: {exc}") from exc
-    if report.get("region") != label:
-        raise ManifestError(f"{label}: build-report.json belongs to '{report.get('region')}'")
-    if not report.get("validation", {}).get("ok", False):
-        failures = "; ".join(report.get("validation", {}).get("failures", [])) or "unknown"
+    report = _check_report_shape(loaded, label)
+    if report["region"] != label:
+        raise ManifestError(f"{label}: build-report.json belongs to '{report['region']}'")
+    if not report["validation"]["ok"]:
+        failures = "; ".join(report["validation"].get("failures", [])) or "unknown"
         raise ManifestError(f"{label}: build failed: {failures}")
-    for step in report.get("steps", []):
-        for output in step.get("outputs", []):
-            if not output.keys() >= VERSIONED_KEYS:
-                raise ManifestError(
-                    f"{label}: build-report.json predates the versioned outputs; "
-                    "rebuild with --force"
-                )
+    for step in report["steps"]:
+        for output in step["outputs"]:
             if not output["file"].startswith(f"{label}-"):
                 raise ManifestError(
                     f"{label}: output {output['file']} does not belong to this region"

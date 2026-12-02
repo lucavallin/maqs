@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import re
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -43,14 +44,24 @@ def download(
     user_agent: str = USER_AGENT,
     opener: Callable | None = None,
 ) -> None:
-    """Stream url into dest via a .part file; on any failure leave nothing behind."""
+    """Stream an https url into dest via a .part file; on any failure leave nothing behind."""
+    # urlopen also opens file: and ftp: URLs; an extract only ever comes over TLS.
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise FetchError(f"download of {url} refused: only https URLs are fetched")
     # Resolved per call, not bound at definition, so tests can stub urllib.request.urlopen.
     opener = opener or urllib.request.urlopen
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+    # S310 warns that urlopen opens any scheme; this url's is https, checked above.
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent})  # noqa: S310
     try:
         with opener(request, timeout=TIMEOUT_S) as response, part.open("wb") as out:
+            # urllib follows a redirect to http or ftp, and once TLS is gone the MD5 sidecar from
+            # the same host proves nothing; response.url is the URL after every redirect. Only
+            # the scheme is named, since a redirect target may carry a query string.
+            final = urllib.parse.urlsplit(response.url).scheme
+            if final != "https":
+                raise FetchError(f"redirected to a non-https URL ({final})")
             for chunk in iter(lambda: response.read(1 << 20), b""):
                 out.write(chunk)
         part.replace(dest)

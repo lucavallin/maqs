@@ -297,6 +297,49 @@ def test_truncated_report_is_a_manifest_error(cfg, tmp_path):
         build_manifest(cfg, dist, "data-2026-11", now=NOW)
 
 
+def _with_step(report, **fields):
+    _trails_step(report).update(fields)
+    return report
+
+
+def _with_output(report, **fields):
+    """The report with its first trails output's fields set, or removed where a value is `...`."""
+    output = _trails_step(report)["outputs"][0]
+    for key, value in fields.items():
+        if value is ...:
+            del output[key]
+        else:
+            output[key] = value
+    return report
+
+
+@pytest.mark.parametrize(
+    "malform",
+    [
+        pytest.param(lambda r: [r], id="top-level array"),
+        pytest.param(lambda r: r | {"region": None}, id="region not a string"),
+        pytest.param(lambda r: r | {"validation": [True]}, id="validation a list"),
+        pytest.param(lambda r: r | {"validation": {"ok": "true"}}, id="ok a string"),
+        pytest.param(
+            lambda r: r | {"validation": {"ok": False, "failures": [1]}},
+            id="failure not a string",
+        ),
+        pytest.param(lambda r: r | {"steps": {}}, id="steps an object"),
+        pytest.param(lambda r: _with_step(r, status=None), id="step status not a string"),
+        pytest.param(lambda r: _with_step(r, outputs=["veneto-x.v1.sqlite"]), id="output a string"),
+        pytest.param(lambda r: _with_output(r, file=...), id="output without file"),
+        pytest.param(lambda r: _with_output(r, layer=None), id="layer not a string"),
+        pytest.param(lambda r: _with_output(r, layer_schema_version="1"), id="version a string"),
+        pytest.param(lambda r: _with_output(r, layer_schema_version=True), id="version a bool"),
+        pytest.param(lambda r: _with_output(r, sha256=...), id="output without sha256"),
+    ],
+)
+def test_a_report_of_the_wrong_shape_is_a_manifest_error(tmp_path, malform):
+    dist = write_dist(tmp_path / "dist", {"veneto": malform(region_report("veneto"))})
+    with pytest.raises(ManifestError, match="^veneto: build-report.json: "):
+        read_report(dist, "veneto")
+
+
 def test_base_pack_with_a_non_basemap_output_fails(cfg, tmp_path):
     base = base_report(["triveneto"])
     base["steps"][0]["outputs"][0]["layer"] = "terrain"
