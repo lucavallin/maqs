@@ -24,7 +24,8 @@ import UniformTypeIdentifiers
         (UInt8(120 + x), UInt8(10 + y * 40 + x), UInt8(255 - x * 50 - y))
     }
 
-    private func png(width: Int = 4, height: Int = 4, bitsPerComponent: Int) throws -> Data {
+    /// The test image written by ImageIO as `type`.
+    private func encoded(as type: UTType = .png, width: Int = 4, height: Int = 4, bitsPerComponent: Int) throws -> Data {
         let bytesPerComponent = bitsPerComponent / 8
         var pixels = [UInt8](repeating: 0, count: width * height * 4 * bytesPerComponent)
         for y in 0..<height {
@@ -47,7 +48,7 @@ import UniformTypeIdentifiers
             return try #require(context.makeImage())
         }
         let output = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil))
+        let destination = try #require(CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
         #expect(CGImageDestinationFinalize(destination))
         return output as Data
@@ -63,23 +64,51 @@ import UniformTypeIdentifiers
     }
 
     @Test func an8BitPNGDecodesThroughTheProviderBytes() throws {
-        expectValues(try TerrariumDecoder.decode(try png(bitsPerComponent: 8), expectedSize: 4))
+        expectValues(try TerrariumDecoder.decode(try encoded(bitsPerComponent: 8), expectedSize: 4))
     }
 
     @Test func a16BitPNGDecodesThroughTheRedrawToTheSameValues() throws {
-        expectValues(try TerrariumDecoder.decode(try png(bitsPerComponent: 16), expectedSize: nil))
+        expectValues(try TerrariumDecoder.decode(try encoded(bitsPerComponent: 16), expectedSize: 4))
     }
 
     @Test func aNonSquareImageIsUndecodable() throws {
-        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(try png(width: 4, height: 2, bitsPerComponent: 8), expectedSize: nil) }
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(try encoded(width: 4, height: 2, bitsPerComponent: 8), expectedSize: 4) }
     }
 
     @Test func aSizeOtherThanExpectedIsUndecodable() throws {
-        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(try png(bitsPerComponent: 8), expectedSize: 512) }
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(try encoded(bitsPerComponent: 8), expectedSize: 512) }
     }
 
     @Test func garbageIsUndecodable() {
-        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(Data("not an image".utf8), expectedSize: nil) }
-        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(Data(), expectedSize: nil) }
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(Data("not an image".utf8), expectedSize: 4) }
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(Data(), expectedSize: 4) }
+    }
+
+    /// Formats ImageIO decodes too; JPEG is lossy, so it would also give wrong heights.
+    static let otherFormats: [UTType] = [.tiff, .jpeg]
+
+    @Test(arguments: otherFormats)
+    func anImageInAnotherFormatIsUndecodableAtTheExpectedSize(_ type: UTType) throws {
+        let data = try encoded(as: type, bitsPerComponent: 8)
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(data, expectedSize: 4) }
+    }
+
+    /// Whether ImageIO on this platform can write `type`, so a test image in it can be made.
+    static func canWrite(_ type: UTType) -> Bool {
+        (CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []).contains(type.identifier)
+    }
+
+    @Test(.enabled(if: canWrite(.heic), "ImageIO cannot write HEIC here, so no HEIC tile can be made"))
+    func aHEICImageIsUndecodableAtTheExpectedSize() throws {
+        let data = try encoded(as: .heic, bitsPerComponent: 8)
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(data, expectedSize: 4) }
+    }
+
+    /// The signature is read without trapping on bytes too short to hold it.
+    @Test func aSignatureCutShortIsUndecodable() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A])
+        let webp = Data("RIFF".utf8) + Data([0, 0, 0, 0]) + Data("WEB".utf8)
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(png, expectedSize: 4) }
+        #expect(throws: TerrainError.undecodableTile) { try TerrariumDecoder.decode(webp, expectedSize: 4) }
     }
 }

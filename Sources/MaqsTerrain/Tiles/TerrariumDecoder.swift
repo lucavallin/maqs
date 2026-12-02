@@ -2,15 +2,22 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// Turns a terrarium image (WebP or PNG) into an `ElevationTile` through ImageIO.
+/// Turns a terrarium image into an `ElevationTile` through ImageIO. Only PNG and WebP bytes reach an ImageIO decoder:
+/// tiles come from the network and from downloaded archives, and every other format ImageIO reads is one more parser
+/// of untrusted bytes, while a lossy one such as JPEG or HEIC would decode to wrong heights. A lossy WebP still decodes.
 enum TerrariumDecoder {
-    /// Decodes tile bytes; `expectedSize` rejects a tile whose side differs, nil accepts any square size.
-    static func decode(_ data: Data, expectedSize: Int?) throws(TerrainError) -> ElevationTile {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+    /// Decodes tile bytes; a tile that is not PNG or WebP, not square or not `expectedSize` pixels on a side is
+    /// `TerrainError.undecodableTile`.
+    static func decode(_ data: Data, expectedSize: Int) throws(TerrainError) -> ElevationTile {
+        // The signature picks the type before ImageIO sees the bytes; ImageIO's own detection must then agree, so
+        // neither a gap in the signature check nor a change in ImageIO's sniffing lets another decoder run.
+        guard let type = signatureType(of: data),
+            let source = CGImageSourceCreateWithData(
+                data as CFData, [kCGImageSourceTypeIdentifierHint: type] as CFDictionary),
+            CGImageSourceGetType(source) as String? == type,
             CGImageSourceGetCount(source) > 0,
             let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-            image.width == image.height, image.width > 0,
-            expectedSize == nil || expectedSize == image.width,
+            image.width == image.height, image.width > 0, image.width == expectedSize,
             let rgba = providerBytes(of: image) ?? redrawnBytes(of: image)
         else {
             throw .undecodableTile
@@ -22,6 +29,16 @@ enum TerrariumDecoder {
             elevations[index] = Float(Terrarium.elevation(red: rgba[offset], green: rgba[offset + 1], blue: rgba[offset + 2]))
         }
         return try ElevationTile(size: size, elevations: elevations)
+    }
+
+    /// The type identifier the bytes' signature names: PNG's eight bytes, or a RIFF container of type WEBP; nil for
+    /// anything else.
+    private static func signatureType(of data: Data) -> String? {
+        let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        if data.starts(with: png) { return "public.png" }
+        let isWebP = data.count >= 12 && data.prefix(4).elementsEqual("RIFF".utf8)
+            && data.dropFirst(8).prefix(4).elementsEqual("WEBP".utf8)
+        return isWebP ? "org.webmproject.webp" : nil
     }
 
     /// The provider's own bytes, repacked to four per pixel, when the layout is plain 8-bit RGB(A).
