@@ -6,6 +6,8 @@ import SwiftUI
 /// elevation profile along the line.
 struct SightLineSheet: View {
     let model: DemoModel
+    /// How much of the map's bottom the sheet covers, in points, for the map's insets; 0 once the sheet is gone.
+    @Binding var height: CGFloat
     @State private var bearing = 0.0
     @State private var detent = PresentationDetent.medium
     @State private var origin: CLLocationCoordinate2D?
@@ -65,16 +67,9 @@ struct SightLineSheet: View {
         }
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        // The map above the medium sheet stays in use, so its centre and fitted boxes keep clear of the sheet. The large
-        // sheet covers the map; its height would only push the centre off the screen, so the medium height stays.
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            if detent == .medium { model.sheetHeight = height }
-        }
+        .modifier(RestingMediumHeight(detent: detent, height: $height))
         .onAppear { origin = model.map.camera.center }
-        .onDisappear {
-            model.sheetHeight = 0
-            model.clearSightLine()
-        }
+        .onDisappear { model.clearSightLine() }
         .task(id: Request(origin: origin, bearing: bearing, hasTerrain: model.terrain != nil)) {
             guard let origin else { return }
             do {
@@ -123,6 +118,40 @@ struct SightLineSheet: View {
             longitude = origin?.longitude
             self.bearing = bearing
             self.hasTerrain = hasTerrain
+        }
+    }
+
+    /// Hands `height` the sheet's height at the medium detent once the sheet rests there. The map above the medium
+    /// sheet stays in use, so its centre and fitted boxes keep clear of the sheet; the large sheet covers the map, and
+    /// its height would only push the centre off the screen, so the medium height stays. A drag between the detents
+    /// resizes the sheet every frame and keeps the selection at medium until it settles, so the measured height stays
+    /// here, where a frame re-runs only this modifier, and goes to `height` once it has held for 200 ms at medium,
+    /// after a drag or a rotation; a drag that pauses that long counts as at rest. The first height goes at once, so
+    /// the box the sheet fits when it opens keeps clear of it.
+    private struct RestingMediumHeight: ViewModifier {
+        let detent: PresentationDetent
+        @Binding var height: CGFloat
+        @State private var measured: CGFloat = 0
+
+        func body(content: Content) -> some View {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured = $0 }
+                // Keyed on the detent too, since the selection and the final height can arrive in either order: the
+                // large detent cancels a pending write, and settling at medium starts one.
+                .task(id: detent == .medium ? measured : nil) {
+                    guard detent == .medium, measured > 0 else { return }
+                    if height > 0 {
+                        do {
+                            try await Task.sleep(for: .milliseconds(200))
+                            try Task.checkCancellation()
+                        } catch {
+                            // The height or the detent changed again, or the sheet has gone; the newer state decides.
+                            return
+                        }
+                    }
+                    height = measured
+                }
+                .onDisappear { height = 0 }
         }
     }
 }

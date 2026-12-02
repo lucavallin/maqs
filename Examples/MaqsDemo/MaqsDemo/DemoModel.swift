@@ -32,8 +32,6 @@ final class DemoModel {
     private(set) var sightLineProblem: String?
     /// The sheet on screen, if any.
     var sheet: DemoSheet?
-    /// How much of the map's bottom a sheet that keeps the map in use covers, in points; 0 for none.
-    var sheetHeight: CGFloat = 0
     /// The last problem that is not a pack's own state, for the banner and for the regions sheet that covers it.
     var message: String?
     @ObservationIgnored private var started = false
@@ -122,6 +120,16 @@ final class DemoModel {
     }
 
     // MARK: Packs
+
+    /// The packs downloading now, with their display names and progress, by name. `Maqs` runs one install at a time,
+    /// so there is at most one; a pack waiting its turn is queued, not downloading.
+    var downloads: [(id: PackID, name: String, fraction: Double)] {
+        maqs.state.packs.compactMap { id, state in
+            guard case .downloading(let progress) = state else { return nil }
+            return (id, maqs.state.catalog?.pack(id)?.displayName ?? String(describing: id), progress.fraction)
+        }
+        .sorted { $0.name < $1.name }
+    }
 
     /// Downloads `pack`, then hands the readers the new files. The pack's state shows the progress and the failure of
     /// a download that started; an install refused before it starts leaves the state as it was and shows in `message`.

@@ -5,6 +5,9 @@ import SwiftUI
 /// The one screen: the map, the app's own chrome over it, and the sheets.
 struct MapScreen: View {
     @Bindable var model: DemoModel
+    /// How much of the map's bottom a sheet that keeps the map in use covers, in points; 0 for none. Only the
+    /// sight-line sheet writes it.
+    @State private var sheetHeight: CGFloat = 0
 
     var body: some View {
         // The map runs under the status bar and the bottom bar; its centre and fitted boxes keep to what they leave
@@ -13,7 +16,7 @@ struct MapScreen: View {
             MaqsMapView(map: model.map)
                 .ignoresSafeArea()
                 .onChange(of: proxy.safeAreaInsets, initial: true) { _, insets in updateInsets(insets) }
-                .onChange(of: model.sheetHeight) { updateInsets(proxy.safeAreaInsets) }
+                .onChange(of: sheetHeight) { updateInsets(proxy.safeAreaInsets) }
         }
         .safeAreaInset(edge: .bottom) { BottomBar(model: model) }
         .overlay(alignment: .top) {
@@ -30,7 +33,7 @@ struct MapScreen: View {
             switch sheet {
             case .regions: RegionsSheet(model: model)
             case .trailSearch: TrailSearchSheet(model: model)
-            case .sightLine: SightLineSheet(model: model)
+            case .sightLine: SightLineSheet(model: model, height: $sheetHeight)
             case .trail(let trail): TrailRecordSheet(model: model, trail: trail)
             case .place(let place): PlaceRecordSheet(place: place)
             }
@@ -42,7 +45,7 @@ extension MapScreen {
     /// The bars, or a sheet the map stays usable above, whichever covers more of the bottom.
     private func updateInsets(_ safeArea: EdgeInsets) {
         var insets = safeArea
-        insets.bottom = max(insets.bottom, model.sheetHeight)
+        insets.bottom = max(insets.bottom, sheetHeight)
         model.map.contentInsets = insets
     }
 }
@@ -119,6 +122,8 @@ private struct Banners: View {
     let model: DemoModel
 
     var body: some View {
+        let downloads = model.downloads
+        let banners = anyBanner(downloading: !downloads.isEmpty)
         VStack(alignment: .leading, spacing: 6) {
             if model.map.connectivity == .offline {
                 Label("Offline: the map shows the downloaded regions and what it saw before.", systemImage: "wifi.slash")
@@ -129,7 +134,7 @@ private struct Banners: View {
             if let error = model.map.lastError {
                 Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
             }
-            ForEach(downloads, id: \.name) { download in
+            ForEach(downloads, id: \.id) { download in
                 ProgressView(value: download.fraction) { Text("Downloading \(download.name)") }
             }
             if let region = model.map.uninstalledRegion {
@@ -154,16 +159,9 @@ private struct Banners: View {
         .background(.regularMaterial.opacity(banners ? 1 : 0), in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private var banners: Bool {
+    /// Whether any banner shows, so the material is drawn only behind one.
+    private func anyBanner(downloading: Bool) -> Bool {
         model.map.connectivity == .offline || model.map.onlineTilesPaused || model.map.lastError != nil
-            || !downloads.isEmpty || model.map.uninstalledRegion != nil || model.message != nil
-    }
-
-    private var downloads: [(name: String, fraction: Double)] {
-        model.maqs.state.packs.compactMap { id, state in
-            guard case .downloading(let progress) = state else { return nil }
-            return (model.maqs.state.catalog?.pack(id)?.displayName ?? String(describing: id), progress.fraction)
-        }
-        .sorted { $0.name < $1.name }
+            || downloading || model.map.uninstalledRegion != nil || model.message != nil
     }
 }
