@@ -72,10 +72,7 @@ public actor Trails {
         for (index, file) in files.enumerated() {
             let statement = try file.connection.prepare(TrailRows.areaSQL)
             defer { statement.reset() }
-            try statement.bind(area.maxLongitude, at: 1)
-            try statement.bind(area.minLongitude, at: 2)
-            try statement.bind(area.maxLatitude, at: 3)
-            try statement.bind(area.minLatitude, at: 4)
+            try area.bind(to: statement)
             try statement.bind(difficulty.map { Int64($0.lowerBound) }, at: 5)
             try statement.bind(difficulty.map { Int64($0.upperBound) }, at: 6)
             try statement.bind(Int64(limit), at: 7)

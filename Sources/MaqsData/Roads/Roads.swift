@@ -54,23 +54,15 @@ public actor Roads {
         guard (1...500).contains(within) else { throw .invalidInput("within must be within 1...500 metres") }
         guard (1...100).contains(limit) else { throw .invalidInput("limit must be within 1...100") }
 
-        let latitudeDegrees = within / Self.metresPerDegree
-        // Longitude degrees shrink towards the poles; near them take the whole range rather than divide by ~0.
-        let cosine = cos(position.latitude * .pi / 180)
-        let longitudeDegrees = cosine < 0.01 ? 360 : latitudeDegrees / cosine
-        let latitudeMargin = latitudeDegrees + Self.rtreeMargin
-        let longitudeMargin = longitudeDegrees + Self.rtreeMargin
+        let box = QueryArea(around: position, reaching: within)
 
         var found: [Candidate] = []
         var seen: Set<Int64> = []
         for (index, file) in files.enumerated() {
             let statement = try file.connection.prepare("\(Self.select(file)) JOIN segments_rtree r ON r.id = s.id "
-                + "WHERE r.min_lon <= ?1 AND r.max_lon >= ?2 AND r.min_lat <= ?3 AND r.max_lat >= ?4 ORDER BY s.id")
+                + "WHERE \(QueryArea.rtreeCondition) ORDER BY s.id")
             defer { statement.reset() }
-            try statement.bind(position.longitude + longitudeMargin, at: 1)
-            try statement.bind(position.longitude - longitudeMargin, at: 2)
-            try statement.bind(position.latitude + latitudeMargin, at: 3)
-            try statement.bind(position.latitude - latitudeMargin, at: 4)
+            try box.bind(to: statement)
             var thisFile: [Int64] = []
             while try statement.step() {
                 let row = Self.row(statement)
@@ -78,7 +70,8 @@ public actor Roads {
                 thisFile.append(row.wayID)
                 if seen.contains(row.wayID) { continue }
                 let geometry = try Self.decode(row, in: file)
-                guard let hit = Geodesy.nearestPoint(on: geometry, to: position), hit.distance <= within else { continue }
+                guard let hit = Geodesy.nearestPoint(on: geometry, to: Self.position(position, beside: geometry)),
+                      hit.distance <= within else { continue }
                 found.append(Candidate(row: row, geometry: geometry, file: file, fileIndex: index, hit: hit))
             }
             seen.formUnion(thisFile)
@@ -161,13 +154,19 @@ public actor Roads {
         return result
     }
 
-    // MARK: Rows
+    /// `position` moved a full turn east or west when that brings it within 180° of longitude of `line`'s first
+    /// vertex. ``Geodesy/nearestPoint(on:to:)`` measures in a local plane that does not wrap at ±180, so a way just
+    /// across the line is measured from the moved position.
+    private static func position(_ position: CLLocationCoordinate2D, beside line: [CLLocationCoordinate2D])
+        -> CLLocationCoordinate2D {
+        guard let first = line.first else { return position }
+        let difference = position.longitude - first.longitude
+        guard abs(difference) > 180 else { return position }
+        return CLLocationCoordinate2D(
+            latitude: position.latitude, longitude: position.longitude - (difference > 0 ? 360 : -360))
+    }
 
-    /// Metres per degree of latitude on the sphere the module measures with (`6_371_008.8 × π / 180`), rounded; the
-    /// box only has to contain the circle, and the margin below covers the rounding.
-    private static let metresPerDegree = 111_195.0
-    /// Slack for the R*Tree's float32 rounding of its boxes, in degrees (about a metre).
-    private static let rtreeMargin = 1e-5
+    // MARK: Rows
 
     /// One `segments` row before its corners are read.
     struct Row {
@@ -229,15 +228,13 @@ public actor Roads {
                 minLat = min(minLat, point.latitude)
                 maxLat = max(maxLat, point.latitude)
             }
+            let margin = QueryArea.rtreeMargin
+            let box = QueryArea(stored: minLon - margin, minLat - margin, maxLon + margin, maxLat + margin)
             for file in files {
                 let statement = try file.connection.prepare("\(select(file)) JOIN segments_rtree r ON r.id = s.id "
-                    + "WHERE r.min_lon <= ?1 AND r.max_lon >= ?2 AND r.min_lat <= ?3 AND r.max_lat >= ?4 "
-                    + "AND s.osm_way_id = ?5 ORDER BY s.id LIMIT 1")
+                    + "WHERE \(QueryArea.rtreeCondition) AND s.osm_way_id = ?5 ORDER BY s.id LIMIT 1")
                 defer { statement.reset() }
-                try statement.bind(maxLon + rtreeMargin, at: 1)
-                try statement.bind(minLon - rtreeMargin, at: 2)
-                try statement.bind(maxLat + rtreeMargin, at: 3)
-                try statement.bind(minLat - rtreeMargin, at: 4)
+                try box.bind(to: statement)
                 try statement.bind(segment.id, at: 5)
                 guard try statement.step() else { continue }
                 return try stored(row(statement), in: file)

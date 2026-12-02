@@ -14,9 +14,6 @@ import CoreLocation
 struct LookaheadWalk {
     /// How far before and after a junction the turn onto a branch is measured, in metres.
     private static let turnReach = 20.0
-    /// Half the side of the R*Tree box searched around a node, in degrees: it covers the polyline's 1e-6° rounding and
-    /// the R*Tree's float32 rounding.
-    private static let nodeBox = 1e-5
     /// How far a node met mid-way can lie from its junction row's point, in metres. The row places the node on the
     /// stored line, from which the 5 m vertex merge may have dropped the node's own vertex: a dropped vertex lies
     /// within 5 m of a kept one, or within 10 m near the way's last vertex, where the merge also runs backward. The
@@ -354,19 +351,14 @@ struct LookaheadWalk {
         while cursor < places.count {
             let place = places[cursor]
             cursor += 1
-            let latitudeBox = Self.nodeBox + place.slack / Geodesy.metresPerDegreeLatitude
-            // Longitude degrees shrink towards the poles; the floor keeps the box finite there.
-            let cosine = max(cos(place.coordinate.latitude * .pi / 180), 0.01)
-            let longitudeBox = Self.nodeBox + place.slack / (Geodesy.metresPerDegreeLongitudeAtEquator * cosine)
+            // The box's margin beyond the slack (`QueryArea.rtreeMargin`) covers the polyline's 1e-6° rounding and
+            // the R*Tree's float32 rounding.
+            let box = QueryArea(around: place.coordinate, reaching: place.slack)
             for (index, file) in files.enumerated() {
                 let ends = try file.connection.prepare("\(Roads.select(file)) JOIN segments_rtree r ON r.id = s.id "
-                    + "WHERE r.min_lon <= ?1 AND r.max_lon >= ?2 AND r.min_lat <= ?3 AND r.max_lat >= ?4 "
-                    + "AND (s.start_node = ?5 OR s.end_node = ?5) ORDER BY s.id")
+                    + "WHERE \(QueryArea.rtreeCondition) AND (s.start_node = ?5 OR s.end_node = ?5) ORDER BY s.id")
                 defer { ends.reset() }
-                try ends.bind(place.coordinate.longitude + longitudeBox, at: 1)
-                try ends.bind(place.coordinate.longitude - longitudeBox, at: 2)
-                try ends.bind(place.coordinate.latitude + latitudeBox, at: 3)
-                try ends.bind(place.coordinate.latitude - latitudeBox, at: 4)
+                try box.bind(to: ends)
                 try ends.bind(place.node, at: 5)
                 while try ends.step() {
                     let row = Roads.row(ends)

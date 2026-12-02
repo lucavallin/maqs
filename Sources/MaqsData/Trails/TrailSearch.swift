@@ -29,49 +29,43 @@ enum TrailSearch {
         let words = FullText.words(text)
         guard !words.isEmpty, !files.isEmpty else { return [] }
         let query = words.joined(separator: " ")
-        var chosen: [Candidate] = []
-        var seen: Set<TrailID> = []
 
         // Tiers 1 and 2 read the same rows: one scan per file, kept for both.
-        var plain: [[Candidate]]?
-        func plainRows() throws(QueryError) -> [[Candidate]] {
-            if let plain { return plain }
-            var rows: [[Candidate]] = []
-            for (index, file) in files.enumerated() {
-                rows.append(try scan(plainSQL, in: file, index: index, difficulty: difficulty))
-            }
-            plain = rows
-            return rows
+        var plain: [Candidate] = []
+        for (index, file) in files.enumerated() {
+            plain += try scan(plainSQL, in: file, index: index, difficulty: difficulty)
         }
-
-        for tier in 1...3 {
-            if chosen.count >= limit { break }
-            var found: [Candidate] = []
-            var inTier: Set<TrailID> = []
-            func take(_ candidate: Candidate) {
-                if !seen.contains(candidate.id), inTier.insert(candidate.id).inserted { found.append(candidate) }
+        var tiers = TierCollector()
+        tiers.add(plain.filter { equals($0, query) }, near: near)
+        if tiers.chosen.count < limit, query.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            tiers.add(plain.filter { containsNumber($0, query) }, near: near)
+        }
+        if tiers.chosen.count < limit {
+            let expression = FullText.matchExpression(words)
+            var matches: [Candidate] = []
+            for (index, file) in files.enumerated() {
+                matches += try fullText(expression, in: file, index: index, difficulty: difficulty)
             }
-            switch tier {
-            case 1:
-                for candidate in try plainRows().joined() where equals(candidate, query) { take(candidate) }
-            case 2:
-                guard query.allSatisfy({ $0.isASCII && $0.isNumber }) else { continue }
-                for candidate in try plainRows().joined() where containsNumber(candidate, query) { take(candidate) }
-            default:
-                let expression = FullText.matchExpression(words)
-                for (index, file) in files.enumerated() {
-                    for candidate in try fullText(expression, in: file, index: index, difficulty: difficulty) { take(candidate) }
-                }
-            }
-            seen.formUnion(inTier)
-            chosen += ordered(found, near: near)
+            tiers.add(matches, near: near)
         }
 
         var summaries: [TrailSummary] = []
-        for candidate in chosen.prefix(limit) {
+        for candidate in tiers.chosen.prefix(limit) {
             summaries.append(try summary(of: candidate, in: files[candidate.fileIndex]))
         }
         return summaries
+    }
+
+    /// The trails chosen tier by tier, each once, in the first tier it qualifies for.
+    private struct TierCollector {
+        private(set) var chosen: [Candidate] = []
+        private var seen: Set<TrailID> = []
+
+        /// Appends one tier: the candidates no earlier tier chose, each once, ordered by
+        /// ``TrailSearch/ordered(_:near:)``.
+        mutating func add(_ candidates: [Candidate], near: CLLocationCoordinate2D?) {
+            chosen += TrailSearch.ordered(candidates.filter { seen.insert($0.id).inserted }, near: near)
+        }
     }
 
     // MARK: Tiers
@@ -120,15 +114,10 @@ enum TrailSearch {
             if let difficulty {
                 guard !statement.isNull(at: 6), difficulty.contains(Int(clamping: statement.int64(at: 6))) else { continue }
             }
-            var area: QueryArea?
-            if (7...10).allSatisfy({ !statement.isNull(at: Int32($0)) }) {
-                let bounds = (7...10).map { statement.double(at: Int32($0)) }
-                if bounds.allSatisfy(\.isFinite) { area = QueryArea(stored: bounds[0], bounds[1], bounds[2], bounds[3]) }
-            }
             candidates.append(Candidate(
-                fileIndex: index, rowID: statement.int64(at: 0),
-                id: TrailID(source: statement.text(at: 1) ?? "", sourceID: statement.text(at: 2) ?? ""),
-                ref: statement.text(at: 3), refREI: statement.text(at: 4), name: statement.text(at: 5), area: area))
+                fileIndex: index, rowID: statement.int64(at: 0), id: TrailRows.id(in: statement, at: 1),
+                ref: statement.text(at: 3), refREI: statement.text(at: 4), name: statement.text(at: 5),
+                area: TrailRows.area(in: statement, from: 7)))
         }
         return candidates
     }

@@ -16,10 +16,11 @@ enum TrailRows {
         t.geometry
         """
 
-    /// Parameters 1...4 are the box, 5 and 6 the difficulty range (NULL for none), 7 the limit.
+    /// Parameters 1...4 are the box (``QueryArea/rtreeCondition``), 5 and 6 the difficulty range (NULL for none), 7
+    /// the limit.
     static let areaSQL = """
         SELECT \(summaryColumns) FROM trails t JOIN trails_rtree r ON r.id = t.id \
-        WHERE r.min_lon <= ?1 AND r.max_lon >= ?2 AND r.min_lat <= ?3 AND r.max_lat >= ?4 \
+        WHERE \(QueryArea.rtreeCondition) \
         AND t.secondary_of IS NULL AND (?5 IS NULL OR t.difficulty BETWEEN ?5 AND ?6) \
         ORDER BY t.length_m DESC, t.id LIMIT ?7
         """
@@ -49,16 +50,8 @@ enum TrailRows {
 
     /// The summary in the current row of a statement that selected ``summaryColumns`` first.
     static func summary(_ statement: Statement, region: String) -> TrailSummary {
-        let area: QueryArea?
-        if (17...20).allSatisfy({ !statement.isNull(at: Int32($0)) }) {
-            let bounds = (17...20).map { statement.double(at: Int32($0)) }
-            area = bounds.allSatisfy(\.isFinite) ? QueryArea(stored: bounds[0], bounds[1], bounds[2], bounds[3]) : nil
-        } else {
-            area = nil
-        }
-        return TrailSummary(
-            id: TrailID(source: statement.text(at: 1) ?? "", sourceID: statement.text(at: 2) ?? ""),
-            region: region, featureID: statement.int64(at: 0),
+        TrailSummary(
+            id: id(in: statement, at: 1), region: region, featureID: statement.int64(at: 0),
             ref: statement.text(at: 3), refREI: statement.text(at: 4), name: statement.text(at: 5),
             from: statement.text(at: 12), to: statement.text(at: 13),
             difficulty: TrailDifficulty(
@@ -68,7 +61,22 @@ enum TrailRows {
             length: statement.double(at: 14),
             ascent: statement.isNull(at: 15) ? nil : statement.double(at: 15),
             descent: statement.isNull(at: 16) ? nil : statement.double(at: 16),
-            area: area, geometryStatus: GeometryStatus(statement.text(at: 21) ?? ""))
+            area: area(in: statement, from: 17), geometryStatus: GeometryStatus(statement.text(at: 21) ?? ""))
+    }
+
+    /// The `source` and `source_id` columns at `column` and the next as a key.
+    static func id(in statement: Statement, at column: Int32) -> TrailID {
+        TrailID(source: statement.text(at: column) ?? "", sourceID: statement.text(at: column + 1) ?? "")
+    }
+
+    /// The `min_lon`, `min_lat`, `max_lon` and `max_lat` columns from `column` on as a box; nil when one is NULL or
+    /// not finite.
+    static func area(in statement: Statement, from column: Int32) -> QueryArea? {
+        let columns = column...column + 3
+        guard columns.allSatisfy({ !statement.isNull(at: $0) }) else { return nil }
+        let bounds = columns.map { statement.double(at: $0) }
+        guard bounds.allSatisfy(\.isFinite) else { return nil }
+        return QueryArea(stored: bounds[0], bounds[1], bounds[2], bounds[3])
     }
 
     /// A difficulty filter must lie within the grades 1...6.
@@ -84,7 +92,7 @@ enum TrailRows {
         defer { statement.reset() }
         try statement.bind(rowID, at: 1)
         guard try statement.step() else { return nil }
-        return TrailID(source: statement.text(at: 0) ?? "", sourceID: statement.text(at: 1) ?? "")
+        return id(in: statement, at: 0)
     }
 
     private static func path(_ geometry: String, of rowID: Int64, in file: LayerFile) throws(QueryError) -> [[CLLocationCoordinate2D]] {

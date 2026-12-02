@@ -47,7 +47,7 @@ public actor Places {
     public func places(in cone: BearingCone, kinds: Set<PlaceKind>? = nil, limit: Int? = nil) throws(QueryError) -> [PlaceInCone] {
         if let limit, limit < 1 { throw .invalidInput("limit must be at least 1") }
         if kinds?.isEmpty == true { return [] }
-        let box = Self.box(around: cone.origin, reaching: cone.maxDistance)
+        let box = QueryArea(around: cone.origin, reaching: cone.maxDistance)
         var found: [(result: PlaceInCone, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         var rows = 0
@@ -105,25 +105,19 @@ public actor Places {
     public func places(in area: QueryArea, kinds: Set<PlaceKind>? = nil, limit: Int = 500) throws(QueryError) -> [Place] {
         guard (1...5000).contains(limit) else { throw .invalidInput("limit must be within 1...5000") }
         if kinds?.isEmpty == true { return [] }
-        let box = Box(minLongitude: area.minLongitude, maxLongitude: area.maxLongitude,
-                      minLatitude: area.minLatitude, maxLatitude: area.maxLatitude)
         var found: [(place: Place, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         for (index, file) in files.enumerated() {
             let statement = try file.connection.prepare(Self.sql(kinds: kinds, ordered: true))
             defer { statement.reset() }
-            try Self.bind(box, kinds: kinds, to: statement)
+            try Self.bind(area, kinds: kinds, to: statement)
             try statement.bind(Int64(limit), at: 5)
             while try statement.step() {
                 let place = Self.place(statement, region: file.region)
                 if seen.insert(place.id).inserted { found.append((place, index)) }
             }
         }
-        found.sort { a, b in
-            if a.place.rankScore != b.place.rankScore { return a.place.rankScore > b.place.rankScore }
-            if a.fileIndex != b.fileIndex { return a.fileIndex < b.fileIndex }
-            return a.place.featureID < b.place.featureID
-        }
+        found.sort(by: Self.byRank)
         return found.prefix(limit).map(\.place)
     }
 
@@ -165,11 +159,7 @@ public actor Places {
                 throw error
             }
         }
-        found.sort { a, b in
-            if a.place.rankScore != b.place.rankScore { return a.place.rankScore > b.place.rankScore }
-            if a.fileIndex != b.fileIndex { return a.fileIndex < b.fileIndex }
-            return a.place.featureID < b.place.featureID
-        }
+        found.sort(by: Self.byRank)
         return found.prefix(limit).map(\.place)
     }
 
@@ -199,6 +189,13 @@ public actor Places {
         return try statement.step() ? Self.place(statement, region: file.region) : nil
     }
 
+    /// Highest `rank_score` first, then the earlier file, then the lower `featureID`.
+    private static func byRank(_ a: (place: Place, fileIndex: Int), _ b: (place: Place, fileIndex: Int)) -> Bool {
+        if a.place.rankScore != b.place.rankScore { return a.place.rankScore > b.place.rankScore }
+        if a.fileIndex != b.fileIndex { return a.fileIndex < b.fileIndex }
+        return a.place.featureID < b.place.featureID
+    }
+
     // MARK: Cone geometry
 
     /// The least that counts as a direction: nearer than this the bearing is noise.
@@ -222,34 +219,6 @@ public actor Places {
         return (distance, bearing, offset)
     }
 
-    /// A longitude/latitude box for the R*Tree.
-    private struct Box {
-        var minLongitude: Double
-        var maxLongitude: Double
-        var minLatitude: Double
-        var maxLatitude: Double
-    }
-
-    /// The bounding box of the circle of `radius` metres around `centre`, a little generous.
-    ///
-    /// Latitude is clamped to ±90. The whole longitude range is used when the box would cross ±180, when the circle
-    /// holds a pole, or when `cos(latitude)` is under 0.01, where longitude degrees are too short to bound with
-    /// any precision.
-    private static func box(around centre: CLLocationCoordinate2D, reaching radius: Double) -> Box {
-        let margin = 1e-6
-        let angular = radius / Geodesy.radius
-        let degrees = angular * 180 / .pi + margin
-        let latitude = Box(minLongitude: -180, maxLongitude: 180,
-                           minLatitude: max(-90, centre.latitude - degrees), maxLatitude: min(90, centre.latitude + degrees))
-        let cosine = cos(centre.latitude * .pi / 180)
-        guard cosine >= 0.01, sin(angular) < cosine else { return latitude }
-        // The widest the circle reaches east and west of the centre, on the sphere.
-        let span = asin(sin(angular) / cosine) * 180 / .pi + margin
-        guard centre.longitude - span >= -180, centre.longitude + span <= 180 else { return latitude }
-        return Box(minLongitude: centre.longitude - span, maxLongitude: centre.longitude + span,
-                   minLatitude: latitude.minLatitude, maxLatitude: latitude.maxLatitude)
-    }
-
     // MARK: SQL
 
     private static let select = """
@@ -257,11 +226,10 @@ public actor Places {
         p.wikidata, p.lon, p.lat, p.rank_score FROM places p
         """
 
-    /// The R*Tree box query: parameters 1...4 are the box, 5 is the limit of an `ordered` query (unused in the
-    /// other), and the kinds are 6 onward.
+    /// The R*Tree box query: parameters 1...4 are the box (``QueryArea/rtreeCondition``), 5 is the limit of an
+    /// `ordered` query (unused in the other), and the kinds are 6 onward.
     private static func sql(kinds: Set<PlaceKind>?, ordered: Bool) -> String {
-        var sql = "\(select) JOIN places_rtree r ON r.id = p.id "
-            + "WHERE r.min_lon <= ?1 AND r.max_lon >= ?2 AND r.min_lat <= ?3 AND r.max_lat >= ?4"
+        var sql = "\(select) JOIN places_rtree r ON r.id = p.id WHERE \(QueryArea.rtreeCondition)"
         if let kinds {
             sql += " AND p.kind IN (\((6..<6 + kinds.count).map { "?\($0)" }.joined(separator: ", ")))"
         }
@@ -280,11 +248,8 @@ public actor Places {
 
     /// Binds the box to parameters 1...4 and the kinds from 6; a set iterates in one order, so the placeholders and
     /// the values agree.
-    private static func bind(_ box: Box, kinds: Set<PlaceKind>?, to statement: Statement) throws(QueryError) {
-        try statement.bind(box.maxLongitude, at: 1)
-        try statement.bind(box.minLongitude, at: 2)
-        try statement.bind(box.maxLatitude, at: 3)
-        try statement.bind(box.minLatitude, at: 4)
+    private static func bind(_ box: QueryArea, kinds: Set<PlaceKind>?, to statement: Statement) throws(QueryError) {
+        try box.bind(to: statement)
         for (offset, kind) in (kinds ?? []).enumerated() {
             try statement.bind(kind.column as String?, at: 6 + Int32(offset))
         }

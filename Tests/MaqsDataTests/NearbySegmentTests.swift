@@ -161,4 +161,28 @@ import Testing
         #expect(results.map(\.segment.id) == [1])
         #expect(abs((results.first?.distance ?? 0) - 400) < 5)
     }
+
+    @Test("a way just across ±180, in another file, is found and measured across the line")
+    func acrossAntimeridian() async throws {
+        let directory = try TemporaryDirectory()
+        let east = directory.url.appending(path: "east.sqlite")
+        let west = directory.url.appending(path: "west.sqlite")
+        // North-south ways on the equator: 0.0005 degrees (55.7 m) west of the position, and 0.0015 degrees
+        // (167.0 m) east of it, past 180.
+        func way(_ id: Int64, at longitude: Double) -> SegmentRow {
+            SegmentRow(id: id, length: 221, startNode: id * 10, endNode: id * 10 + 1, coordinates: [
+                CLLocationCoordinate2D(latitude: -0.001, longitude: longitude),
+                CLLocationCoordinate2D(latitude: 0.001, longitude: longitude),
+            ])
+        }
+        try LayerFileWriter.curvature(segments: [way(1, at: 179.999)], to: east, region: "east")
+        try LayerFileWriter.curvature(segments: [way(2, at: -179.999)], to: west, region: "west")
+        let roads = try Roads(files: [east, west])
+        let results = try await roads.segments(near: CLLocationCoordinate2D(latitude: 0, longitude: 179.9995), within: 500)
+        #expect(results.map(\.segment.id) == [1, 2])
+        try #require(results.count == 2)
+        #expect(abs(results[0].distance - 55.7) < 0.5)
+        #expect(abs(results[1].distance - 167.0) < 0.5)
+        #expect(abs(results[1].heading) < 0.1)
+    }
 }
