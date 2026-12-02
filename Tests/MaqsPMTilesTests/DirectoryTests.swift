@@ -31,19 +31,6 @@ import Testing
         DirectoryEntry(tileID: id, offset: offset, length: length, runLength: run)
     }
 
-    /// Asserts that decoding throws some `corruptDirectory`, whatever its message.
-    private func expectCorrupt(_ data: Data, sourceLocation: SourceLocation = #_sourceLocation) {
-        do {
-            _ = try Directory.decode(data)
-            Issue.record("decoding did not throw", sourceLocation: sourceLocation)
-        } catch {
-            guard case .corruptDirectory = error else {
-                Issue.record("threw \(error), not corruptDirectory", sourceLocation: sourceLocation)
-                return
-            }
-        }
-    }
-
     @Test func decodesTwoEntriesWithTheOffsetRunRule() throws {
         let data = encode(ids: [5, 9], runs: [1, 3], lengths: [100, 40], offsetFields: [1001, 0])
         let entries = try Directory.decode(data)
@@ -57,35 +44,46 @@ import Testing
         var bytes = varint(1000)
         bytes += [UInt8](repeating: 1, count: 10 - bytes.count)
         #expect(bytes.count == 10)
-        expectCorrupt(Data(bytes))
+        #expect(throws: PMTilesReadError.corruptDirectory("entry count exceeds the directory size")) {
+            try Directory.decode(Data(bytes))
+        }
     }
 
-    @Test func anElevenByteVarintIsCorrupt() {
-        expectCorrupt(Data([UInt8](repeating: 0x80, count: 10) + [0x00]))
+    @Test func aTenthByteWithTheContinuationBitIsCorrupt() {
+        #expect(throws: PMTilesReadError.corruptDirectory("varint overflows 64 bits")) {
+            try Directory.decode(Data([UInt8](repeating: 0x80, count: 10) + [0x00]))
+        }
     }
 
     @Test func aTenthByteAboveOneIsCorrupt() {
-        expectCorrupt(Data([UInt8](repeating: 0xFF, count: 9) + [0x02]))
+        #expect(throws: PMTilesReadError.corruptDirectory("varint overflows 64 bits")) {
+            try Directory.decode(Data([UInt8](repeating: 0xFF, count: 9) + [0x02]))
+        }
     }
 
     @Test func aTruncatedVarintIsCorrupt() {
-        expectCorrupt(Data([0x80]))
-        let data = encode(ids: [5], runs: [1], lengths: [100], offsetFields: [1]).dropLast(2)
-        expectCorrupt(Data(data))
+        #expect(throws: PMTilesReadError.corruptDirectory("truncated varint")) { try Directory.decode(Data([0x80])) }
+        // Cut before the offset field, so the count still fits the bytes left and the cap does not reject it first.
+        let data = encode(ids: [5], runs: [1], lengths: [100], offsetFields: [1]).dropLast(1)
+        #expect(throws: PMTilesReadError.corruptDirectory("truncated varint")) { try Directory.decode(Data(data)) }
     }
 
     @Test func aFirstOffsetFieldOfZeroIsCorrupt() {
-        expectCorrupt(encode(ids: [5], runs: [1], lengths: [100], offsetFields: [0]))
+        #expect(throws: PMTilesReadError.corruptDirectory("first entry has no offset")) {
+            try Directory.decode(encode(ids: [5], runs: [1], lengths: [100], offsetFields: [0]))
+        }
     }
 
     @Test func anIDDeltaThatOverflowsIsCorrupt() {
         var bytes = varint(2) + varint(UInt64.max) + varint(2)
         bytes += [UInt8](repeating: 1, count: 8)
-        expectCorrupt(Data(bytes))
+        #expect(throws: PMTilesReadError.corruptDirectory("tile id overflows")) { try Directory.decode(Data(bytes)) }
     }
 
     @Test func anOffsetThatOverflowsIsCorrupt() {
-        expectCorrupt(encode(ids: [5], runs: [1], lengths: [UInt64.max], offsetFields: [3]))
+        #expect(throws: PMTilesReadError.corruptDirectory("tile offset overflows")) {
+            try Directory.decode(encode(ids: [5], runs: [1], lengths: [UInt64.max], offsetFields: [3]))
+        }
     }
 
     @Test func findReturnsALeafPointerForIDsAfterIt() {

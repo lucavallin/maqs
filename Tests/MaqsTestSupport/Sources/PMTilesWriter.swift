@@ -59,12 +59,31 @@ public enum PMTilesWriter {
         return header + root + metadata + leaves + tileData
     }
 
+    /// A tile that has no PMTiles id: its zoom is outside 0...31 or `x` or `y` outside its zoom's range.
+    public struct InvalidTile: Error, Equatable {
+        public let z: Int
+        public let x: Int
+        public let y: Int
+
+        public init(z: Int, x: Int, y: Int) {
+            self.z = z
+            self.x = x
+            self.y = y
+        }
+    }
+
     /// Writes an archive of `tiles` to `url`. `leafEntries` splits the directory into leaves of that many entries; `minZoom`
-    /// and `maxZoom` override the header's range, which otherwise follows the tiles.
+    /// and `maxZoom` override the header's range, which otherwise follows the tiles. A tile with no id throws
+    /// `InvalidTile`, so a wrong tile fails its test instead of ending the run.
     public static func write(tiles: [(z: Int, x: Int, y: Int, data: Data)], to url: URL, leafEntries: Int? = nil,
                       tileType: UInt8 = 4, metadata: [String: any Sendable] = ["tile_schema": "dem/terrarium"],
                       minZoom: Int? = nil, maxZoom: Int? = nil) throws {
-        let sorted = tiles.map { (id: TileID.id(z: $0.z, x: $0.x, y: $0.y)!, data: $0.data) }.sorted { $0.id < $1.id }
+        let sorted = try tiles.map { tile -> (id: UInt64, data: Data) in
+            guard let id = TileID.id(z: tile.z, x: tile.x, y: tile.y) else {
+                throw InvalidTile(z: tile.z, x: tile.x, y: tile.y)
+            }
+            return (id: id, data: tile.data)
+        }.sorted { $0.id < $1.id }
         var tileData = Data()
         var entries: [DirectoryEntry] = []
         for tile in sorted {

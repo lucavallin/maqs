@@ -6,7 +6,7 @@ import Testing
         let golden = try Golden.load()
         #expect(!golden.tileIds.isEmpty)
         for value in golden.tileIds {
-            #expect(TileID.id(z: value.z, x: value.x, y: value.y) == value.id)
+            #expect(TileID.id(z: value.z, x: value.x, y: value.y) == value.id, "tile \(value.z)/\(value.x)/\(value.y)")
         }
     }
 

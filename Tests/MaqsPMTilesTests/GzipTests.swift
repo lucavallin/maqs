@@ -6,18 +6,6 @@ import Testing
 @Suite struct GzipTests {
     private let payload = Data(String(repeating: "terrain tile bytes ", count: 200).utf8)
 
-    private func expectCorrupt(_ data: Data, limit: Int = 1 << 20, sourceLocation: SourceLocation = #_sourceLocation) {
-        do {
-            _ = try Gzip.inflate(data, limit: limit)
-            Issue.record("inflating did not throw", sourceLocation: sourceLocation)
-        } catch {
-            guard case .corruptCompressedData = error else {
-                Issue.record("expected corruptCompressedData, got \(error)", sourceLocation: sourceLocation)
-                return
-            }
-        }
-    }
-
     @Test func crc32OfCheckString() {
         #expect(CRC32.checksum(Data("123456789".utf8)) == 0xCBF4_3926)
     }
@@ -51,7 +39,9 @@ import Testing
     @Test func rejectsAWrongHeaderCRC() {
         var member = GzipMember.make(payload, name: "n", headerCRC: true)
         member[12] ^= 0xFF  // 10 fixed bytes, "n" and its terminator, then the CRC
-        expectCorrupt(member)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header checksum mismatch")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
     }
 
     @Test func ignoresBytesAfterTheTrailer() throws {
@@ -63,56 +53,117 @@ import Testing
     @Test func rejectsABadMagic() {
         var member = GzipMember.make(payload)
         member[0] = 0x00
-        expectCorrupt(member)
+        #expect(throws: PMTilesReadError.corruptCompressedData("not a gzip stream")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
     }
 
     @Test func rejectsAMethodOtherThanDeflate() {
         var member = GzipMember.make(payload)
         member[2] = 7
-        expectCorrupt(member)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip method is not deflate")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
     }
 
     @Test func rejectsReservedFlagBits() {
         var member = GzipMember.make(payload)
         member[3] |= 0x20
-        expectCorrupt(member)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip reserved flags are set")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
     }
 
-    @Test func rejectsATruncatedHeader() {
-        expectCorrupt(GzipMember.make(payload).prefix(6))
-        expectCorrupt(GzipMember.make(payload, name: "never ends").prefix(14))
-        expectCorrupt(GzipMember.make(payload, extra: Data(repeating: 0, count: 50)).prefix(20))
+    // MARK: Truncated headers, one test per bounds check
+
+    /// Two bytes are the magic alone.
+    @Test(arguments: [2, 6]) func rejectsAHeaderShorterThanTenBytes(length: Int) {
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try Gzip.inflate(GzipMember.make(payload).prefix(length), limit: 1 << 20)
+        }
     }
+
+    @Test func rejectsAnExtraFieldCutInItsLength() {
+        let member = GzipMember.make(payload, extra: Data([1])).prefix(11)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
+    }
+
+    @Test func rejectsAnExtraFieldCutInItsBody() {
+        let member = GzipMember.make(payload, extra: Data(repeating: 0, count: 50)).prefix(20)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
+        // With a name after the extra field, the search for its terminator would start past the end.
+        let named = GzipMember.make(payload, extra: Data(repeating: 0, count: 50), name: "n").prefix(20)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try Gzip.inflate(named, limit: 1 << 20)
+        }
+    }
+
+    @Test func rejectsANameWithoutItsTerminator() {
+        let member = GzipMember.make(payload, name: "never ends").prefix(14)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
+    }
+
+    @Test func rejectsAHeaderCRCCutShort() {
+        let member = GzipMember.make(payload, headerCRC: true).prefix(11)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
+    }
+
+    // MARK: Body and trailer
 
     @Test func rejectsABadCRC() {
         var member = GzipMember.make(payload)
         member[member.count - 8] ^= 0xFF
-        expectCorrupt(member)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip trailer is missing or does not match the data")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
     }
 
     @Test func rejectsAWrongLength() {
         var member = GzipMember.make(payload)
         member[member.count - 1] ^= 0x01
-        expectCorrupt(member)
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip trailer is missing or does not match the data")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
+    }
+
+    @Test func rejectsAHeaderWithNoBody() {
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip body is truncated")) {
+            try Gzip.inflate(GzipMember.make(payload).prefix(10), limit: 1 << 20)
+        }
     }
 
     @Test func rejectsATruncatedBody() {
-        expectCorrupt(GzipMember.make(payload).prefix(20))
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip body is truncated")) {
+            try Gzip.inflate(GzipMember.make(payload).prefix(20), limit: 1 << 20)
+        }
+    }
+
+    @Test func rejectsInvalidDeflateData() {
+        var member = GzipMember.make(payload)
+        member[10] |= 0x06  // the first block's type bits: 3, which DEFLATE reserves
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip body is not valid deflate data")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
     }
 
     @Test func rejectsAMissingTrailer() {
         let member = GzipMember.make(payload)
-        expectCorrupt(member.prefix(member.count - 4))
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip trailer is missing or does not match the data")) {
+            try Gzip.inflate(member.prefix(member.count - 4), limit: 1 << 20)
+        }
     }
 
     @Test func stopsAtTheLimit() {
         let bomb = GzipMember.make(Data(count: 1 << 20))
-        do {
-            _ = try Gzip.inflate(bomb, limit: 1000)
-            Issue.record("inflating did not throw")
-        } catch {
-            #expect(error == .sectionTooLarge)
-        }
+        #expect(throws: PMTilesReadError.sectionTooLarge) { try Gzip.inflate(bomb, limit: 1000) }
     }
 
     @Test func allowsOutputExactlyAtTheLimit() throws {

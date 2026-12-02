@@ -100,6 +100,7 @@ private struct VarintReader {
             result |= UInt64(byte & 0x7F) << UInt64(7 * index)
             if byte < 0x80 { return result }
         }
+        // Unreachable: the tenth byte either ends the varint or fails the check above.
         throw .corruptDirectory("varint longer than 10 bytes")
     }
 }

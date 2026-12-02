@@ -17,39 +17,20 @@ import Testing
         (3, 4, 4, Data("dddd".utf8)), (3, 7, 7, Data("eeeee".utf8)),
     ]
 
-    private func expect(_ error: PMTilesReadError, sourceLocation: SourceLocation = #_sourceLocation, when body: () throws -> Void) {
-        do {
-            try body()
-            Issue.record("did not throw \(error)", sourceLocation: sourceLocation)
-        } catch let thrown as PMTilesReadError {
-            #expect(thrown == error, sourceLocation: sourceLocation)
-        } catch {
-            Issue.record("unexpected \(error)", sourceLocation: sourceLocation)
-        }
+    /// An archive file in its own temporary directory, which is deleted when this value goes away: keep the value in
+    /// scope while the archive is opened.
+    private struct StoredArchive {
+        let directory: TemporaryDirectory
+        var url: URL { directory.url.appending(path: "archive.pmtiles") }
     }
 
-    private func expectCorruptDirectory(sourceLocation: SourceLocation = #_sourceLocation, when body: () throws -> Void) {
-        do {
-            try body()
-            Issue.record("did not throw", sourceLocation: sourceLocation)
-        } catch let thrown as PMTilesReadError {
-            guard case .corruptDirectory = thrown else {
-                Issue.record("expected corruptDirectory, got \(thrown)", sourceLocation: sourceLocation)
-                return
-            }
-        } catch {
-            Issue.record("unexpected \(error)", sourceLocation: sourceLocation)
-        }
-    }
-
-    /// Writes `data`, after `edit`, into a fresh temporary directory; keep the directory alive while the URL is used.
-    private func stored(_ data: Data, edit: (inout Data) -> Void = { _ in }) throws -> (url: URL, directory: TemporaryDirectory) {
-        let directory = try TemporaryDirectory()
-        let url = directory.url.appendingPathComponent("archive.pmtiles")
+    /// Writes `data`, after `edit`, into a fresh temporary directory.
+    private func stored(_ data: Data, edit: (inout Data) -> Void = { _ in }) throws -> StoredArchive {
+        let file = StoredArchive(directory: try TemporaryDirectory())
         var copy = data
         edit(&copy)
-        try copy.write(to: url)
-        return (url, directory)
+        try copy.write(to: file.url)
+        return file
     }
 
     private func setU64(_ data: inout Data, at offset: Int, to value: UInt64) {
@@ -58,9 +39,18 @@ import Testing
 
     private func writtenArchive(leafEntries: Int? = nil) throws -> Data {
         let directory = try TemporaryDirectory()
-        let url = directory.url.appendingPathComponent("w.pmtiles")
+        let url = directory.url.appending(path: "w.pmtiles")
         try PMTilesWriter.write(tiles: fiveTiles, to: url, leafEntries: leafEntries)
         return try Data(contentsOf: url)
+    }
+
+    /// An archive whose root has one entry of length 0, for tile 0/0/0: the spec forbids it, the reference readers
+    /// accept it.
+    private func zeroLengthTileArchive(tileCompression: UInt8) throws -> StoredArchive {
+        let id = try #require(TileID.id(z: 0, x: 0, y: 0))
+        let root = PMTilesWriter.encodeDirectory([DirectoryEntry(tileID: id, offset: 0, length: 0, runLength: 1)])
+        return try stored(PMTilesWriter.assemble(root: GzipMember.make(root), metadata: GzipMember.make(Data("{}".utf8)),
+                                                 tileCompression: tileCompression))
     }
 
     // MARK: fixtures
@@ -111,14 +101,23 @@ import Testing
         #expect(try archive.tile(z: 3, x: 99, y: 0) == nil)
     }
 
+    @Test func anArchiveWithoutMetadataHasNoSchemaOrTileSize() throws {
+        let id = try #require(TileID.id(z: 0, x: 0, y: 0))
+        let root = PMTilesWriter.encodeDirectory([DirectoryEntry(tileID: id, offset: 0, length: 1, runLength: 1)])
+        let file = try stored(PMTilesWriter.assemble(root: GzipMember.make(root), tileData: Data([1]), metadata: Data()))
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(archive.tileSchema == nil)
+        #expect(!archive.declaresTileSize)
+        #expect(archive.tileSize == nil)
+    }
+
     // MARK: leaf directories
 
     @Test func aTileBehindALeafDirectoryReads() throws {
-        let (url, directory) = try stored(try writtenArchive(leafEntries: 2))
-        withExtendedLifetime(directory) {}
-        let archive = try PMTilesArchive(url: url)
+        let file = try stored(try writtenArchive(leafEntries: 2))
+        let archive = try PMTilesArchive(url: file.url)
         for tile in fiveTiles {
-            #expect(try archive.tile(z: tile.z, x: tile.x, y: tile.y) == tile.data)
+            #expect(try archive.tile(z: tile.z, x: tile.x, y: tile.y) == tile.data, "tile \(tile.z)/\(tile.x)/\(tile.y)")
         }
         #expect(try archive.tile(z: 3, x: 0, y: 0) == nil)
     }
@@ -129,104 +128,180 @@ import Testing
         let root = GzipMember.make(PMTilesWriter.encodeDirectory([
             DirectoryEntry(tileID: id, offset: 0, length: UInt64(inner.count), runLength: 0)
         ]))
-        let archive = PMTilesWriter.assemble(root: root, leaves: inner, metadata: GzipMember.make(Data("{}".utf8)))
-        let (url, directory) = try stored(archive)
-        withExtendedLifetime(directory) {}
-        let opened = try PMTilesArchive(url: url)
-        expect(.nestedLeafDirectory) { _ = try opened.tile(z: 2, x: 0, y: 0) }
+        let file = try stored(PMTilesWriter.assemble(root: root, leaves: inner, metadata: GzipMember.make(Data("{}".utf8))))
+        let opened = try PMTilesArchive(url: file.url)
+        #expect(throws: PMTilesReadError.nestedLeafDirectory) { try opened.tile(z: 2, x: 0, y: 0) }
+    }
+
+    @Test func theLeafCacheEvictsTheLeastRecentlyUsedLeaf() throws {
+        // One leaf per tile, and one tile more than the 16 leaves the cache keeps.
+        let tiles = (0..<17).map { (z: 3, x: $0 % 8, y: $0 / 8, data: Data([UInt8($0)])) }
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "leaves.pmtiles")
+        try PMTilesWriter.write(tiles: tiles, to: url, leafEntries: 1)
+        let archive = try PMTilesArchive(url: url)
+        // In order, so the first tile's leaf is the one evicted: a stateful sequence, not independent inputs.
+        for tile in tiles {
+            #expect(try archive.contains(z: tile.z, x: tile.x, y: tile.y), "tile \(tile.z)/\(tile.x)/\(tile.y)")
+        }
+        // With the leaves cut off the file, only a cached leaf can still answer.
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: archive.header.leafOffset)
+        try handle.close()
+        let first = try #require(tiles.first)
+        let last = try #require(tiles.last)
+        #expect(throws: PMTilesReadError.truncated) { try archive.contains(z: first.z, x: first.x, y: first.y) }
+        #expect(try archive.contains(z: last.z, x: last.x, y: last.y))
     }
 
     // MARK: corruption
 
     @Test func rejectsAHeaderShorterThan127Bytes() throws {
-        let (url, directory) = try stored(try writtenArchive()) { $0 = $0.prefix(100) }
-        withExtendedLifetime(directory) {}
-        expect(.truncated) { _ = try PMTilesArchive(url: url) }
+        let file = try stored(try writtenArchive()) { $0 = $0.prefix(100) }
+        #expect(throws: PMTilesReadError.truncated) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsABadMagic() throws {
-        let (url, directory) = try stored(try writtenArchive()) { $0[0] = 0x58 }
-        withExtendedLifetime(directory) {}
-        expect(.notPMTiles) { _ = try PMTilesArchive(url: url) }
+        let file = try stored(try writtenArchive()) { $0[0] = 0x58 }
+        #expect(throws: PMTilesReadError.notPMTiles) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsVersionTwo() throws {
-        let (url, directory) = try stored(try writtenArchive()) { $0[7] = 2 }
-        withExtendedLifetime(directory) {}
-        expect(.unsupportedVersion(2)) { _ = try PMTilesArchive(url: url) }
+        let file = try stored(try writtenArchive()) { $0[7] = 2 }
+        #expect(throws: PMTilesReadError.unsupportedVersion(2)) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsAnUnsupportedInternalCompression() throws {
-        let (url, directory) = try stored(try writtenArchive()) { $0[97] = 3 }
-        withExtendedLifetime(directory) {}
-        expect(.unsupportedCompression(3)) { _ = try PMTilesArchive(url: url) }
+        let file = try stored(try writtenArchive()) { $0[97] = 3 }
+        #expect(throws: PMTilesReadError.unsupportedCompression(3)) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsAnUnsupportedTileCompression() throws {
-        let (url, directory) = try stored(try writtenArchive()) { $0[98] = 4 }
-        withExtendedLifetime(directory) {}
-        expect(.unsupportedCompression(4)) { _ = try PMTilesArchive(url: url) }
+        let file = try stored(try writtenArchive()) { $0[98] = 4 }
+        #expect(throws: PMTilesReadError.unsupportedCompression(4)) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsARootDirectoryPastTheEnd() throws {
-        let (url, directory) = try stored(try writtenArchive()) { [self] in setU64(&$0, at: 16, to: UInt64($0.count)) }
-        withExtendedLifetime(directory) {}
-        expect(.truncated) { _ = try PMTilesArchive(url: url) }
+        let file = try stored(try writtenArchive()) { [self] in setU64(&$0, at: 16, to: UInt64($0.count)) }
+        #expect(throws: PMTilesReadError.truncated) { try PMTilesArchive(url: file.url) }
+    }
+
+    // The header's length fields: 48 is the leaf section's, 64 the tile data's. Opening reads neither section, so only
+    // the header's own check can reject them.
+    @Test(arguments: [48, 64]) func rejectsALeafOrTileSectionPastTheEnd(lengthField: Int) throws {
+        let file = try stored(try writtenArchive()) { [self] in setU64(&$0, at: lengthField, to: UInt64($0.count)) }
+        #expect(throws: PMTilesReadError.truncated) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsASectionWhoseEndOverflows() throws {
-        let (url, directory) = try stored(try writtenArchive()) { [self] in
+        let file = try stored(try writtenArchive()) { [self] in
             setU64(&$0, at: 8, to: UInt64.max - 3)
             setU64(&$0, at: 16, to: 100)
         }
-        withExtendedLifetime(directory) {}
-        expect(.truncated) { _ = try PMTilesArchive(url: url) }
+        #expect(throws: PMTilesReadError.truncated) { try PMTilesArchive(url: file.url) }
     }
 
     @Test func rejectsATileEntryPastTheTileData() throws {
-        let (url, directory) = try stored(try writtenArchive()) { [self] in setU64(&$0, at: 64, to: 1) }
-        withExtendedLifetime(directory) {}
-        let archive = try PMTilesArchive(url: url)
-        expectCorruptDirectory { _ = try archive.tile(z: 3, x: 7, y: 7) }
+        let file = try stored(try writtenArchive()) { [self] in setU64(&$0, at: 64, to: 1) }
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(throws: PMTilesReadError.corruptDirectory("tile entry lies beyond the tile data")) {
+            try archive.tile(z: 3, x: 7, y: 7)
+        }
     }
 
     @Test func rejectsALeafPointerPastTheLeafSection() throws {
-        let (url, directory) = try stored(try writtenArchive(leafEntries: 2)) { [self] in setU64(&$0, at: 48, to: 1) }
-        withExtendedLifetime(directory) {}
-        let archive = try PMTilesArchive(url: url)
-        expectCorruptDirectory { _ = try archive.tile(z: 2, x: 0, y: 0) }
+        let file = try stored(try writtenArchive(leafEntries: 2)) { [self] in setU64(&$0, at: 48, to: 1) }
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(throws: PMTilesReadError.corruptDirectory("leaf directory lies beyond the leaf section")) {
+            try archive.tile(z: 2, x: 0, y: 0)
+        }
     }
 
     @Test func rejectsATileOver64MiB() throws {
         let id = try #require(TileID.id(z: 0, x: 0, y: 0))
         let root = PMTilesWriter.encodeDirectory([DirectoryEntry(tileID: id, offset: 0, length: 70 << 20, runLength: 1)])
-        let archive = PMTilesWriter.assemble(root: root, metadata: Data("{}".utf8), internalCompression: 1)
-        let (url, directory) = try stored(archive)
-        withExtendedLifetime(directory) {}
-        let opened = try PMTilesArchive(url: url)
-        expect(.sectionTooLarge) { _ = try opened.tile(z: 0, x: 0, y: 0) }
+        let file = try stored(PMTilesWriter.assemble(root: root, metadata: Data("{}".utf8), internalCompression: 1))
+        let opened = try PMTilesArchive(url: file.url)
+        #expect(throws: PMTilesReadError.sectionTooLarge) { try opened.tile(z: 0, x: 0, y: 0) }
     }
 
     @Test func rejectsMetadataOver8MiB() throws {
         // The file is padded so the claimed section lies inside it; only its size is under test.
-        let (url, directory) = try stored(try writtenArchive()) { [self] in
+        let file = try stored(try writtenArchive()) { [self] in
             $0.append(Data(count: 9 << 20))
             setU64(&$0, at: 32, to: 9 << 20)
         }
-        withExtendedLifetime(directory) {}
-        expect(.sectionTooLarge) { _ = try PMTilesArchive(url: url) }
+        #expect(throws: PMTilesReadError.sectionTooLarge) { try PMTilesArchive(url: file.url) }
+    }
+
+    @Test(arguments: ["[1,2]", "not json"]) func rejectsMetadataThatIsNotAJSONObject(metadata: String) throws {
+        let id = try #require(TileID.id(z: 0, x: 0, y: 0))
+        let root = PMTilesWriter.encodeDirectory([DirectoryEntry(tileID: id, offset: 0, length: 1, runLength: 1)])
+        let file = try stored(PMTilesWriter.assemble(root: GzipMember.make(root), tileData: Data([1]),
+                                                     metadata: GzipMember.make(Data(metadata.utf8))))
+        #expect(throws: PMTilesReadError.corruptCompressedData("metadata is not a JSON object")) {
+            try PMTilesArchive(url: file.url)
+        }
     }
 
     @Test func aMissingFileIsUnreadable() throws {
         let directory = try TemporaryDirectory()
-        expect(.unreadableFile) { _ = try PMTilesArchive(url: directory.url.appendingPathComponent("nope.pmtiles")) }
+        #expect(throws: PMTilesReadError.unreadableFile) {
+            try PMTilesArchive(url: directory.url.appending(path: "nope.pmtiles"))
+        }
+    }
+
+    // MARK: Entries the spec forbids
+
+    // The spec forbids an empty directory and a zero-length entry, and the reference readers accept both. These tests
+    // pin what this reader does today, which never crashes; treating a zero-length entry as no tile would be a product
+    // change.
+
+    @Test func anEmptyRootDirectoryHoldsNoTile() throws {
+        let root = GzipMember.make(PMTilesWriter.encodeDirectory([]))
+        let file = try stored(PMTilesWriter.assemble(root: root, metadata: GzipMember.make(Data("{}".utf8))))
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(try !archive.contains(z: 0, x: 0, y: 0))
+        #expect(try archive.tile(z: 0, x: 0, y: 0) == nil)
+    }
+
+    @Test func aZeroLengthTileIsContainedAndEmptyWhenUncompressed() throws {
+        let file = try zeroLengthTileArchive(tileCompression: 1)
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(try archive.contains(z: 0, x: 0, y: 0))
+        #expect(try archive.tile(z: 0, x: 0, y: 0) == Data())
+    }
+
+    @Test func aZeroLengthGzipTileIsContainedButCannotBeRead() throws {
+        let file = try zeroLengthTileArchive(tileCompression: 2)
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(try archive.contains(z: 0, x: 0, y: 0))
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip header is truncated")) {
+            try archive.tile(z: 0, x: 0, y: 0)
+        }
+    }
+
+    @Test(arguments: [
+        (UInt8(2), PMTilesReadError.corruptCompressedData("gzip header is truncated")),
+        (UInt8(1), PMTilesReadError.corruptDirectory("truncated varint")),
+    ])
+    func aZeroLengthLeafPointerIsCorrupt(internalCompression: UInt8, expected: PMTilesReadError) throws {
+        let id = try #require(TileID.id(z: 0, x: 0, y: 0))
+        let root = PMTilesWriter.encodeDirectory([DirectoryEntry(tileID: id, offset: 0, length: 0, runLength: 0)])
+        let metadata = Data("{}".utf8)
+        let gzip = internalCompression == 2
+        let file = try stored(PMTilesWriter.assemble(root: gzip ? GzipMember.make(root) : root,
+                                                     metadata: gzip ? GzipMember.make(metadata) : metadata,
+                                                     internalCompression: internalCompression))
+        let archive = try PMTilesArchive(url: file.url)
+        #expect(throws: expected) { try archive.contains(z: 0, x: 0, y: 0) }
     }
 
     // MARK: lifetime
 
     @Test func aRemovedFileStillReads() throws {
         let directory = try TemporaryDirectory()
-        let url = directory.url.appendingPathComponent("gone.pmtiles")
+        let url = directory.url.appending(path: "gone.pmtiles")
         try PMTilesWriter.write(tiles: fiveTiles, to: url)
         let archive = try PMTilesArchive(url: url)
         try FileManager.default.removeItem(at: url)
@@ -235,12 +310,12 @@ import Testing
 
     @Test func aFileTruncatedAfterOpeningThrowsTruncated() throws {
         let directory = try TemporaryDirectory()
-        let url = directory.url.appendingPathComponent("cut.pmtiles")
+        let url = directory.url.appending(path: "cut.pmtiles")
         try PMTilesWriter.write(tiles: fiveTiles, to: url)
         let archive = try PMTilesArchive(url: url)
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: 127)
         try handle.close()
-        expect(.truncated) { _ = try archive.tile(z: 3, x: 7, y: 7) }
+        #expect(throws: PMTilesReadError.truncated) { try archive.tile(z: 3, x: 7, y: 7) }
     }
 }

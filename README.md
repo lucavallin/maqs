@@ -560,7 +560,8 @@ the network or Python. The map's tests that draw run on the iOS Simulator.
 Tests/
 ├── MaqsTestSupport/                # a test-only target the test targets share
 │   ├── Sources/                    # Fixtures (the committed outputs), StubServer (scripted HTTP),
-│   │                               #   PMTilesWriter, GzipMember, SHA256Hex, TemporaryDirectory
+│   │                               #   StubGate (a held response), PMTilesWriter, GzipMember, SHA256Hex,
+│   │                               #   TemporaryDirectory
 │   └── Fixtures/                   # the test region: basemap, land cover, terrain, trails, places and
 │                                   #   curvature files, manifest.json (the data-ci manifest), and the
 │                                   #   pipeline's golden values (terrain-golden.json, data-golden.json)
@@ -577,7 +578,8 @@ Tests/
 │   │                               #   removed under an open reader, errors, the synthetic files' schema
 │   │                               #   against the fixtures; QueryMeasurement prints timings
 │   └── Support/                    # LayerFileWriter, RoadNetwork, Polyline6Encoder, DataGolden
-├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens
+├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
+│                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, bundled assets, credits, lines and markers, marker
     │                               #   images and accessibility, the gateway, router and templates, the pause,
     │                               #   region offers; on the simulator, real MapLibre views (loading, content,

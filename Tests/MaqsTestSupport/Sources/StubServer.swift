@@ -22,21 +22,6 @@ public struct StubResponse: Sendable {
     }
 }
 
-/// Holds back the responses that name it until the test calls `release()`, so a test can keep a request in flight
-/// for exactly as long as it needs instead of guessing a delay. Release it in a `defer`, so a failing test does not
-/// leave requests waiting.
-public final class StubGate: Sendable {
-    private let released = Mutex(false)
-
-    public init() {}
-
-    /// Lets every held response through, and every later one at once.
-    public func release() { released.withLock { $0 = true } }
-
-    /// Whether `release()` has been called.
-    public var isReleased: Bool { released.withLock { $0 } }
-}
-
 /// Routes requests of one `URLSession` to scripted responses, with no network.
 ///
 /// Each server has an id that travels in an `X-Maqs-Stub` header added by its `configuration`, so tests
