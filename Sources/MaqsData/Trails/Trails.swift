@@ -10,6 +10,9 @@ public actor Trails {
 
     /// Opens every file or none.
     ///
+    /// It opens and checks the files synchronously, on the caller's thread. On the main actor, pass `[]` and then
+    /// `await` ``setFiles(_:)`` with the files, which opens them on the reader.
+    ///
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a trails file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {

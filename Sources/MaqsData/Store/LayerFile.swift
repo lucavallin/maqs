@@ -5,15 +5,6 @@ import os
 enum Layer: String, Sendable {
     case trails, places, curvature
 
-    /// The table whose rows ``LayerFile/rowCount`` counts.
-    var mainTable: String {
-        switch self {
-        case .trails: "trails"
-        case .places: "places"
-        case .curvature: "segments"
-        }
-    }
-
     /// Every table this module reads, in check order, with the columns it selects by name. A virtual table lists no
     /// columns: it only has to exist. The curvature `junctions` table and `segments.junction` column are optional
     /// (files built before them are valid v1 files) and checked apart.
@@ -65,8 +56,6 @@ struct LayerFile {
     let fileName: String
     /// `metadata.region`, unique among one reader's files.
     let region: String
-    /// The rows of the layer's main table (``Layer/mainTable``).
-    let rowCount: Int
     /// Curvature only: the `junctions` table exists.
     let hasJunctions: Bool
     /// Curvature only: the `segments.junction` column exists.
@@ -74,11 +63,12 @@ struct LayerFile {
 
     /// Opens `url` and checks, in order: the file defines no view, the `metadata` table exists, it has exactly one
     /// row, its `layer` is `layer`, its `schema_version` is 1, and every table and column this module reads exists.
-    /// Unknown tables and columns are ignored.
+    /// Unknown tables and columns are ignored. The layer's rows are not read: a damaged table fails at the first
+    /// query that reaches it, and counting them would read every page of the table.
     ///
     /// The pipeline writes no view. A view named like a table this module reads, or like an FTS5 shadow table, passes
-    /// the column checks and then runs whatever query it holds, an endless one included, inside the first count or
-    /// search; so any view rejects the file before the layer's tables are read.
+    /// the column checks and then runs whatever query it holds, an endless one included, inside the first query; so
+    /// any view rejects the file before the layer's tables are read.
     ///
     /// - Throws: ``QueryError/cannotOpen(file:)``, ``QueryError/incompatibleFile(file:missing:)``,
     ///   ``QueryError/corruptData(file:detail:)``, ``QueryError/wrongLayer(file:expected:found:)``,
@@ -125,9 +115,8 @@ struct LayerFile {
             }
             hasJunctionColumn = try connection.columns(of: "segments").contains("junction")
         }
-        let rowCount = try count(layer.mainTable, in: connection)
-        return LayerFile(connection: connection, fileName: file, region: region, rowCount: rowCount,
-                         hasJunctions: hasJunctions, hasJunctionColumn: hasJunctionColumn)
+        return LayerFile(connection: connection, fileName: file, region: region, hasJunctions: hasJunctions,
+                         hasJunctionColumn: hasJunctionColumn)
     }
 
     /// Opens every file or none. Each rejection is logged with the file name and the error case before it is thrown;
@@ -136,6 +125,9 @@ struct LayerFile {
     ///
     /// - Throws: what ``open(_:as:)`` throws, and ``QueryError/duplicateRegion(_:)`` when two files hold one region.
     static func openAll(_ urls: [URL], as layer: Layer) throws(QueryError) -> [LayerFile] {
+        let interval = signposter.beginInterval(
+            "open", id: signposter.makeSignpostID(), "\(urls.count, privacy: .public) files")
+        defer { signposter.endInterval("open", interval) }
         var files: [LayerFile] = []
         var regions: Set<String> = []
         for url in urls {
@@ -155,7 +147,7 @@ struct LayerFile {
             files.append(file)
         }
         for file in files {
-            logger.info("\(layer.rawValue, privacy: .public) file \(file.fileName, privacy: .public) opened: region \(file.region, privacy: .private), \(file.rowCount, privacy: .public) rows")
+            logger.info("\(layer.rawValue, privacy: .public) file \(file.fileName, privacy: .public) opened: region \(file.region, privacy: .private)")
         }
         return files
     }

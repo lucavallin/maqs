@@ -159,9 +159,14 @@ import MaqsTerrain
 
 // the SQLite files only: trails and places also list a tile overlay, with role "overlay"
 let files = { (layer: Layer) in (pack?.files[layer] ?? []).filter { $0.role == nil }.map(\.url) }
-let trails = try Trails(files: files(.trails))
-let places = try Places(files: files(.places))
-let roads = try Roads(files: files(.curvature))
+// init(files:) opens and checks its files on the caller's thread; from the main actor, start empty and let
+// each reader open them with setFiles, the call that also follows every install, update or removal
+let trails = try Trails(files: [])
+let places = try Places(files: [])
+let roads = try Roads(files: [])
+try await trails.setFiles(files(.trails))
+try await places.setFiles(files(.places))
+try await roads.setFiles(files(.curvature))
 
 // Trail search: the exact number first, then numbers inside a ref (926A, E926), then text.
 for trail in try await trails.search("926", near: here, limit: 5) {

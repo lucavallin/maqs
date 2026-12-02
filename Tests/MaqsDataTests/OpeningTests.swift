@@ -4,6 +4,17 @@ import MaqsTestSupport
 import Testing
 @testable import MaqsData
 
+extension Layer {
+    /// The table with one row per record of the layer.
+    fileprivate var mainTable: String {
+        switch self {
+        case .trails: "trails"
+        case .places: "places"
+        case .curvature: "segments"
+        }
+    }
+}
+
 @Suite struct OpeningTests {
     private static let layers: [Layer] = [.trails, .places, .curvature]
 
@@ -36,7 +47,7 @@ import Testing
     }
 
     /// The main-table rows `write` puts in a file of each layer.
-    private static func writtenRows(_ layer: Layer) -> Int {
+    private static func writtenRows(_ layer: Layer) -> Int64 {
         switch layer {
         case .trails: 2
         case .places: 3
@@ -88,7 +99,7 @@ import Testing
         #expect(file.fileName == "test-\(layer.rawValue).v1.sqlite")
         #expect(file.connection.fileName == file.fileName)
         #expect(file.region == "test")
-        #expect(file.rowCount > 0)
+        #expect(try count(layer.mainTable, in: file) > 0)
         #expect(file.hasJunctions == (layer == .curvature))
         #expect(file.hasJunctionColumn == (layer == .curvature))
         for other in Self.layers where other != layer {
@@ -134,8 +145,8 @@ import Testing
         }
     }
 
-    // A view can run any query, an endless one included, inside the reader's first count or search. These views are
-    // harmless and give the same rows, so the file would open without the check and a regression fails, not hangs.
+    // A view can run any query, an endless one included, inside the reader's first query. These views are harmless
+    // and give the same rows, so the file would open without the check and a regression fails, not hangs.
 
     @Test("a view in place of the main table is corrupt", arguments: layers)
     func mainTableView(layer: Layer) throws {
@@ -234,7 +245,7 @@ import Testing
             """, in: url)
         let file = try LayerFile.open(url, as: layer)
         #expect(file.region == "synthetic")
-        #expect(file.rowCount == Self.writtenRows(layer))
+        #expect(try count(layer.mainTable, in: file) == Self.writtenRows(layer))
     }
 
     @Test("a curvature file without junctions or the junction column opens", arguments: [
@@ -249,7 +260,7 @@ import Testing
         let file = try LayerFile.open(url, as: .curvature)
         #expect(file.hasJunctions == table)
         #expect(file.hasJunctionColumn == column)
-        #expect(file.rowCount == 1)
+        #expect(try count("segments", in: file) == 1)
     }
 
     // MARK: damaged and missing files
@@ -308,7 +319,7 @@ import Testing
         let file = try LayerFile.open(url, as: .trails)
         #expect(file.fileName == "a b#c?d%e.sqlite")
         #expect(file.region == "test")
-        #expect(try count("trails", in: file) == Int64(file.rowCount))
+        #expect(try count("trails", in: file) == 10)
         #expect(try listing(directory.url) == ["x y"])
         #expect(try listing(subdirectory) == ["a b#c?d%e.sqlite"])
     }
@@ -463,7 +474,7 @@ import Testing
     func changedFile(change: Change) throws {
         let directory = try TemporaryDirectory()
         let original = try LayerFile.open(fixture(.curvature), as: .curvature)
-        // Opening reads the schema, the metadata and the segments table, so these four miss the page cache.
+        // Opening reads the schema and the metadata, so these four miss the page cache.
         var expected: [(table: String, rows: Int64)] = []
         for table in ["corners", "junctions", "corners_rtree", "segments_rtree"] {
             expected.append((table, try count(table, in: original)))
@@ -492,7 +503,7 @@ import Testing
         // The old set stays open while the new one opens, as a reader's setFiles does.
         let new = try LayerFile.openAll([url], as: .curvature)
         #expect(new.map(\.region) == ["test"])
-        #expect(new[0].rowCount == Self.writtenRows(.curvature))
+        #expect(try count("segments", in: new[0]) == Self.writtenRows(.curvature))
         #expect(try segmentName(1, in: new[0]) == "Via Nevegal")
         #expect(oldName != "Via Nevegal")
         #expect(try count("corners", in: new[0]) == 1)

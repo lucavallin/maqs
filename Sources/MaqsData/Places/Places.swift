@@ -10,6 +10,9 @@ public actor Places {
 
     /// Opens every file or none.
     ///
+    /// It opens and checks the files synchronously, on the caller's thread. On the main actor, pass `[]` and then
+    /// `await` ``setFiles(_:)`` with the files, which opens them on the reader.
+    ///
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a places file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
@@ -47,17 +50,29 @@ public actor Places {
         let box = Self.box(around: cone.origin, reaching: cone.maxDistance)
         var found: [(result: PlaceInCone, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
+        var rows = 0
+        let interval = signposter.beginInterval(
+            "cone", id: signposter.makeSignpostID(), "\(self.files.count, privacy: .public) files")
+        defer {
+            signposter.endInterval(
+                "cone", interval, "\(rows, privacy: .public) rows, \(found.count, privacy: .public) found")
+        }
         for (index, file) in files.enumerated() {
             let statement = try file.connection.prepare(Self.sql(kinds: kinds, ordered: false))
             defer { statement.reset() }
             try Self.bind(box, kinds: kinds, to: statement)
             while try statement.step() {
+                rows += 1
+                // Most rows of the box lie outside a narrow cone: test the point before reading the names.
+                let coordinate = CLLocationCoordinate2D(
+                    latitude: statement.double(at: 12), longitude: statement.double(at: 11))
+                guard let sight = Self.sight(of: coordinate, in: cone) else { continue }
                 let place = Self.place(statement, region: file.region)
-                guard let result = Self.result(for: place, in: cone) else { continue }
                 // The pipeline writes a place once per file; only a second file repeats one, and hashing every id of
                 // a 30,000-place cone costs about 7 ms in a debug build.
                 if files.count > 1, !seen.insert(place.id).inserted { continue }
-                found.append((result, index))
+                found.append((PlaceInCone(place: place, distance: sight.distance, bearing: sight.bearing,
+                                          offset: sight.offset), index))
             }
         }
         if let limit, found.count > limit {
@@ -193,16 +208,18 @@ public actor Places {
     private static let distanceTolerance = 1e-6
     private static let angleTolerance = 1e-9
 
-    /// `place` seen from the cone's origin, or nil when it is outside the cone or too close to have a direction.
-    private static func result(for place: Place, in cone: BearingCone) -> PlaceInCone? {
-        let distance = Geodesy.distance(cone.origin, place.coordinate)
+    /// `coordinate` seen from the cone's origin (the values of a ``PlaceInCone``), or nil when it is outside the cone
+    /// or too close to have a direction.
+    private static func sight(of coordinate: CLLocationCoordinate2D, in cone: BearingCone)
+        -> (distance: Double, bearing: Double, offset: Double)? {
+        let distance = Geodesy.distance(cone.origin, coordinate)
         guard distance >= minimumDistance, distance <= cone.maxDistance + distanceTolerance else { return nil }
-        let bearing = Geodesy.initialBearing(from: cone.origin, to: place.coordinate)
+        let bearing = Geodesy.initialBearing(from: cone.origin, to: coordinate)
         var offset = (bearing - cone.bearing).truncatingRemainder(dividingBy: 360)
         if offset > 180 { offset -= 360 }
         if offset < -180 { offset += 360 }
         guard abs(offset) <= cone.halfAngle + angleTolerance else { return nil }
-        return PlaceInCone(place: place, distance: distance, bearing: bearing, offset: offset)
+        return (distance, bearing, offset)
     }
 
     /// A longitude/latitude box for the R*Tree.

@@ -35,7 +35,7 @@ struct LookaheadWalk {
         var nodes: [Int64]
         /// Metres from the segment's first vertex.
         let along: Double
-        let coordinate: CLLocationCoordinate2D
+        var coordinate: CLLocationCoordinate2D
         /// Metres the nodes can lie from `coordinate`: 0 at an end vertex, ``rowSlack`` once a junction row is here.
         var slack: Double
 
@@ -105,8 +105,18 @@ struct LookaheadWalk {
         let ordinal: Int
     }
 
+    /// A `segments` row of one open file, by the file's index in ``files``.
+    private struct RowKey: Hashable {
+        let file: Int
+        let row: Int64
+    }
+
     private let files: [LayerFile]
     private let distance: Double
+    /// The segments read for branches during this walk, with their junction points. The walk meets the segment it is
+    /// on again at every junction it passes, and reading one decodes its geometry and queries its corners and its
+    /// junction rows. The files are immutable and the walk lasts one call, so nothing here goes stale.
+    private var segmentsRead: [RowKey: (stored: Roads.StoredSegment, points: [JunctionPoint])] = [:]
     /// The stretches travelled, by way id.
     private var covered: [RoadSegment.ID: [Stretch]] = [:]
     private var reported: Set<CornerKey> = []
@@ -216,13 +226,56 @@ struct LookaheadWalk {
                 } else if inside.last?.along == along {
                     inside[inside.count - 1].add(node)
                 } else {
-                    inside.append(JunctionPoint(nodes: [node], along: along,
-                                                coordinate: Geodesy.point(on: segment.geometry, at: along),
-                                                slack: Self.rowSlack))
+                    // Placed below, all in one pass over the line.
+                    inside.append(JunctionPoint(
+                        nodes: [node], along: along, coordinate: kCLLocationCoordinate2DInvalid, slack: Self.rowSlack))
                 }
             }
         }
+        let coordinates = Self.points(on: segment.geometry, at: inside.map(\.along))
+        for index in inside.indices { inside[index].coordinate = coordinates[index] }
         return [start] + inside + [end]
+    }
+
+    /// ``Geodesy/point(on:at:)`` for each of `alongs`. While they ascend, as a segment's junction rows do, it makes
+    /// one pass over `line` rather than one walk from the first vertex per distance; a distance that goes back starts
+    /// again from the first vertex. The arithmetic is the same, in the same order, so each point is bit for bit the
+    /// one `point(on:at:)` gives.
+    static func points(on line: [CLLocationCoordinate2D], at alongs: [Double]) -> [CLLocationCoordinate2D] {
+        guard let first = line.first else { return alongs.map { _ in kCLLocationCoordinate2DInvalid } }
+        guard line.count > 1 else { return alongs.map { _ in first } }
+        var points: [CLLocationCoordinate2D] = []
+        points.reserveCapacity(alongs.count)
+        // The pair ending at vertex `index`, its length and the length of the line before it.
+        let firstPair = Geodesy.distance(line[0], line[1])
+        var index = 1
+        var lengthBefore = 0.0
+        var pairLength = firstPair
+        for along in alongs {
+            guard along > 0 else {
+                points.append(first)
+                continue
+            }
+            if along <= lengthBefore {
+                (index, lengthBefore, pairLength) = (1, 0, firstPair)
+            }
+            while index < line.count, along > lengthBefore + pairLength {
+                lengthBefore += pairLength
+                index += 1
+                if index < line.count { pairLength = Geodesy.distance(line[index - 1], line[index]) }
+            }
+            guard index < line.count else {
+                points.append(line[line.count - 1])
+                continue
+            }
+            let a = line[index - 1]
+            let b = line[index]
+            let fraction = pairLength > 0 ? (along - lengthBefore) / pairLength : 0
+            points.append(CLLocationCoordinate2D(
+                latitude: a.latitude + fraction * (b.latitude - a.latitude),
+                longitude: a.longitude + fraction * (b.longitude - a.longitude)))
+        }
+        return points
     }
 
     /// A junction row's `along_m` on segment row `rowID` of `file`, clamped to its `length`: the pipeline measures it
@@ -272,7 +325,7 @@ struct LookaheadWalk {
     ///
     /// A branch found in several files (``BranchKey``) comes from the first. The order is by way id, `forward` first,
     /// then by where the branch is entered, the order ties are broken in.
-    private func branches(at point: JunctionPoint) throws(QueryError) -> [Entry] {
+    private mutating func branches(at point: JunctionPoint) throws(QueryError) -> [Entry] {
         var found: [BranchKey: Entry] = [:]
         // The file each branch was read from, by index; a branch is read again only from an earlier file.
         var seen: [BranchKey: Int] = [:]
@@ -284,8 +337,7 @@ struct LookaheadWalk {
                 seen[BranchKey(row.wayID, way.direction, way.along)].map { index < $0 } ?? true
             }
             guard !new.isEmpty else { return }
-            let stored = try Roads.stored(row, in: files[index])
-            let points = try junctionPoints(of: stored)
+            let (stored, points) = try read(row, file: index)
             for here in points where new.contains(where: { $0.along == here.along }) {
                 for node in here.nodes where queued.insert(node).inserted {
                     places.append(Place(node: node, coordinate: here.coordinate, slack: here.slack))
@@ -341,6 +393,17 @@ struct LookaheadWalk {
             if a.direction != b.direction { return a.direction == .forward }
             return a.along < b.along
         }
+    }
+
+    /// `row` of file `index`, read and given its junction points once per walk (``segmentsRead``).
+    private mutating func read(_ row: Roads.Row, file index: Int) throws(QueryError)
+        -> (stored: Roads.StoredSegment, points: [JunctionPoint]) {
+        let key = RowKey(file: index, row: row.rowID)
+        if let known = segmentsRead[key] { return known }
+        let stored = try Roads.stored(row, in: files[index])
+        let segment = (stored: stored, points: try junctionPoints(of: stored))
+        segmentsRead[key] = segment
+        return segment
     }
 
     /// Whether the walk may take `branch`: not against its effective one-way, unless `exempt`, and its first stretch

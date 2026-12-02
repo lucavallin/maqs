@@ -979,6 +979,29 @@ import Testing
         #expect(both.forks.count == 2)
     }
 
+    @Test("junction points placed in one pass are bit for bit those of Geodesy.point(on:at:)")
+    func onePassPlacement() {
+        // Uneven pairs and a pair of no length (the third and fourth vertices coincide).
+        let line = [(0.0, 0.0), (30, 40), (100, 40), (100, 40), (100, 300), (-50, 320)]
+            .map { RoadNetwork.coordinate(x: $0.0, y: $0.1) }
+        var lengths = [0.0]
+        for index in 1..<line.count {
+            lengths.append(lengths[index - 1] + Geodesy.distance(line[index - 1], line[index]))
+        }
+        let total = lengths[lengths.count - 1]
+        // Ascending as a segment's rows are, through every vertex's own distance, a repeat and past the end; then
+        // distances that go back.
+        let alongs: [Double] = [-3, 0, 1e-9, 20] + lengths
+            + [lengths[2] + 1, lengths[2] + 1, total - 1e-9, total, total + 5, 150, 0.5, -1, total + 1]
+        func bits(_ points: [CLLocationCoordinate2D]) -> [[UInt64]] {
+            points.map { [$0.latitude.bitPattern, $0.longitude.bitPattern] }
+        }
+        for line in [line, [line[0]], []] {
+            #expect(bits(LookaheadWalk.points(on: line, at: alongs)) == bits(alongs.map { Geodesy.point(on: line, at: $0) }),
+                    "\(line.count) vertices")
+        }
+    }
+
     // MARK: Fixture
 
     @Test("on the fixture, the corners ahead of a segment from its start are its corners rows")

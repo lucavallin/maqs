@@ -16,6 +16,9 @@ public actor Roads {
 
     /// Opens every file or none.
     ///
+    /// It opens and checks the files synchronously, on the caller's thread. On the main actor, pass `[]` and then
+    /// `await` ``setFiles(_:)`` with the files, which opens them on the reader.
+    ///
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a curvature file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
@@ -140,11 +143,22 @@ public actor Roads {
             throw .invalidInput("distance must be above 0 and at most 10000 metres")
         }
         guard position.along.isFinite else { throw .invalidInput("along must be a finite number") }
+        let interval = signposter.beginInterval(
+            "lookahead", id: signposter.makeSignpostID(), "\(self.files.count, privacy: .public) files")
+        var lookahead: Lookahead?
+        defer {
+            let steps = lookahead?.path.count ?? 0
+            let corners = lookahead?.corners.count ?? 0
+            signposter.endInterval(
+                "lookahead", interval, "\(steps, privacy: .public) steps, \(corners, privacy: .public) corners")
+        }
         guard let start = try Self.start(of: position.segment, in: files) else {
             throw .unknownSegment(position.segment.id)
         }
         var walk = LookaheadWalk(files: files, distance: distance)
-        return try walk.run(from: start, direction: position.direction, along: position.along)
+        let result = try walk.run(from: start, direction: position.direction, along: position.along)
+        lookahead = result
+        return result
     }
 
     // MARK: Rows
