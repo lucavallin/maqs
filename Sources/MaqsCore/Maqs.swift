@@ -25,6 +25,12 @@ public actor Maqs {
     private let installer: Installer
     /// The manifest behind the catalog, and when it was fetched.
     private var manifest: (manifest: Manifest, fetchedAt: Date)?
+    /// The latest ``refreshCatalog(policy:)``. Each refresh waits for the one before it, so two never write the cached
+    /// manifest and its ETag at once: interleaved, they could leave an older manifest beside a newer ETag, which every
+    /// later fetch would confirm with a 304.
+    private var catalogRefresh: Task<Catalog, any Error>?
+    /// The latest ``refreshOnlineSources(policy:)``, chained the same way over the cached `sources.json`.
+    private var sourcesRefresh: Task<OnlineSources, any Error>?
     /// Base packs the app registered from its own bundle in this process.
     private var bundled: [PackID: InstalledPack] = [:]
     /// The newest install of every pack that is queued, running, or waiting for a cancelled install of the pack to
@@ -111,11 +117,27 @@ public actor Maqs {
     /// After a successful refresh, and only while no install is queued or running, downloads that no entry of the
     /// manifest names are deleted with their resume data.
     ///
+    /// Refreshes run one at a time, in call order: a call made while another runs starts once that one has ended, so
+    /// two answers never mix in the cache and the later call's answer is the one that stays.
+    ///
     /// - Throws: ``MaqsError/manifest(_:)`` when the manifest cannot be fetched or is rejected, and
     ///   ``MaqsError/storage(_:)`` when it cannot be cached. The previous catalog stays, and the error is also set in
-    ///   ``MaqsState/lastRefreshError``. A cancelled call throws `CancellationError` and changes nothing.
+    ///   ``MaqsState/lastRefreshError``. A cancelled call throws `CancellationError` and changes nothing; it cancels
+    ///   only its own refresh, and a call cancelled while it waits throws once the refresh before it has ended.
     @discardableResult
     public func refreshCatalog(policy: RefreshPolicy = .ifStale) async throws -> Catalog {
+        let previous = catalogRefresh
+        let refresh = Task {
+            // Waits even when cancelled: a refresh that stopped waiting early would run beside the one before it.
+            _ = await previous?.result
+            try Task.checkCancellation()
+            return try await self.runCatalogRefresh(policy: policy)
+        }
+        catalogRefresh = refresh
+        return try await withTaskCancellationHandler { try await refresh.value } onCancel: { refresh.cancel() }
+    }
+
+    private func runCatalogRefresh(policy: RefreshPolicy) async throws -> Catalog {
         let loaded: (manifest: Manifest, fetchedAt: Date)
         do {
             loaded = try await manifestClient.load(policy: policy)
@@ -294,13 +316,27 @@ public actor Maqs {
     }
 
     /// Refreshes `sources.json` from `main` (per `policy`) and returns the providers. Returns `nil` without any
-    /// request when ``MaqsConfiguration/onlineTiles`` is `false`.
+    /// request when ``MaqsConfiguration/onlineTiles`` is `false`. Refreshes run one at a time, in call order, like
+    /// those of ``refreshCatalog(policy:)``.
     ///
     /// - Throws: ``MaqsError/sources(_:)`` when the file cannot be fetched or is rejected, and ``MaqsError/storage(_:)``
-    ///   when it cannot be cached; the last good copy stays in use. A cancelled call throws `CancellationError`.
+    ///   when it cannot be cached; the last good copy stays in use. A cancelled call throws `CancellationError`; it
+    ///   cancels only its own refresh, and a call cancelled while it waits throws once the refresh before it has ended.
     @discardableResult
     public func refreshOnlineSources(policy: RefreshPolicy = .ifStale) async throws -> OnlineSources? {
         guard configuration.onlineTiles else { return nil }
+        let previous = sourcesRefresh
+        let refresh = Task {
+            // Waits even when cancelled, for the reason refreshCatalog(policy:) gives.
+            _ = await previous?.result
+            try Task.checkCancellation()
+            return try await self.runSourcesRefresh(policy: policy)
+        }
+        sourcesRefresh = refresh
+        return try await withTaskCancellationHandler { try await refresh.value } onCancel: { refresh.cancel() }
+    }
+
+    private func runSourcesRefresh(policy: RefreshPolicy) async throws -> OnlineSources {
         do {
             return try await sourcesClient.refresh(policy: policy)
         } catch let error as CancellationError {

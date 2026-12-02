@@ -104,6 +104,78 @@ import MaqsTestSupport
         #expect(maqs.state.catalog == nil)
     }
 
+    /// Routes the manifest to the fixture with `etag`, held until the test releases `gate`, and returns a stream that
+    /// yields each time a request for it reaches the stub.
+    func routeManifestHeld(gate: StubGate, etag: String? = nil) throws -> AsyncStream<Void> {
+        let (reached, signal) = AsyncStream<Void>.makeStream()
+        let body = try Fixtures.manifestData()
+        let headers = etag.map { ["ETag": $0] } ?? [:]
+        server.route(Fixtures.manifestURL) { _ in
+            signal.yield()
+            return StubResponse(status: 200, headers: headers, body: body, gate: gate)
+        }
+        return reached
+    }
+
+    @Test("a refresh called while another runs starts once it has ended, so the newest manifest stays with its own etag")
+    func overlappingRefreshes() async throws {
+        let maqs = try maqs()
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = try routeManifestHeld(gate: gate, etag: "\"older\"")
+        let first = Task { try await maqs.refreshCatalog(policy: .always) }
+        await waitForRequests([reached])
+        // A data release is published while the first answer is held.
+        let newer = try Fixtures.manifestJSON { $0["created_at"] = "2026-12-01T00:00:00Z" }
+        server.route(Fixtures.manifestURL, headers: ["ETag": "\"newer\""], body: newer)
+        let second = Task { try await maqs.refreshCatalog(policy: .always) }
+        gate.release()
+        _ = try await first.value
+        let catalog = try await second.value
+        let cached = try #require(StorageLayout(root: tmp.url).manifest.read())
+        #expect(cached.data == newer)
+        #expect(cached.meta.etag == "\"newer\"")
+        #expect(catalog.createdAt == (try Manifest.decode(newer, manifestHost: "github.com")).createdAt)
+        #expect(maqs.state.catalog == catalog)
+        // The second asked only once the first had cached its answer.
+        #expect(server.requests.map { $0.value(forHTTPHeaderField: "If-None-Match") } == [nil, "\"older\""])
+    }
+
+    @Test("cancelling the running refresh does not cancel the one called after it")
+    func cancelledRefreshSparesTheNext() async throws {
+        let maqs = try maqs()
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = try routeManifestHeld(gate: gate)
+        let first = Task { try await maqs.refreshCatalog(policy: .always) }
+        await waitForRequests([reached])
+        try Fixtures.serveRelease(on: server)
+        let second = Task { try await maqs.refreshCatalog(policy: .always) }
+        first.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await first.value }
+        let catalog = try await second.value
+        #expect(catalog.release == "data-ci")
+        #expect(maqs.state.catalog == catalog)
+        #expect(server.requests.count == 2)
+    }
+
+    @Test("cancelling a refresh that waits for another does not cancel the running one")
+    func cancelledWaitingRefreshSparesTheRunning() async throws {
+        let maqs = try maqs()
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = try routeManifestHeld(gate: gate)
+        let first = Task { try await maqs.refreshCatalog(policy: .always) }
+        await waitForRequests([reached])
+        let second = Task { try await maqs.refreshCatalog(policy: .always) }
+        second.cancel()
+        gate.release()
+        let catalog = try await first.value
+        await #expect(throws: CancellationError.self) { _ = try await second.value }
+        #expect(maqs.state.catalog == catalog)
+        #expect(server.requests.count == 1)
+    }
+
     @Test("a refresh deletes downloads no entry of the new manifest names, with their resume data, and keeps the rest")
     func prunesDownloads() async throws {
         let maqs = try maqs()
@@ -503,6 +575,37 @@ import MaqsTestSupport
         #expect(server.requests.isEmpty)
         let online = try self.maqs(onlineTiles: true)
         #expect(await online.onlineSources?.basemap.first?.id == "versatiles-osm")
+    }
+
+    @Test("a sources refresh called while another runs starts once it has ended, so the newest copy stays with its own etag")
+    func overlappingSourcesRefreshes() async throws {
+        let maqs = try maqs()
+        let url = maqs.configuration.sourcesURL
+        let older = try Data(contentsOf: SourcesClient.bundledURL)
+        let newer = Data(String(decoding: older, as: UTF8.self)
+            .replacingOccurrences(of: "\"versatiles-osm\"", with: "\"versatiles-osm-next\"").utf8)
+        let gate = StubGate()
+        defer { gate.release() }
+        let (reached, signal) = AsyncStream<Void>.makeStream()
+        server.route(url) { _ in
+            signal.yield()
+            return StubResponse(status: 200, headers: ["ETag": "\"older\""], body: older, gate: gate)
+        }
+        let first = Task { try await maqs.refreshOnlineSources(policy: .always) }
+        await waitForRequests([reached])
+        // `main` changes while the first answer is held.
+        server.route(url, headers: ["ETag": "\"newer\""], body: newer)
+        let second = Task { try await maqs.refreshOnlineSources(policy: .always) }
+        gate.release()
+        _ = try await first.value
+        let sources = try await second.value
+        let cached = try #require(StorageLayout(root: tmp.url).sources.read())
+        #expect(cached.data == newer)
+        #expect(cached.meta.etag == "\"newer\"")
+        #expect(sources?.basemap.first?.id == "versatiles-osm-next")
+        #expect(await maqs.onlineSources?.basemap.first?.id == "versatiles-osm-next")
+        // The second asked only once the first had cached its answer.
+        #expect(server.requests.map { $0.value(forHTTPHeaderField: "If-None-Match") } == [nil, "\"older\""])
     }
 
     @Test("the User-Agent on every request is the app string plus the package token")

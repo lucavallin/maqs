@@ -1,6 +1,7 @@
 import Foundation
 
-/// `sources.json`: cached copy first, bundled copy as the fallback, refreshed on request.
+/// `sources.json`: cached copy first, bundled copy as the fallback, refreshed on request. Two refreshes over one cache
+/// must not overlap (`CachedDocument`); `Maqs` runs them one at a time.
 struct SourcesClient: Sendable {
     let http: HTTPClient
     let cache: CachedDocument

@@ -1,6 +1,11 @@
 import Foundation
 
-/// A fetched document and its fetch metadata, written atomically. `read()` is `nil` unless both halves exist.
+/// A fetched document and its fetch metadata, in two files. `read()` is `nil` unless both halves exist.
+///
+/// Each file is written atomically, but the pair is not. A crash between the two writes leaves the new document
+/// beside the old metadata, which costs at most an earlier fetch: the old ETag no longer matches, so the server sends
+/// the document again. Two writes must never overlap, or an older document can end up beside a newer ETag that every
+/// later fetch confirms with a 304; `Maqs` runs one refresh of each document at a time, so its writes never do.
 struct CachedDocument: Sendable {
     struct Meta: Codable, Sendable, Equatable {
         var etag: String?

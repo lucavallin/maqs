@@ -1,6 +1,7 @@
 import Foundation
 
-/// Fetches, validates and caches `manifest.json`. On any failure the cached manifest stays what it was.
+/// Fetches, validates and caches `manifest.json`. On any failure the cached manifest stays what it was. Two loads
+/// over one cache must not overlap (`CachedDocument`); `Maqs` runs them one at a time.
 struct ManifestClient: Sendable {
     let http: HTTPClient
     let cache: CachedDocument
