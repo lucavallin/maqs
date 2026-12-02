@@ -13,14 +13,17 @@ public struct TerrainConfiguration: Sendable {
     /// The most bytes of decoded tiles kept in memory. Defaults to 64 MiB.
     ///
     /// A call reads its tiles in batches of about this size and samples each batch before reading the next, so while it
-    /// runs it holds the cache and one batch: about twice this value at most. That bound counts tiles only; a call's
+    /// runs it holds the cache and one batch: about twice this value, or the cache and one sight line's (one bearing's)
+    /// tiles when those are more, because a look or a panorama reads a line whole. That bound counts tiles only; a call's
     /// cost per position is in ``Terrain/elevations(at:)`` and ``Terrain/grid(_:columns:rows:)``. The cache is emptied
     /// when the system reports memory pressure, and the next calls read their tiles again.
     public var memoryCacheBytes: Int = 64 << 20
     /// The size of the on-disk HTTP cache for online tiles. Defaults to 64 MiB.
     ///
-    /// URLSession stores a response on disk only when it is at most about 5 % of the disk capacity, so the default keeps
-    /// tiles of up to about 3 MB. Keep this value well above 20 times the largest tile the source serves.
+    /// URLSession stores a response on disk only when it is at most about 5 % of the disk capacity (Apple documents
+    /// this for `URLSessionDataDelegate`'s `urlSession(_:dataTask:willCacheResponse:completionHandler:)`; ADR 0015
+    /// records it), so the default keeps tiles of up to about 3 MB. Keep this value well above 20 times the largest
+    /// tile the source serves.
     public var diskCacheBytes: Int = 64 << 20
 
     /// Test seam: a stub `URLProtocol` is injected through `protocolClasses`. The configuration is copied, never mutated.

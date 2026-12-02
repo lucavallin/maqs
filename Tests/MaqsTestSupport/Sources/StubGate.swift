@@ -6,6 +6,7 @@ import Synchronization
 public final class StubGate: Sendable {
     private let released = Mutex(false)
 
+    /// Creates a gate that holds responses until `release()`.
     public init() {}
 
     /// Lets every held response through, and every later one at once.

@@ -204,7 +204,8 @@ public actor Terrain {
     }
 
     /// Tiles one batch of a call loads at once: as many decoded tiles of the largest tile size as fit the cache bound, at
-    /// least one. A call samples each batch before it loads the next, so it holds at most this many tiles beyond the cache.
+    /// least one. A call samples each batch before it loads the next, so it holds at most this many tiles beyond the cache,
+    /// or one sight line's or one bearing's tiles when those are more: a look or a panorama never splits a line.
     var tilesPerBatch: Int {
         let side = providers.map(\.tileSize).max() ?? 512
         return max(1, memoryCacheBytes / (side * side * MemoryLayout<Float>.size))
@@ -325,7 +326,9 @@ extension Terrain {
     /// The elevation at one position, from the best installed archive, or online where none has a tile.
     ///
     /// A position with no data, or whose online tile could not be fetched, is a ``ElevationSample/missing(_:)`` value, not an error.
-    /// - Throws: `CancellationError` when the calling task is cancelled, or ``PMTilesError`` for an archive that turns out to be damaged.
+    /// - Throws: `CancellationError` when the calling task is cancelled; ``PMTilesError`` for an archive that turns out to be
+    ///   damaged, or ``TerrainError/undecodableTile`` for a tile in an installed archive that cannot be decoded. An online
+    ///   tile that cannot be decoded is ``MissingReason/networkFailure``, not an error.
     public func elevation(at coordinate: CLLocationCoordinate2D) async throws -> ElevationSample {
         try await elevations(at: [coordinate])[0]
     }
@@ -379,8 +382,9 @@ extension Terrain {
     ///
     /// Samples start at distance 0 and are `options.step` apart (by default one tile pixel of the zoom used at that distance) up to and including the end.
     /// Tiles are read at the zoom `options.bands` gives for the distance, so far samples use coarser tiles.
-    /// - Throws: ``TerrainError/invalidInput(_:)`` for a non-finite endpoint, a `step` under 1 m, an ``EarthModel`` whose radius is not above 0
-    ///   or whose refraction is not finite, or a profile of more than 100,000 points, otherwise as ``elevation(at:)``.
+    /// - Throws: ``TerrainError/invalidInput(_:)`` for an endpoint that is not finite or whose latitude is beyond 90°, a `step`
+    ///   under 1 m, an ``EarthModel`` whose radius is not above 0 or whose refraction is not finite, or a profile of more
+    ///   than 100,000 points, otherwise as ``elevation(at:)``.
     public func profile(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D, options: ProfileOptions = ProfileOptions()) async throws -> ElevationProfile {
         guard Self.isCoordinate(from), Self.isCoordinate(to) else {
             throw TerrainError.invalidInput("profile endpoints must be finite latitudes within 90 degrees")

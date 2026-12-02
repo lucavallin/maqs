@@ -61,10 +61,14 @@ public enum PMTilesWriter {
 
     /// A tile that has no PMTiles id: its zoom is outside 0...31 or `x` or `y` outside its zoom's range.
     public struct InvalidTile: Error, Equatable {
+        /// The tile's zoom.
         public let z: Int
+        /// The tile's column.
         public let x: Int
+        /// The tile's row.
         public let y: Int
 
+        /// Creates the error for tile `z/x/y`.
         public init(z: Int, x: Int, y: Int) {
             self.z = z
             self.x = x

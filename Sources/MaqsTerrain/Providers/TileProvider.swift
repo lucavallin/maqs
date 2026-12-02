@@ -5,7 +5,8 @@ enum TileLoad: Sendable {
 }
 
 /// A source of elevation tiles: an installed archive or an online service.
-/// The synchronous requirements are plain reads of immutable state, so an actor can satisfy them with `nonisolated` members.
+/// The synchronous requirements are plain reads, or a directory lookup that may read the file, and none touches an
+/// actor's state, so an actor can satisfy them with `nonisolated` members.
 protocol TileProvider: Sendable {
     /// Zoom levels the provider can serve.
     var zoomRange: ClosedRange<Int> { get }

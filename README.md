@@ -441,6 +441,7 @@ MaqsTerrain/
 │                                  #   fan, read in bounded chunks of samples
 ├── TerrainVersion.swift           # the version in the User-Agent; CI checks it equals MaqsCore's
 ├── Logging.swift
+├── MaqsTerrain.docc/MaqsTerrain.md # the DocC landing page: what the module does, and its public types by topic
 ├── Geodesy/Geodesy.swift          # great-circle geometry on the mean-radius sphere
 ├── PMTiles/PMTilesError.swift     # why a PMTiles file could not be read (damaged, truncated, not PMTiles)
 ├── Providers/

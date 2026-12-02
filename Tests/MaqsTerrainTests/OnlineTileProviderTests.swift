@@ -341,7 +341,6 @@ private final class LogRecorder: Sendable {
         #expect(server.requests.count == 1)
     }
 
-    /// Review Focus 5.
     @Test func aCancelledWaiterLeavesTheFetchForTheOthers() async throws {
         let gate = StubGate()
         defer { gate.release() }
@@ -368,7 +367,7 @@ private final class LogRecorder: Sendable {
         #expect(server.requests.count <= 2)
     }
 
-    /// Ruling R7: a queued fetch whose callers have all left sends no request, and a later caller starts afresh.
+    /// A queued fetch whose callers have all left sends no request, and a later caller starts afresh.
     @Test func aTileNobodyWaitsForAnyMoreIsNotRequested() async throws {
         // Four tiles whose answers the gate holds keep every limiter slot until the test releases them.
         let gate = StubGate()

@@ -19,8 +19,8 @@ extension Terrain {
     /// What a panorama over `maxPanoramaSamples` throws, whether one bearing passes the cap or the whole fan does.
     private static let tooManyPanoramaSamples = TerrainError.invalidInput(
         "a panorama has at most \(maxPanoramaSamples) samples; use a larger step or fewer bearings")
-    /// At most this many located samples are held at once: about 16 bearings of a 200 km fan, a few MB, and the actor
-    /// serves other calls between chunks.
+    /// At most this many located samples are held at once, or one bearing's when that is more (up to the sample cap):
+    /// about 16 bearings of a 200 km fan, a few MB, and the actor serves other calls between chunks.
     private static let panoramaChunkSamples = 50_000
 
     /// The highest ground in each distance band, for every bearing of a fan: the ridges an observer sees one behind
@@ -30,14 +30,20 @@ extension Terrain {
     /// to the last band edge, `options.step` apart or one tile pixel of the zoom `options.bands` gives for the distance,
     /// with the curvature drop and refraction of `options.earth`. A sample belongs to the band whose lower edge it has
     /// reached; the last edge is the panorama's reach, and samples nearer than the first edge are left out. Bearings are
-    /// read in chunks whose tiles fit the cache, so neighbouring bearings share their tile loads, and at most 128 online
-    /// tiles are fetched per call.
+    /// read in chunks whose tiles fit the cache (a bearing that alone needs more is read whole), so neighbouring bearings
+    /// share their tile loads, and at most 128 online tiles are fetched per call.
     ///
     /// With `.aboveGround` height and no ground at the observer, every ridge is `nil`.
-    /// - Parameter bands: Ascending distance edges in metres, at least two, the first at least 0, all finite.
-    /// - Throws: ``TerrainError/invalidInput(_:)`` for a non-finite observer, invalid bands, a `step` under 1 m, an
-    ///   unusable ``EarthModel`` or more than 2,000,000 samples; `CancellationError` when the calling task is cancelled;
-    ///   otherwise as ``elevation(at:)``.
+    /// - Parameters:
+    ///   - observer: Where the eye is, and how high above the ground or sea.
+    ///   - bearings: The fan to look along: a centre, a half-width and a step, in degrees.
+    ///   - bands: Ascending distance edges in metres, at least two, the first at least 0, all finite.
+    ///   - options: The sample step, the Earth model and the zoom bands, as for a profile.
+    /// - Returns: One column per bearing, left to right, each with one ridge per band, nearest first; a band with no
+    ///   ground has `nil`.
+    /// - Throws: ``TerrainError/invalidInput(_:)`` for an observer that is not finite or whose latitude is beyond 90°,
+    ///   invalid bands, a `step` under 1 m, an unusable ``EarthModel`` or more than 2,000,000 samples;
+    ///   `CancellationError` when the calling task is cancelled; otherwise as ``elevation(at:)``.
     public func panorama(
         from observer: Observer, bearings: PanoramaBearings, bands: [Double], options: ProfileOptions = ProfileOptions()
     ) async throws -> Panorama {

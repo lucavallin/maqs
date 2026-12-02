@@ -7,7 +7,10 @@ package final class PMTilesArchive: Sendable {
     private static let maxDirectoryBytes = 16 << 20
     private static let maxTileBytes = 64 << 20
     private static let maxMetadataBytes = 8 << 20
-    /// Decoded leaf directories kept at once; a leaf holds at most 16 MiB inflated, so the cache stays bounded.
+    /// Decoded leaf directories kept at once. The bound is a count, not bytes: a leaf is at most 16 MiB inflated, and
+    /// `Directory.decode` allows one 32-byte entry per 4 of those bytes, so a hostile leaf keeps about 128 MiB, and its
+    /// decode briefly needs about 96 MiB more of id, run-length and length arrays beside the 16 MiB inflated buffer.
+    /// Sixteen such leaves are about 2 GiB per archive (ADR 0015).
     private static let leafCacheCapacity = 16
 
     /// The descriptor, closed when the archive goes away.

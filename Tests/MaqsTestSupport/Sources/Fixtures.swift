@@ -6,6 +6,7 @@ public enum Fixtures {
     public struct Missing: Error, CustomStringConvertible {
         /// The path relative to `Fixtures/`.
         public let path: String
+        /// Names the missing path.
         public var description: String { "fixture not found: \(path)" }
     }
 

@@ -1,6 +1,8 @@
 import Foundation
 
 /// Why a terrain operation could not run. These describe a problem with the caller's input or with an installed file, never with a network request.
+///
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
 public enum TerrainError: Error, Equatable, LocalizedError {
     /// The configuration is unusable; the payload says which part.
     case invalidConfiguration(String)

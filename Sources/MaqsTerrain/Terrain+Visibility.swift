@@ -32,12 +32,16 @@ extension Terrain {
     /// A ridge that is known to hide the target wins over ground that is missing elsewhere; with no hiding ground but a gap, the
     /// answer is ``Visibility/unknown(at:reason:distance:)``, never visible.
     ///
-    /// Targets are processed in order of bearing, in groups whose tiles fit the memory cache, so a full look reads each tile about once.
+    /// Targets are processed in order of bearing, in groups whose tiles fit the memory cache (a sight line that alone needs
+    /// more is read whole), so a full look reads each tile about once.
     /// At most 128 online tiles are fetched per call; ground that needs more is missing with ``MissingReason/requestCap``.
     /// A target whose coordinate is not a valid latitude and longitude is unknown at the target.
     /// - Returns: One result per target, in the order given.
     /// - Throws: ``TerrainError/invalidInput(_:)`` for more than 5,000 targets, an observer or option that is not finite (or a negative distance, margin or clearance),
-    ///   an ``EarthModel`` whose radius is not above 0 or whose refraction is not finite, or a sight line of more than 100,000 samples; `CancellationError` when the calling task is cancelled; ``PMTilesError`` for a damaged archive.
+    ///   an observer whose latitude is beyond 90°, an ``EarthModel`` whose radius is not above 0 or whose refraction is not
+    ///   finite, or a sight line of more than 100,000 samples; `CancellationError` when the calling task is cancelled;
+    ///   ``PMTilesError`` for a damaged archive and ``TerrainError/undecodableTile`` for a tile in an installed archive
+    ///   that cannot be decoded.
     public func visibility(of targets: [SightTarget], from observer: Observer, options: VisibilityOptions = VisibilityOptions()) async throws -> [Visibility] {
         guard targets.count <= Self.maxVisibilityTargets else {
             throw TerrainError.invalidInput("a visibility look has at most \(Self.maxVisibilityTargets) targets, not \(targets.count)")

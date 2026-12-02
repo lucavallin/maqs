@@ -8,6 +8,9 @@ internal import ImageIO
 enum TerrariumDecoder {
     /// Decodes tile bytes; a tile that is not PNG or WebP, not square or not `expectedSize` pixels on a side is
     /// `TerrainError.undecodableTile`.
+    ///
+    /// A decode holds about 3 MiB at once for a 512 px tile, 0.75 MiB for a 256 px one: ImageIO's pixels, the RGBA copy
+    /// and the `Float` elevations, of which the tile keeps only the last. A call decodes several tiles of a batch at once.
     static func decode(_ data: Data, expectedSize: Int) throws(TerrainError) -> ElevationTile {
         // The signature picks the type before ImageIO sees the bytes; ImageIO's own detection must then agree, so
         // neither a gap in the signature check nor a change in ImageIO's sniffing lets another decoder run.
@@ -42,7 +45,7 @@ enum TerrariumDecoder {
     }
 
     /// The provider's own bytes, repacked to four per pixel, when the layout is plain 8-bit RGB(A).
-    /// The layout differs between platforms, so it is checked, not assumed.
+    /// The layout may differ between images and platforms (only macOS was probed, ADR 0015), so it is checked, not assumed.
     private static func providerBytes(of image: CGImage) -> [UInt8]? {
         let bitsPerPixel = image.bitsPerPixel
         let byteOrder = image.bitmapInfo.intersection(.byteOrderMask)

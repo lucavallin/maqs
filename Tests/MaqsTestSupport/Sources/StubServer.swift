@@ -6,8 +6,11 @@ import Synchronization
 /// A 3xx other than 304 with a `Location` header is a redirect, as in HTTP: the session's delegate decides whether to
 /// follow it. A followed redirect is a new request to this server; a refused one comes back as the response.
 public struct StubResponse: Sendable {
+    /// The HTTP status code.
     public var status: Int
+    /// The response headers; the stub adds `Content-Length` from `body`.
     public var headers: [String: String]
+    /// The response body, delivered in one piece.
     public var body: Data
     /// When set, the request fails at the transport level with this error instead of getting a response.
     public var transportError: URLError.Code?
@@ -15,6 +18,7 @@ public struct StubResponse: Sendable {
     public var delay: TimeInterval
     /// When set, the response is held until the test releases the gate, however long that takes.
     public var gate: StubGate?
+    /// Creates a response; every field has a default, a 200 with no headers and an empty body.
     public init(status: Int = 200, headers: [String: String] = [:], body: Data = Data(), transportError: URLError.Code? = nil,
                 delay: TimeInterval = 0, gate: StubGate? = nil) {
         self.status = status; self.headers = headers; self.body = body; self.transportError = transportError; self.delay = delay
@@ -27,12 +31,16 @@ public struct StubResponse: Sendable {
 /// Each server has an id that travels in an `X-Maqs-Stub` header added by its `configuration`, so tests
 /// running in parallel never see each other's routes. Download tasks and data tasks both go through it.
 public final class StubServer: Sendable {
+    /// Answers one request to a routed URL.
     public typealias Handler = @Sendable (URLRequest) -> StubResponse
 
+    /// The value of the `X-Maqs-Stub` header that sends a request to this server.
     public let id = UUID().uuidString
     private let routes = Mutex<[String: Handler]>([:])
     private let seen = Mutex<[URLRequest]>([])
 
+    /// Creates a server with no routes and registers it in the process-wide table the stub protocol reads, which keeps
+    /// it for the rest of the run.
     public init() { StubURLProtocol.register(self) }
     deinit { StubURLProtocol.unregister(id) }
 
