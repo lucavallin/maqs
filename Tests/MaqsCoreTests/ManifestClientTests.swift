@@ -149,4 +149,32 @@ import MaqsTestSupport
         server.route(Fixtures.manifestURL) { _ in StubResponse(transportError: .notConnectedToInternet) }
         await #expect(throws: ManifestError.network(statusCode: nil)) { _ = try await client().load(policy: .always) }
     }
+
+    // MARK: Redirects
+
+    /// Each target serves the real manifest, so a client that followed it would load it.
+    @Test("a redirect that is not plain https is refused: the 3xx is a network error and nothing else is asked",
+          arguments: ["http://github.com/lucavallin/maqs/releases/download/data-ci/manifest.json",
+                      "https://u:p@objects.example/manifest.json",
+                      "https://u@objects.example/manifest.json"])
+    func refusedRedirect(_ location: String) async throws {
+        let target = try #require(URL(string: location))
+        server.route(Fixtures.manifestURL, status: 302, headers: ["Location": location], body: Data())
+        server.route(target, body: try Fixtures.manifestData())
+        await #expect(throws: ManifestError.network(statusCode: 302)) { _ = try await client().load(policy: .always) }
+        #expect(server.requests.map(\.url) == [Fixtures.manifestURL])
+        #expect(client().cached() == nil)
+    }
+
+    /// GitHub answers `releases/latest/download/manifest.json` with a redirect to its asset host.
+    @Test("a redirect to another https host is followed and carries the User-Agent")
+    func crossHostRedirect() async throws {
+        let target = try #require(URL(string: "https://release-assets.githubusercontent.com/maqs/manifest.json"))
+        server.route(Fixtures.manifestURL, status: 302, headers: ["Location": target.absoluteString], body: Data())
+        server.route(target, headers: ["ETag": "\"asset-etag\""], body: try Fixtures.manifestData())
+        let loaded = try await client().load(policy: .always)
+        #expect(loaded.manifest.release == "data-ci")
+        #expect(server.requests.map(\.url) == [Fixtures.manifestURL, target])
+        #expect(server.requests.last?.value(forHTTPHeaderField: "User-Agent") == "Test/1 Maqs/0")
+    }
 }

@@ -120,6 +120,27 @@ import MaqsTestSupport
         await #expect(throws: CancellationError.self) { _ = try await client().refresh(policy: .always) }
     }
 
+    @Test("a redirect to plain http is refused as a network error with its status, and the last good copy stays")
+    func refusedRedirect() async throws {
+        let target = try #require(URL(string: "http://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json"))
+        server.route(url, status: 302, headers: ["Location": target.absoluteString], body: Data())
+        server.route(target, body: try bundledData(layer: "basemap") { $0["id"] = "versatiles-osm-next" })
+        await #expect(throws: SourcesError.network(statusCode: 302)) { _ = try await client().refresh(policy: .always) }
+        #expect(server.requests.map(\.url) == [url])
+        #expect(client().current()?.basemap.first?.id == "versatiles-osm")
+    }
+
+    @Test("a redirect to another https host is followed and carries the User-Agent")
+    func crossHostRedirect() async throws {
+        let target = try #require(URL(string: "https://mirror.example/maqs/config/sources.json"))
+        server.route(url, status: 301, headers: ["Location": target.absoluteString], body: Data())
+        server.route(target, body: try bundledData(layer: "basemap") { $0["id"] = "versatiles-osm-next" })
+        let refreshed = try await client().refresh(policy: .always)
+        #expect(refreshed.basemap.first?.id == "versatiles-osm-next")
+        #expect(server.requests.map(\.url) == [url, target])
+        #expect(server.requests.last?.value(forHTTPHeaderField: "User-Agent") == "T Maqs/0")
+    }
+
     struct Invalid: Sendable, CustomTestStringConvertible {
         let name: String
         let layer: String

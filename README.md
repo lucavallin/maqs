@@ -401,6 +401,7 @@ MaqsCore/
 │   ├── DownloadSession.swift      # delegate-driven URLSession downloads with async callers, background-capable
 │   ├── HTTPClient.swift           # document fetches that always ask, with If-None-Match, so an unchanged
 │   │                              #   document costs no body
+│   ├── HTTPSOnlyRedirects.swift   # the document fetches follow a redirect only to another https URL
 │   ├── ManifestClient.swift       # fetches, validates and caches manifest.json; a failure keeps the cache
 │   ├── SourcesClient.swift        # sources.json: cached first, the bundled copy as the fallback
 │   ├── SourcesDocument.swift      # strict decoding of sources.json: HTTPS only, the schema's promises
