@@ -698,7 +698,7 @@ Cost: a full 360° look out to 100 km with nothing installed takes about 69 requ
 | Time limits | Swift Testing's `.timeLimit` cancels only the test's own task, so a polling loop (`Task.yield`) without `Task.checkCancellation()` hangs the whole run instead of failing | local run |
 | Release builds | `swift test -c release` fails, because the test targets use `@testable import`, which needs testability | local run |
 
-**Measurements (debug builds).** A full look is 200 targets at 10–100 km in every direction, with each tile decoded from the fixture's z12 WebP tile (`FullLookMeasurement`, which prints the numbers and asserts nothing about time).
+**Measurements (debug builds).** A full look is 200 targets at 10–100 km in every direction, with each tile decoded from the fixture's z12 WebP tile (`FullLookMeasurement`, which prints the numbers and asserts nothing about time). The time covers the `visibility` call alone; the peak is `cachedBytes`, read once per decode and once after the call. The table's times were taken while a loop read `cachedBytes` without pause on the same actor. With one read per decode instead (2026-12-02), the macOS look took 1.24–1.39 s warm (Apple M1 Pro, macOS 27.0.1, Swift 6.4.2), with the same decodes and peak.
 
 | Where | Time | Decodes | Peak tile cache |
 |---|---|---|---|

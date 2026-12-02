@@ -16,12 +16,10 @@ import Testing
     @Test(arguments: ["", "  "])
     func aBlankUserAgentWithAnOnlineSourceIsRejected(userAgent: String) throws {
         let configuration = TerrainConfiguration(archives: [], online: try source(), userAgent: userAgent)
-        #expect {
+        let error = try #require(throws: TerrainError.self) {
             _ = try Terrain(configuration: configuration)
-        } throws: { error in
-            guard case .invalidConfiguration = error as? TerrainError else { return false }
-            return true
         }
+        guard case .invalidConfiguration = error else { Issue.record("expected invalidConfiguration, got \(error)"); return }
     }
 
     @Test func aBlankUserAgentWithoutOneIsFine() throws {

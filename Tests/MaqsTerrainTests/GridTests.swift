@@ -47,17 +47,27 @@ import Testing
         #expect(provider.loads.allSatisfy { $0.z == 5 })
     }
 
-    @Test func anAreaRejectsNaNInvertedCornersAndALargeSpan() {
-        let invalid: [(CLLocationCoordinate2D, CLLocationCoordinate2D)] = [
-            (coordinate(.nan, 11), coordinate(46, 12)),
-            (coordinate(46, 12), coordinate(45, 13)),
-            (coordinate(45, 13), coordinate(46, 12)),
-            (coordinate(45, 11), coordinate(47.5, 12)),
-            (coordinate(45, 11), coordinate(46, 13.5)),
-        ]
-        for (southWest, northEast) in invalid {
-            #expect(throws: TerrainError.invalidArea) { _ = try TerrainArea(southWest: southWest, northEast: northEast) }
-        }
+    /// Two corners `TerrainArea` refuses, as latitude and longitude pairs.
+    struct Corners: Sendable, CustomTestStringConvertible {
+        let label: String
+        let southWest: (latitude: Double, longitude: Double)
+        let northEast: (latitude: Double, longitude: Double)
+        var testDescription: String { label }
+    }
+
+    static let invalidCorners: [Corners] = [
+        Corners(label: "a NaN latitude", southWest: (.nan, 11), northEast: (46, 12)),
+        Corners(label: "inverted latitudes", southWest: (46, 12), northEast: (45, 13)),
+        Corners(label: "inverted longitudes", southWest: (45, 13), northEast: (46, 12)),
+        Corners(label: "2.5 degrees of latitude", southWest: (45, 11), northEast: (47.5, 12)),
+        Corners(label: "2.5 degrees of longitude", southWest: (45, 11), northEast: (46, 13.5)),
+    ]
+
+    @Test(arguments: invalidCorners)
+    func anAreaRejectsNaNInvertedCornersAndALargeSpan(_ corners: Corners) {
+        let southWest = coordinate(corners.southWest.latitude, corners.southWest.longitude)
+        let northEast = coordinate(corners.northEast.latitude, corners.northEast.longitude)
+        #expect(throws: TerrainError.invalidArea) { _ = try TerrainArea(southWest: southWest, northEast: northEast) }
     }
 
     @Test(arguments: [(0, 4), (4, 0), (1025, 4), (4, 1025)])
@@ -65,12 +75,10 @@ import Testing
         let provider = SyntheticTerrain(tileSize: 512, zoomRange: 0...12) { _, _ in 1 }
         let terrain = Terrain(providers: [provider], memoryCacheBytes: 64 << 20)
         let area = try TerrainArea(southWest: coordinate(46, 12), northEast: coordinate(46.1, 12.1))
-        await #expect {
+        let error = try await #require(throws: TerrainError.self) {
             _ = try await terrain.grid(area, columns: columns, rows: rows)
-        } throws: { error in
-            guard case .invalidInput = error as? TerrainError else { return false }
-            return true
         }
+        guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(error)"); return }
         #expect(provider.loads.isEmpty)
     }
 }

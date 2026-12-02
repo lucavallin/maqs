@@ -5,25 +5,43 @@ actor LoadGate {
     private var isOpen = false
     private var blocked = false
     private var loaders: [CheckedContinuation<Void, Never>] = []
-    private var watchers: [CheckedContinuation<Void, Never>] = []
+    private var watchers: [UInt64: CheckedContinuation<Void, any Error>] = [:]
+    private var nextID: UInt64 = 0
 
+    /// Holds a load until `open()`. It ignores cancellation on purpose: it stands in for a load that finishes after its
+    /// caller gave up, and `aPanoramaCancelledWhileItsTilesLoadThrowsCancellation` needs that to reach the panorama's
+    /// own cancellation check. A cancellable wait would let that test pass with the check deleted.
     func pass() async {
         guard !isOpen else { return }
         blocked = true
-        watchers.forEach { $0.resume() }
-        watchers = []
+        watchers.values.forEach { $0.resume() }
+        watchers = [:]
         await withCheckedContinuation { loaders.append($0) }
     }
 
-    func waitUntilBlocked() async {
+    /// Returns once a load waits at the gate. Throws `CancellationError` when the waiting task is cancelled, so a time
+    /// limit ends a test whose call never reaches the gate instead of hanging the run.
+    func waitUntilBlocked() async throws {
+        try Task.checkCancellation()
         guard !blocked else { return }
-        await withCheckedContinuation { watchers.append($0) }
+        let id = nextID
+        nextID &+= 1
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { watchers[id] = $0 }
+        } onCancel: {
+            // Runs after the continuation is stored: the actor is busy until the waiter suspends.
+            Task { await self.cancelWatcher(id) }
+        }
     }
 
     func open() {
         isOpen = true
         loaders.forEach { $0.resume() }
         loaders = []
+    }
+
+    private func cancelWatcher(_ id: UInt64) {
+        watchers.removeValue(forKey: id)?.resume(throwing: CancellationError())
     }
 }
 

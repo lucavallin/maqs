@@ -2,7 +2,7 @@ import CoreLocation
 import Testing
 @testable import MaqsTerrain
 
-@Suite struct PanoramaTests {
+@Suite(.timeLimit(.minutes(1))) struct PanoramaTests {
     private static let origin = CLLocationCoordinate2D(latitude: 46, longitude: 12)
     private static let ground = 500.0
     /// Three ridges around the origin, at 5, 15 and 25 km, each a band of its own below.
@@ -83,18 +83,53 @@ import Testing
         #expect(panorama.columns.allSatisfy { (0..<360).contains($0.bearing) })
     }
 
-    @Test func invalidBearingsAndBandsThrow() async throws {
-        #expect(throws: TerrainError.self) { try PanoramaBearings(centre: .nan, halfWidth: 10, step: 1) }
-        #expect(throws: TerrainError.self) { try PanoramaBearings(centre: 0, halfWidth: 181, step: 1) }
-        #expect(throws: TerrainError.self) { try PanoramaBearings(centre: 0, halfWidth: 10, step: 0) }
-        #expect(throws: TerrainError.self) { try PanoramaBearings(centre: 0, halfWidth: 10, step: 21) }
+    /// A fan of bearings that `PanoramaBearings` refuses.
+    struct Fan: Sendable, CustomTestStringConvertible {
+        let label: String
+        let centre: Double
+        let halfWidth: Double
+        let step: Double
+        var testDescription: String { label }
+    }
+
+    static let invalidFans: [Fan] = [
+        Fan(label: "a NaN centre", centre: .nan, halfWidth: 10, step: 1),
+        Fan(label: "a half-width of 181", centre: 0, halfWidth: 181, step: 1),
+        Fan(label: "a step of 0", centre: 0, halfWidth: 10, step: 0),
+        Fan(label: "a step wider than the fan", centre: 0, halfWidth: 10, step: 21),
+    ]
+
+    @Test(arguments: invalidFans)
+    func invalidBearingsAreInvalidInput(_ fan: Fan) throws {
+        let error = try #require(throws: TerrainError.self) {
+            try PanoramaBearings(centre: fan.centre, halfWidth: fan.halfWidth, step: fan.step)
+        }
+        guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(error)"); return }
+    }
+
+    /// Band edges a panorama refuses.
+    struct BandEdges: Sendable, CustomTestStringConvertible {
+        let label: String
+        let edges: [Double]
+        var testDescription: String { label }
+    }
+
+    static let invalidBandEdges: [BandEdges] = [
+        BandEdges(label: "one edge", edges: [1_000]),
+        BandEdges(label: "edges out of order", edges: [0, 2_000, 1_000]),
+        BandEdges(label: "a negative first edge", edges: [-1, 100]),
+        BandEdges(label: "an infinite edge", edges: [0, .infinity]),
+    ]
+
+    @Test(arguments: invalidBandEdges)
+    func invalidBandsAreInvalidInput(_ bands: BandEdges) async throws {
         let terrain = terrain()
         let observer = Observer(coordinate: Self.origin)
-        for bands in [[1_000.0], [0, 2_000, 1_000], [-1, 100], [0, .infinity]] {
-            await #expect(throws: TerrainError.self) {
-                try await terrain.panorama(from: observer, bearings: try bearings(0, 0, 1), bands: bands)
-            }
+        let fan = try bearings(0, 0, 1)
+        let error = try await #require(throws: TerrainError.self) {
+            try await terrain.panorama(from: observer, bearings: fan, bands: bands.edges)
         }
+        guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(error)"); return }
     }
 
     @Test func aCancelledPanoramaThrowsCancellation() async throws {
@@ -130,7 +165,7 @@ import Testing
                 from: Observer(coordinate: Self.origin, height: .absolute(600)), bearings: try bearings(0, 0, 1),
                 bands: Self.bands, options: ProfileOptions(step: 500))
         }
-        await gate.waitUntilBlocked()
+        try await gate.waitUntilBlocked()
         task.cancel()
         await gate.open()
         await #expect(throws: CancellationError.self) { try await task.value }

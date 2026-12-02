@@ -8,7 +8,7 @@ public enum TerrainError: Error, Equatable, LocalizedError {
     case notTerrain(URL)
     /// A tile's image could not be decoded as a square terrarium tile.
     case undecodableTile
-    /// The requested area is empty, inverted or outside the world.
+    /// The requested area is empty, inverted, outside the world or more than two degrees on a side.
     case invalidArea
     /// A coordinate or size is outside the accepted bounds; the payload says which.
     case invalidInput(String)
@@ -23,7 +23,7 @@ public enum TerrainError: Error, Equatable, LocalizedError {
         case .undecodableTile:
             "An elevation tile is damaged. Remove the region and install it again."
         case .invalidArea:
-            "The requested area is empty or outside the map. Choose an area with a positive size inside the world."
+            "The requested area is empty, inverted, outside the world or more than two degrees on a side. Choose an area inside the world, at most two degrees on a side, with its south-west corner south and west of its north-east corner."
         case .invalidInput(let detail):
             "The request is outside what terrain queries accept (\(detail)). Adjust the input and try again."
         }

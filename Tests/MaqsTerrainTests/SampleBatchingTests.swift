@@ -120,7 +120,7 @@ private final class CountingTiles: TileProvider {
         let terrain = Terrain(providers: [gated], memoryCacheBytes: 1)
         let points = [first, second].map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
         let call = Task { try await terrain.elevations(at: points) }
-        await gate.waitUntilBlocked()
+        try await gate.waitUntilBlocked()
         try await terrain.setArchives([Fixtures.url("test/test-terrain.v1.pmtiles")])
         await gate.open()
         let samples = try await call.value

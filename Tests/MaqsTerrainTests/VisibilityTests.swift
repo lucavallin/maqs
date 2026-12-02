@@ -2,7 +2,7 @@ import CoreLocation
 import Testing
 @testable import MaqsTerrain
 
-@Suite struct VisibilityTests {
+@Suite(.timeLimit(.minutes(1))) struct VisibilityTests {
     private let observer = Observer(coordinate: CLLocationCoordinate2D(latitude: 46, longitude: 12), height: .absolute(1000))
     private let flat = VisibilityOptions(earth: .none)
 
@@ -157,13 +157,12 @@ import Testing
         #expect(abs(second - 12_000) < 1e-3)
     }
 
-    @Test func aTargetAtTheObserverIsVisibleWithFiniteValues() async throws {
-        for height in [ObserverHeight.absolute(1000), .aboveGround(1.7)] {
-            let here = Observer(coordinate: observer.coordinate, height: height)
-            let result = try await terrain().visibility(of: [SightTarget(coordinate: observer.coordinate)], from: here, options: flat)
-            guard case .visible(let distance, let bearing, let angle) = result[0] else { Issue.record("\(result[0])"); return }
-            #expect(distance.isFinite && bearing == 0 && angle == 0)
-        }
+    @Test(arguments: [ObserverHeight.absolute(1000), .aboveGround(1.7)])
+    func aTargetAtTheObserverIsVisibleWithFiniteValues(_ height: ObserverHeight) async throws {
+        let here = Observer(coordinate: observer.coordinate, height: height)
+        let result = try await terrain().visibility(of: [SightTarget(coordinate: observer.coordinate)], from: here, options: flat)
+        guard case .visible(let distance, let bearing, let angle) = result[0] else { Issue.record("\(result[0])"); return }
+        #expect(distance.isFinite && bearing == 0 && angle == 0)
     }
 
     @Test func aNaNTargetIsUnknown() async throws {
@@ -247,7 +246,7 @@ import Testing
         let observer = observer
         let options = flat
         let look = Task { try await terrain.visibility(of: targets, from: observer, options: options) }
-        await gate.waitUntilBlocked()
+        try await gate.waitUntilBlocked()
         try await terrain.setArchives([])
         await gate.open()
         let results = try await look.value

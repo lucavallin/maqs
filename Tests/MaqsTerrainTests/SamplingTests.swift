@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
     }
 
     /// A 512 px PNG of one terrarium colour: (135, 208, 0) is 2000 m.
-    private func constantPNG() throws -> Data {
+    private func constantPNG(sourceLocation: SourceLocation = #_sourceLocation) throws -> Data {
         let size = 512
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         for index in 0..<size * size {
@@ -27,17 +27,18 @@ import UniformTypeIdentifiers
             pixels[index * 4 + 1] = 208
             pixels[index * 4 + 3] = 255
         }
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB), sourceLocation: sourceLocation)
         let image = try pixels.withUnsafeMutableBytes { buffer -> CGImage in
             let context = try #require(CGContext(
                 data: buffer.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
-                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-            return try #require(context.makeImage())
+                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), sourceLocation: sourceLocation)
+            return try #require(context.makeImage(), sourceLocation: sourceLocation)
         }
         let output = NSMutableData()
-        let destination = try #require(CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil))
+        let destination = try #require(
+            CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil), sourceLocation: sourceLocation)
         CGImageDestinationAddImage(destination, image, nil)
-        #expect(CGImageDestinationFinalize(destination))
+        try #require(CGImageDestinationFinalize(destination), sourceLocation: sourceLocation)
         return output as Data
     }
 
