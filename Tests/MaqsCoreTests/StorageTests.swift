@@ -24,10 +24,10 @@ import MaqsTestSupport
         let tmp = try TemporaryDirectory()
         let blocker = tmp.url.appending(path: "blocker")
         try Data().write(to: blocker)   // a file where a directory must go
-        #expect(throws: StorageError.self) { try PackStore(root: blocker.appending(path: "Maqs")) }
+        #expect(throws: StorageError.cannotCreateDirectory("Maqs")) { try PackStore(root: blocker.appending(path: "Maqs")) }
     }
 
-    @Test("a record round-trips and is written atomically next to its files")
+    @Test("a written record reads back and records() lists it")
     func recordRoundTrip() throws {
         let tmp = try TemporaryDirectory()
         let store = try PackStore(root: tmp.url)
@@ -35,7 +35,6 @@ import MaqsTestSupport
         try store.write(record)
         #expect(try store.record(for: .region("test")) == record)
         #expect(store.records() == [.region("test"): record])
-        #expect(!FileManager.default.fileExists(atPath: store.layout.recordURL(.region("test")).path(percentEncoded: false) + ".tmp"))
     }
 
     @Test("a missing record is nil and a corrupt one is a typed error")

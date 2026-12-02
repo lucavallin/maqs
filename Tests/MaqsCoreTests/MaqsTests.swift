@@ -4,7 +4,7 @@ import Testing
 import MaqsTestSupport
 
 @MainActor
-@Suite struct MaqsTests {
+@Suite(.timeLimit(.minutes(1))) struct MaqsTests {
     let server = StubServer()
     let tmp: TemporaryDirectory
     let manifest: Manifest
@@ -25,31 +25,7 @@ import MaqsTestSupport
         return try Maqs(configuration: configuration)
     }
 
-    func entries(_ layer: Layer) throws -> [ManifestEntry] { try #require(manifest.regions[0].entries(for: layer)) }
-    func main(_ layer: Layer) throws -> ManifestEntry { try #require(try entries(layer).first { $0.role == nil }) }
-    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
-    func fixture(_ entry: ManifestEntry) throws -> Data { try Data(contentsOf: try Fixtures.url("test/\(entry.file)")) }
     var downloads: URL { tmp.url.appending(path: "downloads", directoryHint: .isDirectory) }
-
-    /// Routes `entry` to `body` (default: zeros of its listed size), held until the test releases `gate`, and returns a
-    /// stream that yields each time a request for it reaches the stub.
-    func routeHeld(_ entry: ManifestEntry, gate: StubGate, body: Data? = nil) -> AsyncStream<Void> {
-        let (reached, continuation) = AsyncStream<Void>.makeStream()
-        let body = body ?? Data(repeating: 0, count: Int(entry.bytes))
-        server.route(entry.url) { _ in
-            continuation.yield()
-            return StubResponse(status: 200, body: body, gate: gate)
-        }
-        return reached
-    }
-
-    /// Waits until every stream has yielded once.
-    func waitForRequests(_ streams: [AsyncStream<Void>]) async {
-        for stream in streams {
-            var iterator = stream.makeAsyncIterator()
-            _ = await iterator.next()
-        }
-    }
 
     // MARK: Configuration
 
@@ -180,7 +156,7 @@ import MaqsTestSupport
     func prunesDownloads() async throws {
         let maqs = try maqs()
         let staleKey = String(repeating: "0", count: 64) + "-old.v1.sqlite"
-        let entry = try main(.trails)
+        let entry = try manifest.testEntry(.trails)
         let currentKey = "\(entry.sha256)-\(entry.file)"
         let stale = [downloads.appending(path: staleKey), downloads.appending(path: staleKey + ".resume")]
         let current = [downloads.appending(path: currentKey), downloads.appending(path: currentKey + ".resume")]
@@ -196,7 +172,7 @@ import MaqsTestSupport
         _ = try await maqs.refreshCatalog()
         let gate = StubGate()
         defer { gate.release() }
-        let reached = try entries(.trails).map { routeHeld($0, gate: gate) }
+        let reached = try manifest.testEntries(.trails).map { routeHeld($0, on: server, gate: gate) }
         let task = Task { try await maqs.install(test) }
         await waitForRequests(reached)
         let stale = downloads.appending(path: String(repeating: "0", count: 64) + "-old.v1.sqlite")
@@ -242,7 +218,9 @@ import MaqsTestSupport
         await #expect(throws: MaqsError.storage(.invalidPackID(.base(id)))) {
             try await maqs.registerBundledBasePack(id: id, basemap: file)
         }
-        // A record planted at the id's path is not read.
+        // A record planted at the id's path is not read. `try?`, because the iOS Simulator cannot create
+        // `base-Triveneto` beside `base-triveneto` (Foundation error 512, Xcode 27.2): for that id only the macOS run
+        // plants a record.
         try FileManager.default.createDirectory(at: root.appending(path: "packs/base-triveneto"), withIntermediateDirectories: true)
         try? PackStore(root: root).write(PackRecord(id: .base(id), release: "planted", files: [:]))
         #expect(await maqs.installedPack(.base(id)) == nil)
@@ -271,7 +249,7 @@ import MaqsTestSupport
         #expect(server.requests.count == 1)
     }
 
-    @Test("install walks downloading → verifying → installed and the catalog shows installed")
+    @Test("install ends installed with every file on disk, and the catalog and disk usage show the pack")
     func install() async throws {
         let maqs = try maqs()
         _ = try await maqs.refreshCatalog()
@@ -307,11 +285,11 @@ import MaqsTestSupport
     func joinsRunningInstall() async throws {
         let maqs = try maqs(layers: [.trails])
         _ = try await maqs.refreshCatalog()
-        let main = try main(.trails)
+        let main = try manifest.testEntry(.trails)
         let gate = StubGate()
         defer { gate.release() }
         // A same-size body with other bytes: the install fails at the checksum, after the request.
-        let reached = routeHeld(main, gate: gate)
+        let reached = routeHeld(main, on: server, gate: gate)
         let first = Task { try await maqs.install(test) }
         await waitForRequests([reached])
         // What install(_:) waits for, registered while the answer is held, so it can only join the running install.
@@ -328,7 +306,7 @@ import MaqsTestSupport
     func failedInstall() async throws {
         let maqs = try maqs()
         _ = try await maqs.refreshCatalog()
-        let main = try main(.trails)
+        let main = try manifest.testEntry(.trails)
         server.route(main.url, body: Data(repeating: 0, count: Int(main.bytes)))
         await #expect(throws: MaqsError.download(.checksumMismatch(file: main.file))) { try await maqs.install(test) }
         #expect(maqs.state.packs[test] == .failed(.download(.checksumMismatch(file: main.file))))
@@ -341,7 +319,7 @@ import MaqsTestSupport
         _ = try await maqs.refreshCatalog()
         let gate = StubGate()
         defer { gate.release() }
-        let reached = try entries(.trails).map { routeHeld($0, gate: gate) }
+        let reached = try manifest.testEntries(.trails).map { routeHeld($0, on: server, gate: gate) }
         let task = Task { try await maqs.install(test) }
         await waitForRequests(reached)
         await maqs.cancelInstall(test)
@@ -360,7 +338,7 @@ import MaqsTestSupport
         _ = try await grown.refreshCatalog()
         let gate = StubGate()
         defer { gate.release() }
-        let reached = try entries(.trails).map { routeHeld($0, gate: gate) }
+        let reached = try manifest.testEntries(.trails).map { routeHeld($0, on: server, gate: gate) }
         let task = Task { try await grown.install(test) }
         await waitForRequests(reached)
         await grown.cancelInstall(test)
@@ -374,8 +352,8 @@ import MaqsTestSupport
         _ = try await maqs.refreshCatalog()
         let gate = StubGate()
         defer { gate.release() }
-        let entries = try entries(.trails)
-        let reached = entries.map { routeHeld($0, gate: gate) }
+        let entries = try manifest.testEntries(.trails)
+        let reached = entries.map { routeHeld($0, on: server, gate: gate) }
         let first = Task { try await maqs.install(test) }
         await waitForRequests(reached)
         // New requests get the real files; the held ones stay held until they are cancelled.
@@ -391,8 +369,8 @@ import MaqsTestSupport
     /// reach the stub, and routes the real files for every later request, so an install that is not stopped installs
     /// the pack.
     func startHeldInstall(_ maqs: Maqs, gate: StubGate) async throws -> Task<Void, any Error> {
-        let entries = try entries(.trails)
-        let reached = entries.map { routeHeld($0, gate: gate) }
+        let entries = try manifest.testEntries(.trails)
+        let reached = entries.map { routeHeld($0, on: server, gate: gate) }
         let first = Task { try await maqs.install(test) }
         await waitForRequests(reached)
         for entry in entries { server.route(entry.url, body: try fixture(entry)) }
@@ -441,7 +419,7 @@ import MaqsTestSupport
         // The real files, held until the test ends, so the install is still running when remove is called.
         let gate = StubGate()
         defer { gate.release() }
-        let reached = try entries(.trails).map { routeHeld($0, gate: gate, body: try fixture($0)) }
+        let reached = try manifest.testEntries(.trails).map { routeHeld($0, on: server, gate: gate, body: try fixture($0)) }
         let task = Task { try await maqs.install(test) }
         await waitForRequests(reached)
         try await maqs.remove(test)
@@ -455,7 +433,7 @@ import MaqsTestSupport
     func removeDeletesDownloads() async throws {
         let maqs = try maqs()
         _ = try await maqs.refreshCatalog()
-        let entry = try main(.trails)
+        let entry = try manifest.testEntry(.trails)
         let key = "\(entry.sha256)-\(entry.file)"
         let own = [downloads.appending(path: key), downloads.appending(path: key + ".resume")]
         let baseEntry = try #require(manifest.base[0].entries(for: .basemap)?.first)
@@ -517,7 +495,7 @@ import MaqsTestSupport
 
         let before = server.requests.count
         try await again.install(test)
-        let trails = try entries(.trails)
+        let trails = try manifest.testEntries(.trails)
         #expect(server.requests.dropFirst(before).compactMap(\.url).sorted { $0.absoluteString < $1.absoluteString }
             == trails.map(\.url).sorted { $0.absoluteString < $1.absoluteString })
         let repaired = try #require(await again.installedPack(test))

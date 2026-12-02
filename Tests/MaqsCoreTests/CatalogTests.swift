@@ -17,8 +17,10 @@ import MaqsTestSupport
 
     /// An installed pack whose files match the fixture manifest's entries for `layers`, with optional overrides.
     func installedFromManifest(_ id: PackID, layers: Set<Layer>, release: String = "data-ci",
-                               shaOverride: [Layer: String] = [:]) -> InstalledPack {
-        let selections = CatalogBuilder.selections(manifest: manifest, pack: id, layers: layers)!
+                               shaOverride: [Layer: String] = [:],
+                               sourceLocation: SourceLocation = #_sourceLocation) throws -> InstalledPack {
+        let selections = try #require(CatalogBuilder.selections(manifest: manifest, pack: id, layers: layers),
+                                      sourceLocation: sourceLocation)
         var files: [Layer: [InstalledFile]] = [:]
         for (layer, selection) in selections {
             guard case .readable(let version, let entries) = selection else { continue }
@@ -40,7 +42,7 @@ import MaqsTestSupport
         guard case .available(let bytes, let version, _, let osm)? = test.layers[.trails] else { Issue.record("trails"); return }
         #expect(version == 1)
         #expect(osm != nil)
-        let trailsEntries = manifest.regions[0].entries(for: .trails)!
+        let trailsEntries = try manifest.testEntries(.trails)
         #expect(bytes == trailsEntries.reduce(0) { $0 + $1.bytes })
         #expect(test.totalBytes == test.layers.values.reduce(0) { sum, a in
             if case .available(let b, _, _, _) = a { return sum + b } else { return sum } })
@@ -50,11 +52,11 @@ import MaqsTestSupport
     @Test("names keep every language key and the bbox is the manifest's")
     func names() throws {
         let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            var name = regions[0]["name"] as! [String: String]
-            name["de"] = "Nevegal (Test)"
-            regions[0]["name"] = name
-            object["regions"] = regions
+            try editFirstPack(of: &object) { region in
+                var name = try #require(region["name"] as? [String: String])
+                name["de"] = "Nevegal (Test)"
+                region["name"] = name
+            }
         }
         let catalog = build(layers: [.trails], manifest: try Manifest.decode(data, manifestHost: "github.com"))
         let test = try #require(catalog.pack(.region("test")))
@@ -75,11 +77,9 @@ import MaqsTestSupport
     @Test("an unreadable layer is reported with the versions offered")
     func unreadable() throws {
         let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            var layers = regions[0]["layers"] as! [String: [[String: Any]]]
-            layers["curvature"] = layers["curvature"]!.map { var e = $0; e["layer_schema_version"] = 2; return e }
-            regions[0]["layers"] = layers
-            object["regions"] = regions
+            try editLayers(of: &object) { layers in
+                layers["curvature"] = try #require(layers["curvature"]).map { var e = $0; e["layer_schema_version"] = 2; return e }
+            }
         }
         let catalog = build(layers: [.curvature, .trails], manifest: try Manifest.decode(data, manifestHost: "github.com"))
         let test = try #require(catalog.pack(.region("test")))
@@ -90,19 +90,19 @@ import MaqsTestSupport
     @Test("installed, updateAvailable and partiallyInstalled follow the installed files")
     func statuses() throws {
         let id = PackID.region("test")
-        let same = installedFromManifest(id, layers: [.trails, .places])
+        let same = try installedFromManifest(id, layers: [.trails, .places])
         #expect(build(layers: [.trails, .places], installed: [id: same]).pack(id)?.status == .installed(release: "data-ci"))
 
-        let changed = installedFromManifest(id, layers: [.trails, .places], shaOverride: [.places: String(repeating: "0", count: 64)])
-        let placesBytes = manifest.regions[0].entries(for: .places)!.reduce(0) { $0 + $1.bytes }
+        let changed = try installedFromManifest(id, layers: [.trails, .places], shaOverride: [.places: String(repeating: "0", count: 64)])
+        let placesBytes = try manifest.testEntries(.places).reduce(0) { $0 + $1.bytes }
         #expect(build(layers: [.trails, .places], installed: [id: changed]).pack(id)?.status
                 == .updateAvailable(release: "data-ci", bytes: placesBytes))
 
-        let partial = installedFromManifest(id, layers: [.trails])
+        let partial = try installedFromManifest(id, layers: [.trails])
         #expect(build(layers: [.trails, .places], installed: [id: partial]).pack(id)?.status == .partiallyInstalled(missing: [.places]))
 
-        let both = installedFromManifest(id, layers: [.trails], shaOverride: [.trails: String(repeating: "0", count: 64)])
-        let trailsBytes = manifest.regions[0].entries(for: .trails)!.reduce(0) { $0 + $1.bytes }
+        let both = try installedFromManifest(id, layers: [.trails], shaOverride: [.trails: String(repeating: "0", count: 64)])
+        let trailsBytes = try manifest.testEntries(.trails).reduce(0) { $0 + $1.bytes }
         #expect(build(layers: [.trails, .places], installed: [id: both]).pack(id)?.status
                 == .updateAvailable(release: "data-ci", bytes: trailsBytes + placesBytes))
     }
@@ -129,7 +129,8 @@ import MaqsTestSupport
     @Test("attribution maps known layer names and drops unknown ones")
     func attribution() throws {
         let data = try Fixtures.manifestJSON { object in
-            var attribution = object["attribution"] as! [[String: Any]]
+            var attribution = try #require(object["attribution"] as? [[String: Any]])
+            try #require(!attribution.isEmpty)
             attribution[0]["layers"] = ["basemap", "roads"]
             object["attribution"] = attribution
         }

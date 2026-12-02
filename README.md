@@ -565,7 +565,8 @@ Tests/
 │                                   #   curvature files, manifest.json (the data-ci manifest), and the
 │                                   #   pipeline's golden values (terrain-golden.json, data-golden.json)
 ├── MaqsCoreTests/                  # manifest and compatibility, catalog, base packs, storage, downloads,
-│                                   #   installs (bad checksum rejected, atomic), sources, errors, the stub server
+│   │                               #   installs (bad checksum rejected, atomic), sources, errors, the stub server
+│   └── Support/                    # Waiting, ManifestEdits, FixtureRelease
 ├── MaqsTerrainTests/               # terrarium decoding, Web Mercator, tiles and their cache, local and online
 │   │                               #   providers, the limiter and cool-down, sampling and batching, elevation,
 │   │                               #   grids, profiles, the Earth model, visibility, the panorama, zoom bands,

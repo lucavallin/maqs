@@ -1,12 +1,11 @@
 import Foundation
-import Observation
 import Synchronization
 import Testing
 @testable import MaqsCore
 import MaqsTestSupport
 
 @MainActor
-@Suite struct BasePackTests {
+@Suite(.timeLimit(.minutes(1))) struct BasePackTests {
     let server = StubServer()
     let tmp: TemporaryDirectory
     let manifest: Manifest
@@ -17,13 +16,9 @@ import MaqsTestSupport
         tmp = try TemporaryDirectory()
         // The real base pack is not committed: point its manifest entry at the test basemap's bytes.
         let digest = try Fixtures.digest("test/test-basemap.v1.pmtiles")
-        let data = try Fixtures.manifestJSON { object in
-            var packs = object["base"] as! [[String: Any]]
-            var layers = packs[0]["layers"] as! [String: [[String: Any]]]
-            layers["basemap"]![0]["sha256"] = digest.sha256
-            layers["basemap"]![0]["bytes"] = digest.bytes
-            packs[0]["layers"] = layers
-            object["base"] = packs
+        let data = try mutatingEntry("basemap", in: "base") { entry in
+            entry["sha256"] = digest.sha256
+            entry["bytes"] = digest.bytes
         }
         try Fixtures.serveRelease(on: server, manifest: data)
         manifest = try Manifest.decode(data, manifestHost: "github.com")
@@ -34,21 +29,6 @@ import MaqsTestSupport
         configuration.storageDirectory = tmp.url
         configuration.urlSessionConfiguration = server.configuration
         return try Maqs(configuration: configuration)
-    }
-
-    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
-
-    /// Suspends until `condition` holds, checking again after each change to the observed state.
-    func waitUntil(_ condition: @escaping @MainActor () -> Bool) async {
-        while !condition() {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                withObservationTracking {
-                    _ = condition()
-                } onChange: {
-                    continuation.resume()
-                }
-            }
-        }
     }
 
     @Test("a base pack downloads like a region")
@@ -113,21 +93,19 @@ import MaqsTestSupport
         var iterator = reached.makeAsyncIterator()
         _ = await iterator.next()
         let queued = Task { try await maqs.install(base) }
-        await waitUntil { maqs.state.packs[base] == .queued }
+        try await waitUntil { maqs.state.packs[base] == .queued }
 
         // The next release renames the base file; the queued install must fetch the new one.
         let digest = try Fixtures.digest("test/test-basemap.v1.pmtiles")
         let newFile = "base-triveneto-next.v1.pmtiles"
         let next = try Fixtures.manifestJSON { object in
             object["release"] = "data-next"
-            var packs = object["base"] as! [[String: Any]]
-            var layers = packs[0]["layers"] as! [String: [[String: Any]]]
-            layers["basemap"]![0]["sha256"] = digest.sha256
-            layers["basemap"]![0]["bytes"] = digest.bytes
-            layers["basemap"]![0]["file"] = newFile
-            layers["basemap"]![0]["url"] = "https://github.com/lucavallin/maqs/releases/download/data-next/\(newFile)"
-            packs[0]["layers"] = layers
-            object["base"] = packs
+            try editEntry(of: &object, "basemap", in: "base") { entry in
+                entry["sha256"] = digest.sha256
+                entry["bytes"] = digest.bytes
+                entry["file"] = newFile
+                entry["url"] = "https://github.com/lucavallin/maqs/releases/download/data-next/\(newFile)"
+            }
         }
         try Fixtures.serveRelease(on: server, manifest: next, etag: "\"next\"")
         #expect(try await maqs.refreshCatalog(policy: .always).release == "data-next")
@@ -155,31 +133,34 @@ import MaqsTestSupport
     func oneAtATime() async throws {
         let maqs = try maqs()
         _ = try await maqs.refreshCatalog()
-        let regionEntry = try #require(manifest.regions[0].entries(for: .basemap)?.first)
-        let baseEntry = try #require(manifest.base[0].entries(for: .basemap)?.first)
+        let regionEntry = try #require(manifest.regions.first?.entries(for: .basemap)?.first)
+        let baseEntry = try #require(manifest.base.first?.entries(for: .basemap)?.first)
         let body = try Data(contentsOf: try Fixtures.url("test/test-basemap.v1.pmtiles"))
-        let arrivals = Mutex<[PackID: ContinuousClock.Instant]>([:])
+        let regionRecord = tmp.url.appending(path: "packs/region-test/pack.json")
+        let gate = StubGate()
+        // Only a safety net: the test releases the gate itself, because awaiting the installs with it held never ends.
+        defer { gate.release() }
+        let events = Mutex<[String]>([])
         let (reached, signal) = AsyncStream<Void>.makeStream()
-        server.route(regionEntry.url) { [region] _ in
-            arrivals.withLock { $0[region] = .now }
+        server.route(regionEntry.url) { _ in
             signal.yield()
-            return StubResponse(status: 200, body: body, delay: 0.5)
+            return StubResponse(status: 200, body: body, gate: gate)
         }
-        server.route(baseEntry.url) { [base] _ in
-            arrivals.withLock { $0[base] = .now }
+        server.route(baseEntry.url) { _ in
+            // An install ends by writing its pack.json, so a base download that did not wait for the region finds none.
+            events.withLock { $0.append(exists(regionRecord) ? "base" : "base before the region's install ended") }
             return StubResponse(status: 200, body: body)
         }
         let first = Task { try await maqs.install(region) }
-        var iterator = reached.makeAsyncIterator()
-        _ = await iterator.next()
+        await waitForRequests([reached])
         let second = Task { try await maqs.install(base) }
+        try await waitUntil { maqs.state.packs[base] == .queued }
+        #expect(!server.requests.contains { $0.url == baseEntry.url })
+        events.withLock { $0.append("released") }
+        gate.release()
         try await first.value
         try await second.value
-        // The region's file arrives 0.5 s after its request, so a base download that did not wait starts sooner.
-        let seen = arrivals.withLock { $0 }
-        let regionArrival = try #require(seen[region])
-        let baseArrival = try #require(seen[base])
-        #expect(regionArrival.duration(to: baseArrival) >= .milliseconds(450))
+        #expect(events.withLock { $0 } == ["released", "base"])
         #expect(await maqs.installedPack(region) != nil)
         #expect(await maqs.installedPack(base) != nil)
     }
@@ -206,7 +187,7 @@ import MaqsTestSupport
 
         // Queued behind the running install: no request, and a cancel ends it without waiting for the first.
         let queued = Task { try await maqs.install(base) }
-        await waitUntil { maqs.state.packs[base] == .queued }
+        try await waitUntil { maqs.state.packs[base] == .queued }
         await maqs.cancelInstall(base)
         await #expect(throws: MaqsError.download(.cancelled)) { try await queued.value }
         #expect(maqs.state.packs[base] == .notInstalled)
@@ -215,7 +196,7 @@ import MaqsTestSupport
 
         // Queued again; it runs once the first install ends.
         let next = Task { try await maqs.install(base) }
-        await waitUntil { maqs.state.packs[base] == .queued }
+        try await waitUntil { maqs.state.packs[base] == .queued }
         #expect(!server.requests.contains { $0.url == baseEntry.url })
         await maqs.cancelInstall(region)
         await #expect(throws: MaqsError.download(.cancelled)) { try await first.value }

@@ -4,7 +4,7 @@ import Testing
 @testable import MaqsCore
 import MaqsTestSupport
 
-@Suite struct DownloadSessionTests {
+@Suite(.timeLimit(.minutes(1))) struct DownloadSessionTests {
     let server = StubServer()
     let tmp: TemporaryDirectory
     let layout: StorageLayout
@@ -58,10 +58,10 @@ import MaqsTestSupport
         return reached
     }
 
-    func expectCancelled(_ task: Task<Void, any Error>) async {
-        let error = await #expect(throws: TransferError.self) { try await task.value }
+    func expectCancelled(_ task: Task<Void, any Error>, sourceLocation: SourceLocation = #_sourceLocation) async {
+        let error = await #expect(throws: TransferError.self, sourceLocation: sourceLocation) { try await task.value }
         guard case .cancelled = error else {
-            Issue.record("expected cancellation, got \(String(describing: error))")
+            Issue.record("expected cancellation, got \(String(describing: error))", sourceLocation: sourceLocation)
             return
         }
     }

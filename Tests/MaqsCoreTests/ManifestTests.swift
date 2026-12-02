@@ -55,9 +55,7 @@ import MaqsTestSupport
     @Test("a missing required field names its path and leaks no content")
     func missingField() throws {
         let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            regions[0]["bbox"] = nil
-            object["regions"] = regions
+            try editFirstPack(of: &object) { region in region["bbox"] = nil }
         }
         do {
             _ = try Manifest.decode(data, manifestHost: host)
@@ -69,13 +67,7 @@ import MaqsTestSupport
 
     @Test("a wrong type in an entry is invalid")
     func wrongType() throws {
-        let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            var layers = regions[0]["layers"] as! [String: [[String: Any]]]
-            layers["trails"]![0]["bytes"] = "many"
-            regions[0]["layers"] = layers
-            object["regions"] = regions
-        }
+        let data = try mutatingEntry("trails", 0) { $0["bytes"] = "many" }
         #expect(throws: ManifestError.invalid("regions.[0].layers.trails.[0].bytes: wrong type")) {
             try Manifest.decode(data, manifestHost: host)
         }
@@ -83,7 +75,9 @@ import MaqsTestSupport
 
     @Test("an http entry URL rejects the whole manifest and names the field, not the URL")
     func insecureURL() throws {
-        let data = try mutatingEntry("trails", 0) { $0["url"] = ($0["url"] as! String).replacingOccurrences(of: "https://", with: "http://") }
+        let data = try mutatingEntry("trails", 0) { entry in
+            entry["url"] = try #require(entry["url"] as? String).replacingOccurrences(of: "https://", with: "http://")
+        }
         #expect(throws: ManifestError.insecureURL("regions.[0].layers.trails.[0].url")) {
             try Manifest.decode(data, manifestHost: host)
         }
@@ -92,14 +86,12 @@ import MaqsTestSupport
     @Test("an http entry URL under an unknown layer key rejects the manifest")
     func insecureURLUnknownLayer() throws {
         let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            var layers = regions[0]["layers"] as! [String: [[String: Any]]]
-            var extra = layers["trails"]![0]
-            extra["file"] = "test-roads.v1.sqlite"
-            extra["url"] = "http://github.com/x"
-            layers["roads"] = [extra]
-            regions[0]["layers"] = layers
-            object["regions"] = regions
+            try editLayers(of: &object) { layers in
+                var extra = try #require(layers["trails"]?.first)
+                extra["file"] = "test-roads.v1.sqlite"
+                extra["url"] = "http://github.com/x"
+                layers["roads"] = [extra]
+            }
         }
         #expect(throws: ManifestError.insecureURL("regions.[0].layers.roads.[0].url")) {
             try Manifest.decode(data, manifestHost: host)
@@ -108,7 +100,9 @@ import MaqsTestSupport
 
     @Test("an entry on another host rejects the whole manifest")
     func foreignHost() throws {
-        let data = try mutatingEntry("trails", 0) { $0["url"] = ($0["url"] as! String).replacingOccurrences(of: "github.com", with: "example.org") }
+        let data = try mutatingEntry("trails", 0) { entry in
+            entry["url"] = try #require(entry["url"] as? String).replacingOccurrences(of: "github.com", with: "example.org")
+        }
         #expect(throws: ManifestError.foreignHost("regions.[0].layers.trails.[0].url")) {
             try Manifest.decode(data, manifestHost: host)
         }
@@ -116,13 +110,7 @@ import MaqsTestSupport
 
     @Test("a foreign host on a base pack entry rejects the manifest")
     func foreignHostBase() throws {
-        let data = try Fixtures.manifestJSON { object in
-            var base = object["base"] as! [[String: Any]]
-            var layers = base[0]["layers"] as! [String: [[String: Any]]]
-            layers["basemap"]![0]["url"] = "https://example.org/x"
-            base[0]["layers"] = layers
-            object["base"] = base
-        }
+        let data = try mutatingEntry("basemap", 0, in: "base") { $0["url"] = "https://example.org/x" }
         #expect(throws: ManifestError.foreignHost("base.[0].layers.basemap.[0].url")) {
             try Manifest.decode(data, manifestHost: host)
         }
@@ -180,9 +168,7 @@ import MaqsTestSupport
     ])
     func invalidBBox(box: [Double]) throws {
         let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            regions[0]["bbox"] = box
-            object["regions"] = regions
+            try editFirstPack(of: &object) { region in region["bbox"] = box }
         }
         #expect(throws: ManifestError.invalid("regions.[0].bbox: not a valid bounding box")) {
             try Manifest.decode(data, manifestHost: host)
@@ -218,7 +204,8 @@ import MaqsTestSupport
     @Test("an attribution URL that is not https is invalid")
     func attributionURL() throws {
         let data = try Fixtures.manifestJSON { object in
-            var attribution = object["attribution"] as! [[String: Any]]
+            var attribution = try #require(object["attribution"] as? [[String: Any]])
+            try #require(attribution.count > 1)
             attribution[1]["url"] = "http://example.org/"
             object["attribution"] = attribution
         }
@@ -230,24 +217,20 @@ import MaqsTestSupport
     @Test("a base pack id that is not kebab-case, too long or repeated is invalid")
     func baseIDs() throws {
         let bad = try Fixtures.manifestJSON { object in
-            var base = object["base"] as! [[String: Any]]
-            base[0]["id"] = "Bad_Id"
-            object["base"] = base
+            try editFirstPack(of: &object, in: "base") { base in base["id"] = "Bad_Id" }
         }
         #expect(throws: ManifestError.invalid("base.[0].id: not a valid id")) { try Manifest.decode(bad, manifestHost: host) }
         let long = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            regions[0]["id"] = String(repeating: "a", count: 65)
-            object["regions"] = regions
+            try editFirstPack(of: &object) { region in region["id"] = String(repeating: "a", count: 65) }
         }
         #expect(throws: ManifestError.invalid("regions.[0].id: not a valid id")) { try Manifest.decode(long, manifestHost: host) }
         let twice = try Fixtures.manifestJSON { object in
-            let regions = object["regions"] as! [[String: Any]]
+            let regions = try #require(object["regions"] as? [[String: Any]])
             object["regions"] = regions + regions
         }
         #expect(throws: ManifestError.invalid("regions.[1].id: duplicate id")) { try Manifest.decode(twice, manifestHost: host) }
         let baseTwice = try Fixtures.manifestJSON { object in
-            let base = object["base"] as! [[String: Any]]
+            let base = try #require(object["base"] as? [[String: Any]])
             object["base"] = base + base
         }
         #expect(throws: ManifestError.invalid("base.[1].id: duplicate id")) { try Manifest.decode(baseTwice, manifestHost: host) }
@@ -262,20 +245,22 @@ import MaqsTestSupport
     func tolerant() throws {
         let data = try Fixtures.manifestJSON { object in
             object["generator"] = "future"
-            var regions = object["regions"] as! [[String: Any]]
-            var layers = regions[0]["layers"] as! [String: [[String: Any]]]
-            var extra = layers["trails"]![0]
-            extra["role"] = "thumbnail"
-            extra["file"] = "test-trails-extra.v1.pmtiles"
-            layers["trails"]!.append(extra)
-            layers["roads"] = layers["trails"]!.enumerated().map { index, entry in
-                var copy = entry
-                copy["file"] = "test-roads-\(index).v1.sqlite"
-                return copy
+            try editFirstPack(of: &object) { region in
+                var layers = try #require(region["layers"] as? [String: [[String: Any]]])
+                var trails = try #require(layers["trails"])
+                var extra = try #require(trails.first)
+                extra["role"] = "thumbnail"
+                extra["file"] = "test-trails-extra.v1.pmtiles"
+                trails.append(extra)
+                layers["trails"] = trails
+                layers["roads"] = trails.enumerated().map { index, entry in
+                    var copy = entry
+                    copy["file"] = "test-roads-\(index).v1.sqlite"
+                    return copy
+                }
+                region["layers"] = layers
+                region["mascot"] = "marmot"
             }
-            regions[0]["layers"] = layers
-            regions[0]["mascot"] = "marmot"
-            object["regions"] = regions
         }
         let manifest = try Manifest.decode(data, manifestHost: host)
         let region = manifest.regions[0]
@@ -286,13 +271,7 @@ import MaqsTestSupport
 
     @Test("a malformed data_date is invalid")
     func badDate() throws {
-        let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            var layers = regions[0]["layers"] as! [String: [[String: Any]]]
-            layers["places"]![0]["data_date"] = "16/10/2026"
-            regions[0]["layers"] = layers
-            object["regions"] = regions
-        }
+        let data = try mutatingEntry("places", 0) { $0["data_date"] = "16/10/2026" }
         #expect(throws: ManifestError.invalid("regions.[0].layers.places.[0].data_date: not YYYY-MM-DD")) {
             try Manifest.decode(data, manifestHost: host)
         }
@@ -321,23 +300,10 @@ import MaqsTestSupport
     @Test("a region id that is not lowercase kebab-case is invalid")
     func badRegionID() throws {
         let data = try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            regions[0]["id"] = "../escape"
-            object["regions"] = regions
+            try editFirstPack(of: &object) { region in region["id"] = "../escape" }
         }
         #expect(throws: ManifestError.invalid("regions.[0].id: not a valid id")) {
             try Manifest.decode(data, manifestHost: host)
-        }
-    }
-
-    /// The fixture with one entry of region 0 changed.
-    private func mutatingEntry(_ layer: String, _ index: Int, _ change: (inout [String: Any]) -> Void) throws -> Data {
-        try Fixtures.manifestJSON { object in
-            var regions = object["regions"] as! [[String: Any]]
-            var layers = regions[0]["layers"] as! [String: [[String: Any]]]
-            change(&layers[layer]![index])
-            regions[0]["layers"] = layers
-            object["regions"] = regions
         }
     }
 }

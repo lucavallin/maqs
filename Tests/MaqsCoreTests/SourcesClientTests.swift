@@ -23,7 +23,10 @@ import MaqsTestSupport
     func bundledData(layer: String = "terrain", _ change: (inout [String: Any]) -> Void) throws -> Data {
         var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: SourcesClient.bundledURL)) as? [String: Any])
         var layers = try #require(object["layers"] as? [String: [[String: Any]]])
-        change(&layers[layer]![0])
+        var entries = try #require(layers[layer])
+        try #require(!entries.isEmpty)
+        change(&entries[0])
+        layers[layer] = entries
         object["layers"] = layers
         return try JSONSerialization.data(withJSONObject: object)
     }
