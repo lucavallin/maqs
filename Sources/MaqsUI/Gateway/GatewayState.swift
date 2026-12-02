@@ -6,6 +6,12 @@ import Synchronization
 struct GatewayConfiguration: Sendable {
     /// The gateway's online request timeout. A tile that takes longer is answered as if there were no network.
     static let requestTimeout: TimeInterval = 15
+    /// The most bytes one online tile body may have, after URLSession has inflated it. An archive on disk, verified
+    /// against the manifest, may hold tiles up to 64 MiB; a body from the network is untrusted, and MapLibre keeps many
+    /// tile requests in flight, each body held by the gateway and again by MapLibre's session, so the cap is lower. It
+    /// is still hundreds of times the average basemap tile (about 13 KB gzipped in the Veneto archive, ADR 0009) and
+    /// over seventy times the largest fixture terrain tile (215 KB, ADR 0015); no provider's largest tile is measured.
+    static let maxTileBytes = 16 << 20
 
     var templates: TileTemplates
     /// `MaqsConfiguration.onlineTiles`, and an online source exists.
@@ -28,7 +34,8 @@ struct GatewayCounters: Sendable, Equatable {
     /// Tiles served from a base pack because the network could not answer.
     var base = 0
     /// Requests that got no tile because something failed: an archive that cannot be read (answered 204), a network
-    /// error that is not a connection failure, or no network answer and no base pack (answered as not connected).
+    /// error that is not a connection failure (a body over the cap among them), or no network answer and no base pack
+    /// (answered as not connected).
     var failed = 0
     /// Requests the gateway claims but cannot serve because their template is stale: a tile of a retired template whose
     /// layer the current templates lack, outside every installed pack, or a request that matches no template any more
@@ -293,6 +300,8 @@ final class GatewayState: Sendable {
     /// The request keeps MapLibre's headers, the conditional ones included, except `User-Agent`: that is always the
     /// configured one, whatever MapLibre's session was given. It goes to the current template: a retired template's
     /// tile is fetched from the current one, and fails as a stale template when no current template has its layer.
+    ///
+    /// The body is read by the task's ``TileBodyCollector``, up to ``GatewayConfiguration/maxTileBytes``.
     func send(_ online: OnlineTile, completion: @escaping @Sendable (TileAnswer) -> Void) -> TileSend {
         enum Outcome { case sent(URLSessionDataTask), unreachable, stale }
         let outcome: Outcome = state.withLock { state in
@@ -302,7 +311,9 @@ final class GatewayState: Sendable {
             // There is no cache to ignore; the policy only says so. MapLibre's ambient cache is the cache.
             outbound.cachePolicy = .reloadIgnoringLocalCacheData
             outbound.timeoutInterval = GatewayConfiguration.requestTimeout
-            let task = current.session.dataTask(with: outbound) { data, response, error in
+            let task = current.session.dataTask(with: outbound)
+            // A task's delegate cannot change once it is resumed.
+            task.delegate = TileBodyCollector(limit: GatewayConfiguration.maxTileBytes) { data, response, error in
                 completion(self.finish(online, data: data, response: response, error: error))
             }
             task.resume()
@@ -334,12 +345,17 @@ final class GatewayState: Sendable {
     }
 
     /// Settles what the network answered: the pause, the counters and what MapLibre gets. A cancelled request is
-    /// answered with its error and not counted: `stopLoading` cancelled it, and the gateway drops the answer.
+    /// answered with its error and not counted: `stopLoading` cancelled it, and the gateway drops the answer. A body
+    /// over the cap arrives as `dataLengthExceedsMaximum`, not as cancelled: it is counted as a failure and answered
+    /// with that error, and no base pack answers it, because the network did answer.
     private func finish(_ online: OnlineTile, data: Data?, response: URLResponse?, error: (any Error)?) -> TileAnswer {
         if let error {
             let code = (error as? URLError)?.code
             if code == .cancelled { return .failure(error) }
             if let code, Self.connectionFailures.contains(code) { return fallback(online.tile, for: online.url) }
+            if code == .dataLengthExceedsMaximum {
+                logger.error("map tile \(Self.describe(online.tile), privacy: .private): body over \(GatewayConfiguration.maxTileBytes, privacy: .public) bytes, dropped")
+            }
             count(\.failed)
             return .failure(error)
         }
@@ -517,6 +533,63 @@ private final class SameOriginRedirects: NSObject, URLSessionTaskDelegate, Senda
     private static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
         a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased()
             && a.port == b.port
+    }
+}
+
+/// The delegate of one online tile's data task: it collects the body up to `limit` bytes and hands it to `completion`
+/// when the task ends, as a completion handler would. A declared length over the limit cancels the task before any
+/// byte is read. The bytes are counted as they arrive too, because URLSession inflates a `Content-Encoding: gzip` body
+/// itself, so what it delivers can be many times the length declared. A body over the limit is dropped, its download
+/// cancelled, and the task ends with `URLError(.dataLengthExceedsMaximum)` instead of as cancelled.
+///
+/// It does not implement the redirect callback, so the session's `SameOriginRedirects` still decides redirects. The task
+/// holds it until it completes. Its callbacks arrive on the session's serial delegate queue; the lock makes it Sendable.
+final class TileBodyCollector: NSObject, URLSessionDataDelegate, Sendable {
+    private struct Body {
+        var data = Data()
+        var tooLarge = false
+    }
+
+    private let limit: Int
+    private let body = Mutex(Body())
+    private let completion: @Sendable (Data?, URLResponse?, (any Error)?) -> Void
+
+    init(limit: Int, completion: @escaping @Sendable (Data?, URLResponse?, (any Error)?) -> Void) {
+        self.limit = limit
+        self.completion = completion
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard response.expectedContentLength <= Int64(limit) else {
+            body.withLock { $0.tooLarge = true }
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let over = body.withLock { body in
+            guard !body.tooLarge else { return false }
+            // Never below zero: the body is never kept past the limit.
+            guard data.count <= limit - body.data.count else {
+                body = Body(tooLarge: true)
+                return true
+            }
+            body.data.append(data)
+            return false
+        }
+        if over { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let (data, tooLarge) = body.withLock { ($0.data, $0.tooLarge) }
+        if tooLarge {
+            completion(nil, task.response, URLError(.dataLengthExceedsMaximum))
+        } else {
+            completion(error == nil ? data : nil, task.response, error)
+        }
     }
 }
 

@@ -10,11 +10,11 @@ import Synchronization
 /// anything else passes it by untouched.
 ///
 /// The URL loading system creates one instance per request and calls `startLoading` and `stopLoading` on one loading
-/// thread. Local answers are given synchronously in `startLoading`. An online answer arrives in the data task's
-/// completion handler on another thread and is handed back to the loading thread, so the client is only ever called
-/// there, and never after `stopLoading`, which runs on that thread too.
+/// thread. Local answers are given synchronously in `startLoading`. An online answer arrives in the completion that
+/// `GatewayState.send` takes, called from the data task's delegate on another thread, and is handed back to the loading
+/// thread, so the client is only ever called there, and never after `stopLoading`, which runs on that thread too.
 ///
-/// `@unchecked Sendable` because that completion handler is `@Sendable` and has to reach this instance, while
+/// `@unchecked Sendable` because that completion is `@Sendable` and has to reach this instance, while
 /// `URLProtocol` is not Sendable. What the class inherits, `request` and `client`, is set at initialisation and never
 /// changes, and `client` is itself Sendable. Its own mutable state is in `loading`, behind a lock.
 final class TileGateway: URLProtocol, @unchecked Sendable {

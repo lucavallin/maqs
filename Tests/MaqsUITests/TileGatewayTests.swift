@@ -45,6 +45,13 @@ private final class RecordingClient: NSObject, URLProtocolClient, Sendable {
     func urlProtocol(_ protocol: URLProtocol, didCancel challenge: URLAuthenticationChallenge) {}
 }
 
+/// What a `TileBodyCollector` handed its completion: the body and the `URLError` code, nil for none.
+private final class CollectedBody: Sendable {
+    private let result = Mutex<(data: Data?, error: URLError.Code?)?>(nil)
+    var value: (data: Data?, error: URLError.Code?)? { result.withLock { $0 } }
+    func record(_ data: Data?, _ error: (any Error)?) { result.withLock { $0 = (data, (error as? URLError)?.code) } }
+}
+
 extension SharedGatewaySuite {
     @Suite(.timeLimit(.minutes(1))) struct TileGatewayTests {
         private static let host = "tiles.gateway.invalid"
@@ -451,6 +458,99 @@ extension SharedGatewaySuite {
             #expect(try await failure(Self.outside) == .notConnectedToInternet)
             #expect(server.requests.isEmpty)
             #expect(counters.failed == 1)
+        }
+
+        // MARK: The body cap
+
+        /// A body over the cap is no connection failure, so the base pack that covers the tile does not answer it.
+        @Test func anOnlineBodyOneByteOverTheCapFailsAndNoBasePackAnswers() async throws {
+            server.route(try Self.url(Self.outside), body: Data(count: GatewayConfiguration.maxTileBytes + 1))
+            configure()
+            GatewayState.shared.setTable(
+                Self.basePack(try writeArchive("base.pmtiles", [(Self.outside, Data("base tile".utf8))])))
+            #expect(try await failure(Self.outside) == .dataLengthExceedsMaximum)
+            #expect(server.requests.count == 1)
+            #expect(counters.failed == 1)
+            #expect(counters.online == 0)
+            #expect(counters.base == 0)
+        }
+
+        @Test func anOnlineBodyOfExactlyTheCapIsServed() async throws {
+            let body = Data(repeating: 0x1A, count: GatewayConfiguration.maxTileBytes)
+            server.route(try Self.url(Self.outside), body: body)
+            configure()
+            let (data, response) = try await get(Self.outside)
+            #expect(response.statusCode == 200)
+            #expect(data == body)
+            #expect(counters.online == 1)
+            #expect(counters.failed == 0)
+        }
+
+        /// A data task for a collector to be told about: on a stub session and never resumed, so nothing is sent.
+        private func idleTask() throws -> (URLSession, URLSessionDataTask) {
+            let session = URLSession(configuration: server.configuration)
+            return (session, session.dataTask(with: try Self.url(Self.outside)))
+        }
+
+        /// What `collector` answers a 200 that declares `length` bytes, or no length.
+        private static func disposition(of collector: TileBodyCollector, declaring length: Int?, in session: URLSession,
+                                        for task: URLSessionDataTask) async throws -> URLSession.ResponseDisposition {
+            let headers = length.map { ["Content-Length": String($0)] } ?? [:]
+            let response = try #require(
+                HTTPURLResponse(url: try url(outside), statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers))
+            return await withCheckedContinuation { continuation in
+                collector.urlSession(session, dataTask: task, didReceive: response,
+                                     completionHandler: { continuation.resume(returning: $0) })
+            }
+        }
+
+        /// The stub always declares its body's true length, so this check is driven by hand.
+        @Test func aDeclaredLengthOverTheCapIsRefusedBeforeTheBodyIsRead() async throws {
+            let (session, task) = try idleTask()
+            defer { session.invalidateAndCancel() }
+            let collected = CollectedBody()
+            let over = TileBodyCollector(limit: 8) { data, _, error in collected.record(data, error) }
+            #expect(try await Self.disposition(of: over, declaring: 9, in: session, for: task) == .cancel)
+            // The cancelled task ends as cancelled; the answer says why instead, so it is counted as a failure.
+            over.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+            let value = try #require(collected.value)
+            #expect(value.data == nil)
+            #expect(value.error == .dataLengthExceedsMaximum)
+            let exact = TileBodyCollector(limit: 8) { _, _, _ in }
+            #expect(try await Self.disposition(of: exact, declaring: 8, in: session, for: task) == .allow)
+        }
+
+        /// URLSession inflates a gzip body itself, so the bytes delivered can far exceed the length declared (the
+        /// encoded one): they are counted as they arrive.
+        @Test func aBodyThatGrowsPastTheCapIsDroppedAndItsTaskCancelled() async throws {
+            let (session, task) = try idleTask()
+            defer { session.invalidateAndCancel() }
+            let collected = CollectedBody()
+            let collector = TileBodyCollector(limit: 8) { data, _, error in collected.record(data, error) }
+            #expect(try await Self.disposition(of: collector, declaring: 4, in: session, for: task) == .allow)
+            collector.urlSession(session, dataTask: task, didReceive: Data(count: 5))
+            #expect(task.state == .suspended)
+            collector.urlSession(session, dataTask: task, didReceive: Data(count: 4))
+            #expect(task.state == .canceling)
+            collector.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+            let value = try #require(collected.value)
+            #expect(value.data == nil)
+            #expect(value.error == .dataLengthExceedsMaximum)
+        }
+
+        @Test func aBodyOfExactlyTheCapIsKeptWhole() async throws {
+            let (session, task) = try idleTask()
+            defer { session.invalidateAndCancel() }
+            let collected = CollectedBody()
+            let collector = TileBodyCollector(limit: 8) { data, _, error in collected.record(data, error) }
+            #expect(try await Self.disposition(of: collector, declaring: nil, in: session, for: task) == .allow)
+            collector.urlSession(session, dataTask: task, didReceive: Data(repeating: 1, count: 5))
+            collector.urlSession(session, dataTask: task, didReceive: Data(repeating: 2, count: 3))
+            #expect(task.state == .suspended)
+            collector.urlSession(session, task: task, didCompleteWithError: nil)
+            let value = try #require(collected.value)
+            #expect(value.data == Data(repeating: 1, count: 5) + Data(repeating: 2, count: 3))
+            #expect(value.error == nil)
         }
 
         // MARK: The gateway's own session
