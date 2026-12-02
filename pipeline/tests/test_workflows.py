@@ -7,17 +7,32 @@ import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-ALL_WORKFLOWS = ["pipeline.yml", "build-maps.yml", "swift.yml", "claude-config.yml"]
+# Every workflow on disk, so one added later is checked without editing a list. An empty glob would
+# turn each test parametrized over it into a skip, so it fails collection instead.
+ALL_WORKFLOWS = sorted(p.name for p in WORKFLOWS.glob("*.y*ml"))
+assert ALL_WORKFLOWS, f"no workflow files in {WORKFLOWS}"
+EVENTS = ("push", "pull_request")
 
 
 def load(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
+def triggers(doc: dict) -> dict | list | str:
+    """The workflow's `on` value; PyYAML reads the bare key `on` as the boolean True."""
+    return doc[True] if True in doc else doc["on"]
+
+
+def steps(doc: dict) -> list[dict]:
+    """Every step of every job; a job that calls a reusable workflow has none."""
+    return [step for job in doc["jobs"].values() for step in job.get("steps", [])]
+
+
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_every_action_is_pinned(name):
     doc = load(name)
-    uses = [s["uses"] for job in doc["jobs"].values() for s in job["steps"] if "uses" in s]
+    uses = [s["uses"] for s in steps(doc) if "uses" in s]
+    uses += [job["uses"] for job in doc["jobs"].values() if "uses" in job]
     assert uses, name
     lines = (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
     for ref in uses:
@@ -39,22 +54,41 @@ def test_gh_token_is_scoped_to_the_steps_that_call_gh():
             assert bool(calls_gh) == ("GH_TOKEN" in step.get("env", {})), step.get("name")
 
 
-def test_build_maps_writes_only_from_the_release_job():
-    doc = load("build-maps.yml")
+# The jobs that declare their own permissions, and exactly what each gets; every other job keeps
+# the workflow's `contents: read`, so a grant added anywhere else fails until it is listed here.
+JOB_PERMISSIONS = {
+    ("build-maps.yml", "prepare"): {"contents": "read", "actions": "read"},  # gh cache list
+    ("build-maps.yml", "release"): {"contents": "write"},  # gh release create, upload, edit
+}
+
+
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_token_is_read_only_unless_a_job_needs_more(name):
+    doc = load(name)
     assert doc["permissions"] == {"contents": "read"}
-    for name, job in doc["jobs"].items():
-        perms = job.get("permissions", {})
-        if name == "release":
-            assert perms == {"contents": "write"}
-        else:
-            assert "write" not in perms.values()
+    granted = {
+        job: spec["permissions"] for job, spec in doc["jobs"].items() if "permissions" in spec
+    }
+    expected = {
+        job: perms for (workflow, job), perms in JOB_PERMISSIONS.items() if workflow == name
+    }
+    assert granted == expected
+
+
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_no_workflow_runs_on_a_privileged_trigger(name):
+    # Both run in the base repository's context, with its secrets and a token that can write, for
+    # events a fork can start.
+    on = triggers(load(name))
+    events = {on} if isinstance(on, str) else set(on)
+    assert not events & {"pull_request_target", "workflow_run"}
 
 
 def test_build_maps_never_cancels_and_publishes_only_full_runs():
     doc = load("build-maps.yml")
     assert doc["concurrency"] == {"group": "build-maps", "cancel-in-progress": False}
-    on_key = True if True in doc else "on"  # PyYAML reads the bare key `on` as the boolean True
-    assert "schedule" in doc[on_key] and "workflow_dispatch" in doc[on_key]
+    on = triggers(doc)
+    assert "schedule" in on and "workflow_dispatch" in on
     release = doc["jobs"]["release"]
     assert "needs.prepare.outputs.full == 'true'" in release["if"]
     assert set(release["needs"]) == {"prepare", "build"}
@@ -67,28 +101,20 @@ def test_build_maps_never_cancels_and_publishes_only_full_runs():
     assert run_text.index('gh release edit "$RELEASE" --latest') > manifest_upload
 
 
-@pytest.mark.parametrize("name", ["pipeline.yml", "build-maps.yml"])
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_steps_with_pipes_run_under_bash_pipefail(name):
-    for job in load(name)["jobs"].values():
-        for step in job["steps"]:
-            if "|" in step.get("run", ""):
-                assert step.get("shell") == "bash", step.get("name") or step["run"]
-
-
-def test_build_maps_checkouts_do_not_persist_credentials():
-    steps = [s for j in load("build-maps.yml")["jobs"].values() for s in j["steps"]]
-    checkouts = [s for s in steps if s.get("uses", "").startswith("actions/checkout@")]
-    assert len(checkouts) == 3
-    for step in checkouts:
-        assert step["with"]["persist-credentials"] is False
+    # Without `shell: bash` a step runs under `bash -e` alone, where a pipeline's status is its
+    # last command's; `shell: bash` adds pipefail.
+    for step in steps(load(name)):
+        if "|" in step.get("run", ""):
+            assert step.get("shell") == "bash", step.get("name") or step["run"]
 
 
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_checkouts_do_not_persist_credentials(name):
-    for job in load(name)["jobs"].values():
-        for step in job["steps"]:
-            if step.get("uses", "").startswith("actions/checkout@"):
-                assert step["with"]["persist-credentials"] is False, name
+    for step in steps(load(name)):
+        if step.get("uses", "").startswith("actions/checkout@"):
+            assert step["with"]["persist-credentials"] is False, step.get("name") or name
 
 
 def test_build_maps_run_bodies_take_matrix_values_through_env():
@@ -240,41 +266,25 @@ def test_gh_release_create_is_off_latest_and_targets_the_built_commit():
 
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_run_bodies_take_no_expressions(name):
-    for job in load(name)["jobs"].values():
-        for step in job["steps"]:
-            assert "${{" not in step.get("run", ""), step.get("name") or step["run"]
+    for step in steps(load(name)):
+        assert "${{" not in step.get("run", ""), step.get("name") or step["run"]
 
 
-def test_pipeline_workflow_runs_when_build_maps_changes():
-    doc = load("pipeline.yml")
-    on_key = True if True in doc else "on"
-    for event in ("push", "pull_request"):
-        assert ".github/workflows/build-maps.yml" in doc[on_key][event]["paths"], event
-
-
-def test_pipeline_workflow_runs_when_swift_workflow_changes():
-    doc = load("pipeline.yml")
-    on_key = True if True in doc else "on"
-    for event in ("push", "pull_request"):
-        assert ".github/workflows/swift.yml" in doc[on_key][event]["paths"], event
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_pipeline_workflow_runs_when_any_workflow_changes(name, event):
+    # This file's tests read every workflow, and pipeline.yml is what runs them.
+    paths = triggers(load("pipeline.yml"))[event]["paths"]
+    assert f".github/workflows/{name}" in paths or ".github/workflows/**" in paths
 
 
 CLAUDE_CONFIG_PATHS = {".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json"}
 
 
-def test_pipeline_workflow_runs_when_claude_config_workflow_changes():
-    doc = load("pipeline.yml")
-    on_key = True if True in doc else "on"
-    for event in ("push", "pull_request"):
-        assert ".github/workflows/claude-config.yml" in doc[on_key][event]["paths"], event
-
-
-def test_claude_config_changes_do_not_start_the_smoke_build():
+@pytest.mark.parametrize("event", EVENTS)
+def test_claude_config_changes_do_not_start_the_smoke_build(event):
     # The smoke job makes Geofabrik and VersaTiles requests; the Claude Code files need neither.
-    doc = load("pipeline.yml")
-    on_key = True if True in doc else "on"
-    for event in ("push", "pull_request"):
-        assert not CLAUDE_CONFIG_PATHS & set(doc[on_key][event]["paths"]), event
+    assert not CLAUDE_CONFIG_PATHS & set(triggers(load("pipeline.yml"))[event]["paths"])
 
 
 def test_smoke_reinstalls_the_tools_when_bootstrap_changes():
@@ -291,14 +301,14 @@ def test_smoke_reinstalls_the_tools_when_bootstrap_changes():
     assert bootstrap["run"] == "pipeline/bootstrap.sh"
 
 
-def test_claude_config_workflow_runs_the_config_tests_when_those_files_change():
+@pytest.mark.parametrize("event", EVENTS)
+def test_claude_config_workflow_runs_when_those_files_change(event):
+    paths = triggers(load("claude-config.yml"))[event]["paths"]
+    assert CLAUDE_CONFIG_PATHS | {".github/workflows/claude-config.yml"} <= set(paths)
+
+
+def test_claude_config_workflow_runs_only_the_config_tests():
     doc = load("claude-config.yml")
-    on_key = True if True in doc else "on"
-    for event in ("push", "pull_request"):
-        assert CLAUDE_CONFIG_PATHS | {".github/workflows/claude-config.yml"} <= set(
-            doc[on_key][event]["paths"]
-        ), event
-    assert doc["permissions"] == {"contents": "read"}
     assert [s["run"] for job in doc["jobs"].values() for s in job["steps"] if "run" in s] == [
         "uv sync --frozen",
         "uv run pytest -q tests/test_claude_config.py tests/test_claude_hooks.py",
@@ -414,16 +424,9 @@ def test_swift_jobs_make_warnings_errors():
     assert "SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test" in test_run
 
 
-def test_swift_workflow_is_read_only_and_path_filtered():
-    doc = load("swift.yml")
-    assert doc["permissions"] == {"contents": "read"}
-    for job in doc["jobs"].values():
-        assert "write" not in job.get("permissions", {}).values()
-        for step in job["steps"]:
-            if step.get("uses", "").startswith("actions/checkout"):
-                assert step["with"]["persist-credentials"] is False
-    on_key = True if True in doc else "on"
-    for event in ("push", "pull_request"):
-        paths = doc[on_key][event]["paths"]
-        assert "Package.swift" in paths and "Sources/**" in paths and "Tests/**" in paths
-        assert not any(p.startswith("pipeline") or p.startswith("docs") for p in paths)
+@pytest.mark.parametrize("event", EVENTS)
+def test_swift_workflow_is_path_filtered(event):
+    # Its permissions and checkouts are checked with every workflow's, above.
+    paths = triggers(load("swift.yml"))[event]["paths"]
+    assert "Package.swift" in paths and "Sources/**" in paths and "Tests/**" in paths
+    assert not any(p.startswith("pipeline") or p.startswith("docs") for p in paths)

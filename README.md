@@ -650,7 +650,8 @@ pipeline/
 │   └── terrain_golden.py · data_golden.py # the values the Swift tests compare against
 └── tests/                         # pytest, no network unless --run-network: one test file per module and
                                    #   step, the workflows' shape (pinned actions, least privilege), the
-                                   #   bootstrap's digest and commit checks, the golden comparisons, and a live
+                                   #   bootstrap's digest and commit checks, its tool pins equal to tools.py's
+                                   #   and the workflows' cache keys, the golden comparisons, and a live
                                    #   test-region build; helpers build tiny PMTiles and OSM files so no binary
                                    #   is committed
 ```

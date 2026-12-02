@@ -3,7 +3,7 @@ name: pipeline
 on:
   push:
     branches: [main]
-    # build-maps.yml, swift.yml and claude-config.yml are listed because tests/test_workflows.py checks them.
+    # Every workflow is listed because tests/test_workflows.py checks them all, and requires each one here.
     # The Claude Code files are not: claude-config.yml runs their tests without the smoke job's Geofabrik and
     # VersaTiles requests.
     paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml", ".github/workflows/claude-config.yml"]
@@ -39,7 +39,7 @@ jobs:
     needs: unit
     timeout-minutes: 30
     env:
-      # Must match the pins in pipeline/bootstrap.sh and maqs.tools.PINS.
+      # Must match the pins in pipeline/bootstrap.sh and maqs.tools.PINS; tests/test_tool_pins.py checks it.
       TOOLS_KEY: versatiles-5.16.0-pmtiles-1.31.2-osmium-1.19.1-tippecanoe-2.79.0
     steps:
       - uses: actions/checkout@v7

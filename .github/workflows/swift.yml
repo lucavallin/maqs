@@ -41,6 +41,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: MapLibre is imported only by MaqsUI's map layer and its test target
+        shell: bash
         run: |
           # MaqsUITests draws maps in the package's test bundle, so it imports MapLibre too; nothing else may.
           # Any spelling of the import counts (access level, attributes, import kind). Inside MaqsUI only the
@@ -57,6 +58,7 @@ jobs:
             echo 'a public MaqsUI declaration names a MapLibre type' >&2; exit 1
           fi
       - name: SwiftUI code is MV, with no ViewModels or Combine-era observation
+        shell: bash
         run: |
           # Views read @Observable models through @State, @Environment, @Bindable or a plain property (CLAUDE.md).
           if grep -rnE --include='*.swift' '\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject)\b|@Published\b|\.environmentObject\(|\b[A-Za-z]*(ViewModel|VM)\b' Sources Tests Examples; then
@@ -66,6 +68,7 @@ jobs:
             echo 'a Swift file named like a ViewModel' >&2; exit 1
           fi
       - name: No required-reason API in the package's sources
+        shell: bash
         run: |
           # A call on Apple's required-reason list must be declared in a PrivacyInfo.xcprivacy of the target that makes
           # it, or App Store Connect refuses the app that links it; no Maqs target ships one. MaqsPMTiles reads the
@@ -81,6 +84,7 @@ jobs:
       - name: Bundled sources.json matches config/sources.json
         run: cmp config/sources.json Sources/MaqsCore/Resources/sources.json
       - name: MaqsTerrain and MaqsCore carry the same version
+        shell: bash
         run: |
           # Both modules send Maqs/<version> in their User-Agent; MaqsTerrain keeps its own copy because it never imports MaqsCore.
           core=$(grep -o 'static let string = "[^"]*"' Sources/MaqsCore/MaqsVersion.swift | cut -d '"' -f 2 || true)
@@ -91,11 +95,13 @@ jobs:
           fi
           echo "version: $core"
       - name: Fixtures stay under the cap
+        shell: bash
         run: |
           size_kb=$(du -sk Tests/MaqsTestSupport/Fixtures | cut -f1)
           echo "fixtures: ${size_kb} KB"
           test "$size_kb" -le 8192
       - name: No binary data outside the fixtures and the bundled glyphs
+        shell: bash
         run: |
           # The bundled glyphs are the one generated asset committed outside the fixtures, .pbf files only, written by
           # scripts/update-map-assets.sh (ADR 0017). A .pmtiles or .sqlite file is refused there too.
@@ -124,6 +130,7 @@ jobs:
         with: { persist-credentials: false }
       - run: xcodebuild -version
       - name: Test on the iOS Simulator
+        shell: bash
         run: |
           set -o pipefail
           # Xcode names the scheme Maqs while the package has one library product, Maqs-Package once it has several.
@@ -156,6 +163,7 @@ jobs:
           fi
           exit "$status"
       - name: Build the demo app
+        shell: bash
         run: |
           # The demo is the package's only consumer in this repository; building it keeps it from rotting.
           set +e
