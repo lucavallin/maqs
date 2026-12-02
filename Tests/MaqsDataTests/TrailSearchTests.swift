@@ -35,9 +35,10 @@ import Testing
     func fixtureName() async throws {
         let results = try await fixtureTrails().search("2005")
         #expect(ids(results) == [3])
-        #expect(results[0].name == "2005")
-        #expect(results[0].id == TrailID(source: "osm", sourceID: "relation/14549476"))
-        #expect(results[0].region == "test")
+        let found = try #require(results.first)
+        #expect(found.name == "2005")
+        #expect(found.id == TrailID(source: "osm", sourceID: "relation/14549476"))
+        #expect(found.region == "test")
     }
 
     @Test("a ref equal to the text is found")
@@ -148,52 +149,41 @@ import Testing
         #expect(ids(try await trails.search("3", limit: 2)) == [1, 2])
     }
 
-    @Test("an empty or blank text gives nothing")
-    func emptyText() async throws {
-        let trails = try fixtureTrails()
-        for text in ["", "   ", "\n\t "] {
-            #expect(try await trails.search(text).isEmpty)
-        }
+    @Test("an empty or blank text gives nothing", arguments: ["", "   ", "\n\t "])
+    func emptyText(_ text: String) async throws {
+        #expect(try await fixtureTrails().search(text).isEmpty)
     }
 
     // MARK: Invalid input
 
-    @Test("a limit outside 1...500 is invalid input")
-    func invalidLimit() async throws {
+    @Test("a limit outside 1...500 is invalid input", arguments: [0, 501, -1])
+    func invalidLimit(limit: Int) async throws {
         let trails = try fixtureTrails()
-        for limit in [0, 501, -1] {
-            await #expect(throws: QueryError.self) { try await trails.search("2005", limit: limit) }
-        }
-        #expect(try await trails.search("2005", limit: 500).count == 1)
-    }
-
-    @Test("a difficulty range outside 1...6 is invalid input")
-    func invalidDifficulty() async throws {
-        let trails = try fixtureTrails()
-        for range in [0...7, 0...3, 2...7] {
-            await #expect(throws: QueryError.self) { try await trails.search("2005", difficulty: range) }
+        await #expect(throws: QueryError.invalidInput("limit must be within 1...500")) {
+            try await trails.search("2005", limit: limit)
         }
     }
 
-    @Test("a position without a fix is invalid input, never an empty answer")
-    func invalidNear() async throws {
+    @Test("a limit of 500 is accepted")
+    func limitAtTheEdge() async throws {
+        #expect(try await fixtureTrails().search("2005", limit: 500).count == 1)
+    }
+
+    @Test("a difficulty range outside 1...6 is invalid input", arguments: [0...7, 0...3, 2...7])
+    func invalidDifficulty(range: ClosedRange<Int>) async throws {
         let trails = try fixtureTrails()
-        let positions = [
-            kCLLocationCoordinate2DInvalid,
-            Self.point(.nan, 46),
-            Self.point(12, .infinity),
-            Self.point(181, 46),
-        ]
-        for position in positions {
-            do {
-                _ = try await trails.search("2005", near: position)
-                Issue.record("\(position) was accepted")
-            } catch {
-                guard case .invalidInput = error else {
-                    Issue.record("\(position): unexpected \(error)")
-                    continue
-                }
-            }
+        await #expect(throws: QueryError.invalidInput("difficulty must lie within 1...6")) {
+            try await trails.search("2005", difficulty: range)
+        }
+    }
+
+    /// Longitude and latitude: the no-fix value, NaN, infinity and a longitude out of range.
+    @Test("a position without a fix is invalid input, never an empty answer",
+          arguments: [(-180.0, -180.0), (.nan, 46), (12, .infinity), (181, 46)])
+    func invalidNear(longitude: Double, latitude: Double) async throws {
+        let trails = try fixtureTrails()
+        await #expect(throws: QueryError.invalidInput("near is not a valid coordinate")) {
+            try await trails.search("2005", near: Self.point(longitude, latitude))
         }
     }
 
@@ -224,14 +214,11 @@ import Testing
         #expect(results.allSatisfy { [1, 2].contains($0.featureID) })
     }
 
-    @Test("text with no words of the data gives nothing")
-    func punctuationOnly() async throws {
+    @Test("text with no words of the data gives nothing", arguments: ["\"", "*", "-", "'", "NEAR(", "AND", "—", "a\"b"])
+    func punctuationOnly(_ text: String) async throws {
         let directory = try TemporaryDirectory()
         let url = try synthetic([TrailRow(id: 1, name: "Alta Via", legs: Self.leg(12))], in: directory)
-        let trails = try Trails(files: [url])
-        for text in ["\"", "*", "-", "'", "NEAR(", "AND", "—", "a\"b"] {
-            #expect(try await trails.search(text).isEmpty, "\(text)")
-        }
+        #expect(try await Trails(files: [url]).search(text).isEmpty)
     }
 
     // MARK: Statements
@@ -285,18 +272,15 @@ import Testing
         }
     }
 
-    @Test("a token-less word does not empty a search that has other words")
-    func tokenlessWordKeepsMatches() async throws {
+    @Test("a token-less word does not empty a search that has other words", arguments: ["alta —", "* alta", "alta \""])
+    func tokenlessWordKeepsMatches(_ text: String) async throws {
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "trails.sqlite")
         try LayerFileWriter.trails([
             TrailRow(id: 1, name: "Alta Via", legs: Self.leg(12)),
             TrailRow(id: 2, name: "x", legs: Self.leg(12)),
         ], to: url)
-        let trails = try Trails(files: [url])
-        for text in ["alta —", "* alta", "alta \""] {
-            #expect(try await trails.search(text).map(\.featureID) == [1], "\(text)")
-        }
+        #expect(try await Trails(files: [url]).search(text).map(\.featureID) == [1])
     }
 
     @Test("text over 16 MiB is invalid input when bound; at 16 MiB it binds")

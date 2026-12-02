@@ -81,6 +81,7 @@ import Testing
         ], in: directory)
         let found = try await places.places(in: cone(358))
         #expect(found.map(\.place.featureID) == [1, 2])
+        try #require(found.count == 2)
         #expect(abs(found[0].offset - 4) < 1e-6)
         #expect(abs(found[1].offset) < 1e-6)
         #expect(abs(found[0].bearing - 2) < 1e-6)
@@ -122,6 +123,7 @@ import Testing
             Self.place(1, bearing: 87, distance: 10_000), Self.place(2, bearing: 93, distance: 11_000),
         ], in: directory)
         let found = try await places.places(in: cone(90))
+        try #require(found.count == 2)
         #expect(abs(found[0].offset + 3) < 1e-6)
         #expect(abs(found[1].offset - 3) < 1e-6)
         let first = found[0]
@@ -210,15 +212,24 @@ import Testing
     @Test("a cone between points under 1 m apart, or over 500 km apart, is rejected")
     func fromToRange() {
         let near = Self.destination(from: Self.origin, bearing: 10, distance: 0.9)
-        #expect(throws: QueryError.self) { try BearingCone(from: Self.origin, to: near) }
+        #expect(throws: QueryError.invalidInput("from and to must be at least 1 m apart")) {
+            try BearingCone(from: Self.origin, to: near)
+        }
         let far = Self.destination(from: Self.origin, bearing: 10, distance: 500_100)
-        #expect(throws: QueryError.self) { try BearingCone(from: Self.origin, to: far) }
+        #expect(throws: QueryError.invalidInput("maxDistance must be above 0 and at most 500000")) {
+            try BearingCone(from: Self.origin, to: far)
+        }
     }
 
     @Test("a cone with a halfAngle or maxDistance out of range is rejected",
-          arguments: [(0.0, 100_000.0), (181, 100_000), (5, 0), (5, 500_001), (.nan, 100_000), (5, .infinity)])
-    func rangeRejected(halfAngle: Double, maxDistance: Double) {
-        #expect(throws: QueryError.self) {
+          arguments: [
+              (0.0, 100_000.0, "halfAngle"), (181, 100_000, "halfAngle"), (5, 0, "maxDistance"), (5, 500_001, "maxDistance"),
+              (.nan, 100_000, "halfAngle"), (5, .infinity, "maxDistance"),
+          ] as [(Double, Double, String)])
+    func rangeRejected(halfAngle: Double, maxDistance: Double, name: String) {
+        let expected = name == "halfAngle"
+            ? "halfAngle must be above 0 and at most 180" : "maxDistance must be above 0 and at most 500000"
+        #expect(throws: QueryError.invalidInput(expected)) {
             try BearingCone(origin: Self.origin, bearing: 0, halfAngle: halfAngle, maxDistance: maxDistance)
         }
     }
@@ -234,15 +245,19 @@ import Testing
     ])
     func originRejected(latitude: Double, longitude: Double) {
         let bad = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        #expect(throws: QueryError.self) { try BearingCone(origin: bad, bearing: 0) }
-        #expect(throws: QueryError.self) { try BearingCone(from: bad, to: Self.origin) }
-        #expect(throws: QueryError.self) { try BearingCone(from: Self.origin, to: bad) }
+        #expect(throws: QueryError.invalidInput("origin is not a valid coordinate")) {
+            try BearingCone(origin: bad, bearing: 0)
+        }
+        let endpoints = QueryError.invalidInput("from and to must be valid coordinates")
+        #expect(throws: endpoints) { try BearingCone(from: bad, to: Self.origin) }
+        #expect(throws: endpoints) { try BearingCone(from: Self.origin, to: bad) }
     }
 
     @Test("a bearing that is NaN or infinite is rejected")
     func bearingRejected() {
-        #expect(throws: QueryError.self) { try BearingCone(origin: Self.origin, bearing: .nan) }
-        #expect(throws: QueryError.self) { try BearingCone(origin: Self.origin, bearing: .infinity) }
+        let expected = QueryError.invalidInput("bearing must be a finite number")
+        #expect(throws: expected) { try BearingCone(origin: Self.origin, bearing: .nan) }
+        #expect(throws: expected) { try BearingCone(origin: Self.origin, bearing: .infinity) }
     }
 
     @Test("a limit under 1 is rejected before any file is read")

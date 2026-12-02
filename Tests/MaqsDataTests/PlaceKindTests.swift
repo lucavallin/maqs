@@ -10,14 +10,15 @@ import Testing
         #expect(PlaceKind.city.column == "city")
     }
 
-    @Test func everyKnownKindRoundTripsAndAnUnknownOneStaysOther() {
-        let known: [PlaceKind] = [
-            .pass, .peak, .volcano, .saddle, .alpineHut, .wildernessHut, .shelter, .city, .town, .village, .hamlet,
-            .isolatedDwelling,
-        ]
-        for kind in known {
-            #expect(PlaceKind(column: kind.column) == kind)
-        }
+    @Test(arguments: [
+        PlaceKind.pass, .peak, .volcano, .saddle, .alpineHut, .wildernessHut, .shelter, .city, .town, .village, .hamlet,
+        .isolatedDwelling,
+    ])
+    func everyKnownKindRoundTrips(kind: PlaceKind) {
+        #expect(PlaceKind(column: kind.column) == kind)
+    }
+
+    @Test func anUnknownKindStaysOther() {
         #expect(PlaceKind(column: "suburb") == .other("suburb"))
     }
 }

@@ -19,12 +19,12 @@ import Testing
 
     @Test func decodesTheWorkedExample() throws {
         let one = try Polyline6.decode("_av|vA_xtjV")
-        #expect(one.count == 1)
+        try #require(one.count == 1)
         #expect(abs(one[0].latitude - 46.1) < 1e-12)
         #expect(abs(one[0].longitude - 12.25) < 1e-12)
 
         let two = try Polyline6.decode("_av|vA_xtjVoKgE")
-        #expect(two.count == 2)
+        try #require(two.count == 2)
         #expect(abs(two[1].latitude - 46.1002) < 1e-12)
         #expect(abs(two[1].longitude - 12.2501) < 1e-12)
     }

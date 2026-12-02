@@ -574,7 +574,8 @@ Tests/
 │   └── Support/                    # SyntheticTerrain, GatedTerrain, Golden
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
 │   │                               #   kinds, roads and the lookahead, curvature, polylines, geodesy, files
-│   │                               #   removed under an open reader; QueryMeasurement prints timings
+│   │                               #   removed under an open reader, errors, the synthetic files' schema
+│   │                               #   against the fixtures; QueryMeasurement prints timings
 │   └── Support/                    # LayerFileWriter, RoadNetwork, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens
 └── MaqsUITests/                    # the style assembler, bundled assets, credits, lines and markers, marker

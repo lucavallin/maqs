@@ -102,30 +102,24 @@ import Testing
         #expect(try await fixturePlaces().search("c", limit: 2).map(\.featureID) == [22, 1])
     }
 
-    @Test("a limit within 1...500 is accepted; outside it throws before any file is read")
+    @Test("a limit of 1 or 500 is accepted")
     func limitRange() async throws {
         let places = try fixturePlaces()
         #expect(try await places.search("col", limit: 1).count == 1)
         #expect(try await places.search("col", limit: 500).count == 3)
-        for limit in [0, -1, 501] {
-            do {
-                _ = try await places.search("col", limit: limit)
-                Issue.record("limit \(limit) was accepted")
-            } catch {
-                guard case .invalidInput = error else {
-                    Issue.record("limit \(limit): unexpected \(error)")
-                    continue
-                }
-            }
+    }
+
+    @Test("a limit outside 1...500 throws before any file is read", arguments: [0, -1, 501])
+    func limitRejected(limit: Int) async throws {
+        let places = try fixturePlaces()
+        await #expect(throws: QueryError.invalidInput("limit must be within 1...500")) {
+            try await places.search("col", limit: limit)
         }
     }
 
-    @Test("blank text finds nothing")
-    func blankText() async throws {
-        let places = try fixturePlaces()
-        for text in ["", " ", "\n\t "] {
-            #expect(try await places.search(text).isEmpty)
-        }
+    @Test("blank text finds nothing", arguments: ["", " ", "\n\t "])
+    func blankText(_ text: String) async throws {
+        #expect(try await fixturePlaces().search(text).isEmpty)
     }
 
     @Test("with no files a search answers empty")
@@ -164,12 +158,9 @@ import Testing
         #expect(found.allSatisfy { [1, 2].contains($0.featureID) })
     }
 
-    @Test("text with no words of the data gives nothing")
-    func punctuationOnly() async throws {
-        let places = try fixturePlaces()
-        for text in ["\"", "*", "-", "'", "NEAR(", "AND", "—", "a\"b"] {
-            #expect(try await places.search(text).isEmpty, "\(text)")
-        }
+    @Test("text with no words of the data gives nothing", arguments: ["\"", "*", "-", "'", "NEAR(", "AND", "—", "a\"b"])
+    func punctuationOnly(_ text: String) async throws {
+        #expect(try await fixturePlaces().search(text).isEmpty)
     }
 
     @Test("a damaged full-text index throws instead of giving no match")

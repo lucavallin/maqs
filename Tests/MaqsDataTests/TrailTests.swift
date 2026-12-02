@@ -35,10 +35,11 @@ import Testing
         #expect(byID.osmID == 14_563_614)
         #expect(byID.secondaryOf == nil)
         #expect(byID.path.count == 1)
-        #expect(byID.path[0].count > 1)
+        let leg = try #require(byID.path.first)
+        #expect(leg.count > 1)
         let box = try #require(byID.summary.area)
         #expect(box.minLongitude < box.maxLongitude)
-        #expect(byID.path[0].allSatisfy { $0.longitude >= box.minLongitude - 1e-6 && $0.longitude <= box.maxLongitude + 1e-6 })
+        #expect(leg.allSatisfy { $0.longitude >= box.minLongitude - 1e-6 && $0.longitude <= box.maxLongitude + 1e-6 })
     }
 
     @Test("a trail with gaps has several legs")
@@ -165,15 +166,27 @@ import Testing
         #expect(graded.map(\.featureID) == [1])
     }
 
-    @Test("an area query rejects limits outside 1...2000 and difficulty outside 1...6")
-    func areaInvalid() async throws {
+    @Test("an area query rejects a limit outside 1...2000", arguments: [0, 2001])
+    func areaInvalidLimit(limit: Int) async throws {
         let trails = try fixtureTrails()
         let whole = try area(11, 45, 13, 47)
-        for limit in [0, 2001] {
-            await #expect(throws: QueryError.self) { try await trails.trails(in: whole, limit: limit) }
+        await #expect(throws: QueryError.invalidInput("limit must be within 1...2000")) {
+            try await trails.trails(in: whole, limit: limit)
         }
-        await #expect(throws: QueryError.self) { try await trails.trails(in: whole, difficulty: 0...6) }
-        #expect(try await trails.trails(in: whole, limit: 2000).count == 9)
+    }
+
+    @Test("an area query rejects a difficulty outside 1...6")
+    func areaInvalidDifficulty() async throws {
+        let trails = try fixtureTrails()
+        let whole = try area(11, 45, 13, 47)
+        await #expect(throws: QueryError.invalidInput("difficulty must lie within 1...6")) {
+            try await trails.trails(in: whole, difficulty: 0...6)
+        }
+    }
+
+    @Test("an area query accepts a limit of 2000")
+    func areaLimitAtTheEdge() async throws {
+        #expect(try await fixtureTrails().trails(in: area(11, 45, 13, 47), limit: 2000).count == 9)
     }
 
     @Test("secondaries are left out of area queries and a trail in two files counts once")
@@ -195,23 +208,22 @@ import Testing
 
     // MARK: QueryArea
 
-    @Test("QueryArea rejects NaN, infinity, inverted bounds and latitudes beyond the poles")
-    func areaValidation() {
-        let rejected: [(Double, Double, Double, Double)] = [
-            (.nan, 0, 1, 1), (0, 0, .infinity, 1), (2, 0, 1, 1), (0, 2, 1, 1), (0, 0, 0, 1), (0, 0, 1, 91),
-            (0, -91, 1, 1), (-181, 0, 1, 1), (0, 0, 181, 1),
-        ]
-        for (minLon, minLat, maxLon, maxLat) in rejected {
-            do {
-                _ = try QueryArea(minLongitude: minLon, minLatitude: minLat, maxLongitude: maxLon, maxLatitude: maxLat)
-                Issue.record("\((minLon, minLat, maxLon, maxLat)) was accepted")
-            } catch {
-                guard case .invalidInput = error else {
-                    Issue.record("unexpected \(error)")
-                    continue
-                }
-            }
+    @Test("QueryArea rejects NaN, infinity, inverted bounds and latitudes beyond the poles", arguments: [
+        (.nan, 0, 1, 1, "range"), (0, 0, .infinity, 1, "range"), (2, 0, 1, 1, "order"), (0, 2, 1, 1, "order"),
+        (0, 0, 0, 1, "order"), (0, 0, 1, 91, "range"), (0, -91, 1, 1, "range"), (-181, 0, 1, 1, "range"),
+        (0, 0, 181, 1, "range"),
+    ] as [(Double, Double, Double, Double, String)])
+    func areaValidation(minLon: Double, minLat: Double, maxLon: Double, maxLat: Double, check: String) {
+        let expected = check == "range"
+            ? "area bounds must be finite, longitude within -180...180 and latitude within -90...90"
+            : "area minimum bounds must be below the maximum bounds"
+        #expect(throws: QueryError.invalidInput(expected)) {
+            try QueryArea(minLongitude: minLon, minLatitude: minLat, maxLongitude: maxLon, maxLatitude: maxLat)
         }
+    }
+
+    @Test("QueryArea accepts the whole globe")
+    func areaWholeGlobe() {
         #expect((try? QueryArea(minLongitude: -180, minLatitude: -90, maxLongitude: 180, maxLatitude: 90)) != nil)
     }
 
@@ -230,7 +242,7 @@ import Testing
     func setFilesFailure() async throws {
         let trails = try fixtureTrails()
         let directory = try TemporaryDirectory()
-        await #expect(throws: QueryError.self) {
+        await #expect(throws: QueryError.cannotOpen(file: "missing.sqlite")) {
             try await trails.setFiles([Fixtures.url("test/test-trails.v1.sqlite"), directory.url.appending(path: "missing.sqlite")])
         }
         #expect(try await trails.search("2005").map(\.featureID) == [3])
@@ -251,6 +263,8 @@ import Testing
 
     @Test("files of another layer are rejected")
     func wrongLayer() throws {
-        #expect(throws: QueryError.self) { try Trails(files: [Fixtures.url("test/test-places.v1.sqlite")]) }
+        #expect(throws: QueryError.wrongLayer(file: "test-places.v1.sqlite", expected: "trails", found: "places")) {
+            try Trails(files: [Fixtures.url("test/test-places.v1.sqlite")])
+        }
     }
 }

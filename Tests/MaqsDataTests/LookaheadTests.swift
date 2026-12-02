@@ -29,11 +29,13 @@ import Testing
     }
 
     /// Where `node` lies along way `way`'s stored line, once per pass, as the `.derived` junction rows record it.
-    private func along(of node: Int64, on way: Int64, in network: RoadNetwork) throws -> [Double] {
+    private func along(
+        of node: Int64, on way: Int64, in network: RoadNetwork, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws -> [Double] {
         let analyses = try network.ways.map { way in
             try Curvature.analyze(way.nodes.map { RoadNetwork.coordinate(x: $0.x, y: $0.y) })
         }
-        let row = Int64(try #require(network.ways.firstIndex { $0.id == way }) + 1)
+        let row = Int64(try #require(network.ways.firstIndex { $0.id == way }, sourceLocation: sourceLocation) + 1)
         return RoadNetwork.junctionRows(network.ways, analyses).filter { $0.segmentID == row && $0.node == node }
             .map(\.along)
     }
@@ -44,15 +46,18 @@ import Testing
     }
 
     private func lookahead(
-        _ roads: Roads, on id: Int64, _ direction: TravelDirection, at along: Double, distance: Double = 1_000
+        _ roads: Roads, on id: Int64, _ direction: TravelDirection, at along: Double, distance: Double = 1_000,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) async throws -> Lookahead {
-        let segment = try #require(await roads.segment(id))
+        let segment = try #require(await roads.segment(id), sourceLocation: sourceLocation)
         return try await roads.cornersAhead(from: RoadPosition(segment: segment, direction: direction, along: along),
                                             distance: distance)
     }
 
-    private func length(of id: Int64, in roads: Roads) async throws -> Double {
-        try #require(await roads.segment(id)).length
+    private func length(
+        of id: Int64, in roads: Roads, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws -> Double {
+        try #require(await roads.segment(id), sourceLocation: sourceLocation).length
     }
 
     // MARK: Path and forks
@@ -291,10 +296,11 @@ import Testing
         let segment = try #require(await roads.segment(100))
         let result = try await lookahead(roads, on: 100, .forward, at: 50)
         let first = try #require(result.corners.first)
-        #expect(first.entry == segment.corners[0].entry - 50)
+        let bend = try #require(segment.corners.first)
+        #expect(first.entry == bend.entry - 50)
         #expect(first.entry < 0)
-        #expect(first.apex == segment.corners[0].apexDistance - 50)
-        #expect(first.exit == segment.corners[0].exit - 50)
+        #expect(first.apex == bend.apexDistance - 50)
+        #expect(first.exit == bend.exit - 50)
         #expect(result.corners.count == 2)
     }
 
@@ -304,6 +310,7 @@ import Testing
         let roads = try roads(RoadNetwork([Self.sBend]), in: directory)
         let segment = try #require(await roads.segment(100))
         let result = try await lookahead(roads, on: 100, .forward, at: 150)
+        try #require(segment.corners.count == 2)
         #expect(result.corners.map(\.apex) == [segment.corners[1].apexDistance - 150])
         #expect(result.corners.map(\.turn) == [.left])
     }
@@ -314,7 +321,8 @@ import Testing
         let roads = try roads(RoadNetwork([Self.sBend]), in: directory)
         let segment = try #require(await roads.segment(100))
         let result = try await lookahead(roads, on: 100, .forward, at: 0, distance: 200)
-        #expect(result.corners.map(\.apex) == [segment.corners[0].apexDistance])
+        let bend = try #require(segment.corners.first)
+        #expect(result.corners.map(\.apex) == [bend.apexDistance])
         #expect(result.end == .reachedDistance)
     }
 
@@ -503,6 +511,41 @@ import Testing
         let empty = try Roads(files: [])
         await #expect(throws: QueryError.unknownSegment(100)) {
             try await empty.cornersAhead(from: RoadPosition(segment: segment, direction: .forward, along: 0))
+        }
+    }
+
+    // No case uses NaN: SQLite stores a bound NaN as NULL, which these NOT NULL columns refuse.
+
+    @Test("a stored segment length that is negative or not finite is corruptData", arguments: [-5.0, .infinity])
+    func invalidLength(length: Double) async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "roads.sqlite")
+        try LayerFileWriter.curvature(segments: [
+            SegmentRow(id: 1, length: length, startNode: 1, endNode: 2,
+                       coordinates: [RoadNetwork.coordinate(x: 0, y: 0), RoadNetwork.coordinate(x: 0, y: 100)]),
+        ], to: url)
+        let roads = try Roads(files: [url])
+        let segment = try #require(await roads.segment(1))
+        await #expect(throws: QueryError.corruptData(file: "roads.sqlite", detail: "segment 1 has no valid length")) {
+            try await roads.cornersAhead(from: RoadPosition(segment: segment, direction: .forward, along: 0))
+        }
+    }
+
+    @Test("a stored junction distance that is not finite is corruptData", arguments: [Double.infinity, -.infinity])
+    func invalidJunctionDistance(along: Double) async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "roads.sqlite")
+        try LayerFileWriter.curvature(
+            segments: [
+                SegmentRow(id: 1, length: 100, startNode: 1, endNode: 2,
+                           coordinates: [RoadNetwork.coordinate(x: 0, y: 0), RoadNetwork.coordinate(x: 0, y: 100)]),
+            ],
+            junctions: [JunctionRow(segmentID: 1, node: 3, along: along)], to: url)
+        let roads = try Roads(files: [url])
+        let segment = try #require(await roads.segment(1))
+        let expected = QueryError.corruptData(file: "roads.sqlite", detail: "a junction of segment 1 has no valid distance")
+        await #expect(throws: expected) {
+            try await roads.cornersAhead(from: RoadPosition(segment: segment, direction: .forward, along: 0))
         }
     }
 
@@ -885,7 +928,7 @@ import Testing
         ])
         let roads = try roads(network, junctions: .derived, in: directory)
         let bend = try along(of: 3, on: 100, in: network)
-        #expect(bend.count == 1)
+        try #require(bend.count == 1)
         #expect(try along(of: 4, on: 100, in: network) == bend)
         let result = try await lookahead(roads, on: 100, .forward, at: 0)
         // Heading east, way 200 carries straight on; going on along 100 and turning onto 300 are both 90°.
@@ -907,7 +950,7 @@ import Testing
         let roads = try roads(network, junctions: .derived, in: directory)
         let stem = try await length(of: 200, in: roads)
         let passes = try along(of: 2, on: 100, in: network)
-        #expect(passes.count == 2)
+        try #require(passes.count == 2)
         let result = try await lookahead(roads, on: 200, .forward, at: 0)
         // Heading north, the smallest turn is backward along the second pass, towards node 5.
         let fork = try #require(result.forks.first)

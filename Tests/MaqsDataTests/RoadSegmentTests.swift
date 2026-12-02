@@ -122,6 +122,18 @@ import Testing
         }
     }
 
+    @Test("a corner turning neither left nor right is corruptData naming the file")
+    func cornerDirection() async throws {
+        let directory = try TemporaryDirectory()
+        let roads = try reader([row(1)], corners: [
+            CornerRow(id: 1, segmentID: 1, ordinal: 0, apex: Self.line[0], minRadius: 30, direction: "up",
+                      entry: 10, apexDistance: 15, exit: 20),
+        ], in: directory)
+        let expected = QueryError.corruptData(
+            file: "roads.sqlite", detail: "a corner of segment 1 has no left or right direction")
+        await #expect(throws: expected) { try await roads.segment(1) }
+    }
+
     @Test("a value over 16 MiB is corruptData and the file's other segments still read")
     func oversizedValue() async throws {
         let directory = try TemporaryDirectory()

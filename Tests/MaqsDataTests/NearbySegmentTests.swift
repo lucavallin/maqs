@@ -78,6 +78,7 @@ import Testing
         let near = try await roads.segments(near: position, within: 25)
         #expect(near.map(\.segment.id) == [1, 2, 3])
         #expect(near.map(\.distance) == near.map(\.distance).sorted())
+        try #require(near.count == 3)
         #expect(abs(near[1].distance - 11.1) < 0.1)
         #expect(abs(near[0].along - 38.5) < 0.5)
         #expect(abs(near[0].heading - 90) < 0.1)

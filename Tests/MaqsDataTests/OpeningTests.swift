@@ -22,10 +22,12 @@ import Testing
         Set(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
     }
 
-    private func count(_ table: String, in file: LayerFile) throws -> Int64 {
+    private func count(
+        _ table: String, in file: LayerFile, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws -> Int64 {
         let statement = try file.connection.prepare("SELECT count(*) FROM \(table)")
         defer { statement.reset() }
-        #expect(try statement.step())
+        #expect(try statement.step(), sourceLocation: sourceLocation)
         return statement.int64(at: 0)
     }
 
@@ -74,17 +76,6 @@ import Testing
                 ],
                 junctions: [JunctionRow(segmentID: 1, node: 20, along: 150)],
                 to: url, schemaVersion: schemaVersion, metadataRows: metadataRows, region: region, dropping: dropping)
-        }
-    }
-
-    /// The file an error names, for the cases that name one.
-    private static func fileName(of error: QueryError) -> String? {
-        switch error {
-        case .cannotOpen(let file), .wrongLayer(let file, _, _), .unsupportedSchemaVersion(let file, _),
-             .incompatibleFile(let file, _), .corruptData(let file, _), .unreadable(let file):
-            file
-        case .duplicateRegion, .invalidInput, .unknownSegment:
-            nil
         }
     }
 
@@ -212,6 +203,23 @@ import Testing
         #expect(throws: QueryError.corruptData(file: "rows.sqlite", detail: "metadata has \(rows) rows, not 1")) {
             _ = try LayerFile.open(url, as: .trails)
         }
+    }
+
+    @Test("a NULL layer, schema_version or region in metadata is corrupt", arguments: ["layer", "schema_version", "region"])
+    func nullMetadata(column: String) throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "null.sqlite")
+        try write(.trails, to: url)
+        // The pipeline's columns are NOT NULL; a table made by CREATE TABLE … AS keeps the columns without it.
+        try LayerFileWriter.execute("""
+            CREATE TABLE metadata_rows AS SELECT * FROM metadata;
+            DROP TABLE metadata;
+            ALTER TABLE metadata_rows RENAME TO metadata;
+            UPDATE metadata SET \(column) = NULL;
+            """, in: url)
+        let expected = QueryError.corruptData(
+            file: "null.sqlite", detail: "metadata has a NULL layer, schema_version or region")
+        #expect(throws: expected) { _ = try LayerFile.open(url, as: .trails) }
     }
 
     @Test("an extra column is accepted", arguments: layers)
@@ -359,41 +367,62 @@ import Testing
 
     // MARK: errors
 
-    @Test("the error names only the file")
-    func errorsNameOnlyTheFile() throws {
+    /// A rejected file under nested folders, as an app's container holds it.
+    enum Rejection: String, CaseIterable, Sendable {
+        case missing, otherLayer, versionTwo, noRTree, noise, duplicateRegion
+    }
+
+    // `unreadable` has no case: a folder or an unreadable file fails at open, as cannotOpen, and a file removed under an
+    // open reader fails only once the system invalidates it (`changedFile`).
+    @Test("the error names only the file", arguments: Rejection.allCases)
+    func errorsNameOnlyTheFile(rejection: Rejection) throws {
         let directory = try TemporaryDirectory()
         let nested = directory.url.appending(path: "Application Support/maqs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
-        let versionTwo = nested.appending(path: "v2.sqlite")
-        try write(.places, to: versionTwo, schemaVersion: 2)
-        let noRTree = nested.appending(path: "no-rtree.sqlite")
-        try write(.curvature, to: noRTree, dropping: "segments_rtree")
-        let noise = nested.appending(path: "noise.sqlite")
-        try Data(repeating: 0x5A, count: 4096).write(to: noise)
-        let cases: [(URL, Layer)] = [
-            (nested.appending(path: "missing.sqlite"), .trails),
-            (try copy(.places, to: nested, as: "places.sqlite"), .trails),
-            (versionTwo, .places),
-            (noRTree, .curvature),
-            (noise, .trails),
-        ]
-        for (url, layer) in cases {
-            let error = #expect(throws: QueryError.self) { _ = try LayerFile.open(url, as: layer) }
-            let file = error.flatMap(Self.fileName(of:))
-            #expect(file == url.lastPathComponent)
-            #expect(file?.contains("/") == false)
-            #expect(error?.errorDescription?.contains(directory.url.path(percentEncoded: false)) == false)
+        let urls: [URL]
+        let layer: Layer
+        let expected: QueryError
+        switch rejection {
+        case .missing:
+            urls = [nested.appending(path: "missing.sqlite")]
+            layer = .trails
+            expected = .cannotOpen(file: "missing.sqlite")
+        case .otherLayer:
+            urls = [try copy(.places, to: nested, as: "places.sqlite")]
+            layer = .trails
+            expected = .wrongLayer(file: "places.sqlite", expected: "trails", found: "places")
+        case .versionTwo:
+            urls = [nested.appending(path: "v2.sqlite")]
+            layer = .places
+            try write(.places, to: urls[0], schemaVersion: 2)
+            expected = .unsupportedSchemaVersion(file: "v2.sqlite", version: 2)
+        case .noRTree:
+            urls = [nested.appending(path: "no-rtree.sqlite")]
+            layer = .curvature
+            try write(.curvature, to: urls[0], dropping: "segments_rtree")
+            expected = .incompatibleFile(file: "no-rtree.sqlite", missing: "segments_rtree")
+        case .noise:
+            urls = [nested.appending(path: "noise.sqlite")]
+            layer = .trails
+            try Data(repeating: 0x5A, count: 4096).write(to: urls[0])
+            expected = .corruptData(file: "noise.sqlite", detail: "SQLite result code 26")
+        case .duplicateRegion:
+            urls = [try copy(.places, to: nested, as: "one.sqlite"), try copy(.places, to: nested, as: "two.sqlite")]
+            layer = .places
+            expected = .duplicateRegion("test")
         }
+        let error = #expect(throws: expected) { _ = try LayerFile.openAll(urls, as: layer) }
+        #expect(error?.errorDescription?.contains(directory.url.path(percentEncoded: false)) == false)
     }
 
-    @Test("the SQLite mapping")
-    func sqliteMapping() {
-        for code: Int32 in [266, 6922, 3, 14] {
-            #expect(QueryError.sqlite(code, file: "f.sqlite") == .unreadable(file: "f.sqlite"))
-        }
-        for code: Int32 in [522, 11, 26] {
-            #expect(QueryError.sqlite(code, file: "f.sqlite") == .corruptData(file: "f.sqlite", detail: "SQLite result code \(code)"))
-        }
+    @Test("the SQLite mapping", arguments: [
+        (266, .unreadable(file: "f.sqlite")), (6922, .unreadable(file: "f.sqlite")), (3, .unreadable(file: "f.sqlite")),
+        (14, .unreadable(file: "f.sqlite")), (522, .corruptData(file: "f.sqlite", detail: "SQLite result code 522")),
+        (11, .corruptData(file: "f.sqlite", detail: "SQLite result code 11")),
+        (26, .corruptData(file: "f.sqlite", detail: "SQLite result code 26")),
+    ] as [(Int32, QueryError)])
+    func sqliteMapping(code: Int32, expected: QueryError) {
+        #expect(QueryError.sqlite(code, file: "f.sqlite") == expected)
     }
 
     // MARK: Review Focus 4: a file removed or replaced after opening
@@ -405,14 +434,17 @@ import Testing
     }
 
     /// Removes the file at `url`, or renames a synthetic curvature file of the same region over it.
-    private func apply(_ change: Change, to url: URL, in directory: URL) throws {
+    private func apply(
+        _ change: Change, to url: URL, in directory: URL, sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
         switch change {
         case .removed:
             try FileManager.default.removeItem(at: url)
         case .replaced:
             let replacement = directory.appending(path: "replacement.sqlite")
             try write(.curvature, to: replacement, region: "test")
-            #expect(rename(replacement.path(percentEncoded: false), url.path(percentEncoded: false)) == 0)
+            #expect(rename(replacement.path(percentEncoded: false), url.path(percentEncoded: false)) == 0,
+                    sourceLocation: sourceLocation)
         }
     }
 

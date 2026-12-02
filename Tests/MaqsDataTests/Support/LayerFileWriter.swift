@@ -204,8 +204,9 @@ struct JunctionRow {
 }
 
 /// Builds synthetic layer files with the pipeline's DDL (`SCHEMAS` in `pipeline/src/maqs/sqlite_out.py`, copied
-/// verbatim), FTS5 and R*Tree filled, so tests cover cases the fixture lacks. Each file is written into a fresh path
-/// in a test's `TemporaryDirectory`, never into the repository.
+/// verbatim; `LayerFileWriterTests` compares the result with the fixtures), FTS5 and R*Tree filled, so tests cover
+/// cases the fixture lacks. Each file is written into a fresh path in a test's `TemporaryDirectory`, never into the
+/// repository.
 ///
 /// The options make broken variants: another `schemaVersion` or `layer`, a `metadataRows` count other than 1, a table
 /// or `table.column` left out with `dropping`, and for curvature no `junctions` table (`nil`) or no `segments.junction`

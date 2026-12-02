@@ -7,24 +7,28 @@ import Testing
         pairs.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }
     }
 
-    private func expectMatches(_ analysis: CurvatureAnalysis, _ golden: DataGolden.Analysis, _ label: String) {
-        #expect(analysis.merged.count == golden.merged.count, "\(label): merged count")
+    private func expectMatches(
+        _ analysis: CurvatureAnalysis, _ golden: DataGolden.Analysis, _ label: String,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(analysis.merged.count == golden.merged.count, "\(label): merged count", sourceLocation: sourceLocation)
         for (mine, theirs) in zip(analysis.merged, golden.merged) {
-            #expect(abs(mine.longitude - theirs[0]) <= 1e-12 && abs(mine.latitude - theirs[1]) <= 1e-12, "\(label): merged")
+            #expect(abs(mine.longitude - theirs[0]) <= 1e-12 && abs(mine.latitude - theirs[1]) <= 1e-12, "\(label): merged",
+                    sourceLocation: sourceLocation)
         }
-        #expect(abs(analysis.length - golden.lengthM) <= 1e-6, "\(label): length")
-        #expect(abs(analysis.score - golden.score) <= 1e-6, "\(label): score")
-        #expect(analysis.corners.count == golden.corners.count, "\(label): corner count")
+        #expect(abs(analysis.length - golden.lengthM) <= 1e-6, "\(label): length", sourceLocation: sourceLocation)
+        #expect(abs(analysis.score - golden.score) <= 1e-6, "\(label): score", sourceLocation: sourceLocation)
+        #expect(analysis.corners.count == golden.corners.count, "\(label): corner count", sourceLocation: sourceLocation)
         for (mine, theirs) in zip(analysis.corners, golden.corners) {
-            #expect(mine.ordinal == theirs.ordinal, "\(label): ordinal")
-            #expect(mine.turn.rawValue == theirs.direction, "\(label): turn")
-            #expect(abs(mine.minRadius - theirs.minRadiusM) <= 1e-6, "\(label): minRadius")
-            #expect(abs(mine.entry - theirs.entryM) <= 1e-6, "\(label): entry")
-            #expect(abs(mine.apexDistance - theirs.apexM) <= 1e-6, "\(label): apexDistance")
-            #expect(abs(mine.exit - theirs.exitM) <= 1e-6, "\(label): exit")
+            #expect(mine.ordinal == theirs.ordinal, "\(label): ordinal", sourceLocation: sourceLocation)
+            #expect(mine.turn.rawValue == theirs.direction, "\(label): turn", sourceLocation: sourceLocation)
+            #expect(abs(mine.minRadius - theirs.minRadiusM) <= 1e-6, "\(label): minRadius", sourceLocation: sourceLocation)
+            #expect(abs(mine.entry - theirs.entryM) <= 1e-6, "\(label): entry", sourceLocation: sourceLocation)
+            #expect(abs(mine.apexDistance - theirs.apexM) <= 1e-6, "\(label): apexDistance", sourceLocation: sourceLocation)
+            #expect(abs(mine.exit - theirs.exitM) <= 1e-6, "\(label): exit", sourceLocation: sourceLocation)
             #expect(
                 abs(mine.apex.longitude - theirs.apex[0]) <= 1e-12 && abs(mine.apex.latitude - theirs.apex[1]) <= 1e-12,
-                "\(label): apex")
+                "\(label): apex", sourceLocation: sourceLocation)
         }
     }
 
@@ -46,32 +50,24 @@ import Testing
         }
     }
 
-    @Test func anEmptyOnePointOrTwoPointInputScoresZeroWithNoCorners() throws {
-        let inputs = [
-            [],
-            [CLLocationCoordinate2D(latitude: 46.1, longitude: 12.25)],
-            [CLLocationCoordinate2D(latitude: 46.1, longitude: 12.25), CLLocationCoordinate2D(latitude: 46.1001, longitude: 12.2501)],
-        ]
-        for input in inputs {
-            let analysis = try Curvature.analyze(input)
-            #expect(analysis.score == 0)
-            #expect(analysis.corners.isEmpty)
-            #expect(analysis.merged.count == input.count)
-        }
+    @Test(arguments: [0, 1, 2])
+    func anEmptyOnePointOrTwoPointInputScoresZeroWithNoCorners(points: Int) throws {
+        let input = Array([
+            CLLocationCoordinate2D(latitude: 46.1, longitude: 12.25), CLLocationCoordinate2D(latitude: 46.1001, longitude: 12.2501),
+        ].prefix(points))
+        let analysis = try Curvature.analyze(input)
+        #expect(analysis.score == 0)
+        #expect(analysis.corners.isEmpty)
+        #expect(analysis.merged.count == points)
     }
 
-    @Test func aNaNOrOutOfRangeCoordinateIsInvalidInput() {
+    /// Latitude and longitude: the no-fix value, NaN, infinity and two values out of range.
+    @Test(arguments: [(-180.0, -180.0), (.nan, 12), (46, .infinity), (91, 12), (46, 181)])
+    func aNaNOrOutOfRangeCoordinateIsInvalidInput(latitude: Double, longitude: Double) {
         let good = CLLocationCoordinate2D(latitude: 46.1, longitude: 12.25)
-        let bad = [
-            kCLLocationCoordinate2DInvalid,
-            CLLocationCoordinate2D(latitude: .nan, longitude: 12),
-            CLLocationCoordinate2D(latitude: 46, longitude: .infinity),
-            CLLocationCoordinate2D(latitude: 91, longitude: 12),
-            CLLocationCoordinate2D(latitude: 46, longitude: 181),
-        ]
-        for point in bad {
-            #expect(throws: QueryError.self) { try Curvature.analyze([good, point, good]) }
-            #expect(throws: QueryError.self) { try Curvature.analyze([point]) }
-        }
+        let point = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        let expected = QueryError.invalidInput("a coordinate is not finite or is out of range")
+        #expect(throws: expected) { try Curvature.analyze([good, point, good]) }
+        #expect(throws: expected) { try Curvature.analyze([point]) }
     }
 }
