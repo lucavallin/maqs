@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from pathlib import Path
 
 from maqs.osm import extract
@@ -15,15 +14,14 @@ def test_metadata_for_dates_the_build_and_stamps_the_extract(ctx, monkeypatch):
 
     monkeypatch.setattr(extract, "geofabrik_pbf", lambda c: source)
     monkeypatch.setattr(extract, "osm_timestamp", fake_timestamp)
-    before = datetime.now(UTC).strftime("%Y-%m-%d")
+    ctx.data_date = "2026-10-16"
     meta = metadata_for(ctx, "places")
-    after = datetime.now(UTC).strftime("%Y-%m-%d")
     assert (meta.layer, meta.region, meta.osm_timestamp) == (
         "places",
         "test",
         "2026-10-06T20:21:06Z",
     )
-    assert meta.data_date in {before, after}
+    assert meta.data_date == "2026-10-16"
     assert read == [source]
 
 

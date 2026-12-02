@@ -56,20 +56,26 @@ def ctx(tmp_path):
 
 
 def test_out_dir_and_label_for_region(ctx):
-    assert ctx.out_dir == ctx.dist / "test" and ctx.label == "test"
+    assert ctx.out_dir == ctx.dist / "test"
+    assert ctx.label == "test"
 
 
 def test_builds_then_skips_then_forces(ctx):
     step = FakeStep()
     first = run_step(step, ctx)
-    assert first.status == "built" and step.calls == 1 and first.outputs[0].tiles == 1
-    assert first.command == ["versatiles", "convert", "x"] and first.seconds >= 0
+    assert first.status == "built"
+    assert step.calls == 1
+    assert first.outputs[0].tiles == 1
+    assert first.command == ["versatiles", "convert", "x"]
+    assert first.seconds >= 0
     second = run_step(step, ctx)
-    assert second.status == "skipped" and step.calls == 1
+    assert second.status == "skipped"
+    assert step.calls == 1
     assert second.outputs[0].file == "test-fake.pmtiles"
     ctx.force = True
     third = run_step(step, ctx)
-    assert third.status == "built" and step.calls == 2
+    assert third.status == "built"
+    assert step.calls == 2
 
 
 def test_skipped_output_is_still_validated(ctx):
@@ -78,25 +84,33 @@ def test_skipped_output_is_still_validated(ctx):
     out = step.outputs(ctx)[0]
     out.write_bytes(out.read_bytes()[:50])  # a crashed earlier run left a truncated file
     result = run_step(step, ctx)
-    assert result.status == "failed" and "truncated" in result.error and "--force" in result.error
+    assert result.status == "failed"
+    assert "truncated" in result.error
+    assert "--force" in result.error
 
 
 def test_tool_error_becomes_failed_result(ctx):
     result = run_step(FakeStep(fail=True), ctx)
-    assert result.status == "failed" and "kaboom" in result.error and result.outputs == []
+    assert result.status == "failed"
+    assert "kaboom" in result.error
+    assert result.outputs == []
     assert result.command == ["versatiles", "convert"]
 
 
 def test_os_error_in_build_becomes_failed_result(ctx):
     error = PermissionError(13, "Permission denied", "/dist/test/test-fake.pmtiles")
     result = run_step(FakeStep(raises=error), ctx)
-    assert result.status == "failed" and result.outputs == [] and result.command == []
-    assert result.error == str(error) and "Permission denied" in result.error
+    assert result.status == "failed"
+    assert result.outputs == []
+    assert result.command == []
+    assert result.error == str(error)
+    assert "Permission denied" in result.error
 
 
 def test_missing_tool_becomes_failed_result(ctx):
     result = run_step(FakeStep(raises=ToolMissing("versatiles")), ctx)
-    assert result.status == "failed" and result.outputs == []
+    assert result.status == "failed"
+    assert result.outputs == []
     assert result.error == "versatiles not found on PATH"
 
 
@@ -105,13 +119,17 @@ def test_unwritable_out_dir_becomes_failed_result(ctx):
     (ctx.dist / "test").write_text("a file where the output directory should be")
     step = FakeStep()
     result = run_step(step, ctx)
-    assert result.status == "failed" and step.calls == 0 and "test" in result.error
+    assert result.status == "failed"
+    assert step.calls == 0
+    assert "test" in result.error
 
 
 def test_build_that_writes_nothing_fails_validation(ctx):
     result = run_step(FakeStep(writes=False), ctx)
-    assert result.status == "failed" and result.command == ["versatiles", "convert", "x"]
-    assert "No such file or directory" in result.error and "test-fake.pmtiles" in result.error
+    assert result.status == "failed"
+    assert result.command == ["versatiles", "convert", "x"]
+    assert "No such file or directory" in result.error
+    assert "test-fake.pmtiles" in result.error
 
 
 def test_unexpected_errors_still_propagate(ctx):
@@ -122,7 +140,8 @@ def test_unexpected_errors_still_propagate(ctx):
 def test_anomalies_are_kept_and_capped(ctx):
     found = [Anomaly("gap", f"relation/{i}", "gap of 12 m") for i in range(1200)]
     result = run_step(FakeStep(anomalies=found), ctx)
-    assert result.status == "built" and result.anomaly_count == 1200
+    assert result.status == "built"
+    assert result.anomaly_count == 1200
     assert len(result.anomalies) == 1000
     assert result.anomalies[0] == Anomaly("gap", "relation/0", "gap of 12 m")
 
@@ -131,7 +150,8 @@ def test_anomaly_kinds_count_every_anomaly_not_just_the_capped_sample(ctx):
     found = [Anomaly("reversed", f"relation/{i}", "x") for i in range(1100)]
     found += [Anomaly("gap", f"relation/{i}", "y") for i in range(100)]
     result = run_step(FakeStep(anomalies=found), ctx)
-    assert result.anomaly_count == 1200 and len(result.anomalies) == 1000
+    assert result.anomaly_count == 1200
+    assert len(result.anomalies) == 1000
     assert result.anomaly_kinds == {"gap": 100, "reversed": 1100}
     assert list(result.anomaly_kinds) == ["gap", "reversed"]
 
@@ -139,7 +159,9 @@ def test_anomaly_kinds_count_every_anomaly_not_just_the_capped_sample(ctx):
 def test_failed_validation_keeps_the_anomalies(ctx):
     found = [Anomaly("gap", "relation/1", "gap of 12 m")]
     result = run_step(FakeStep(writes=False, anomalies=found), ctx)
-    assert result.status == "failed" and result.anomalies == found and result.anomaly_count == 1
+    assert result.status == "failed"
+    assert result.anomalies == found
+    assert result.anomaly_count == 1
     assert result.anomaly_kinds == {"gap": 1}
 
 
@@ -157,7 +179,8 @@ def test_each_output_gets_its_own_expectation(ctx):
             return StepOutcome(["x"])
 
     result = run_step(TwoOutputs(), ctx)
-    assert result.status == "built" and [o.max_zoom for o in result.outputs] == [14, 12]
+    assert result.status == "built"
+    assert [o.max_zoom for o in result.outputs] == [14, 12]
 
 
 def test_row_count_outside_expected_range_fails_and_keeps_the_file(ctx):
@@ -209,13 +232,15 @@ def test_malformed_sqlite_output_becomes_a_failed_result(ctx):
             return StepOutcome(["x"])
 
     result = run_step(BadMetadataStep(), ctx)
-    assert result.status == "failed" and "no such column" in result.error
+    assert result.status == "failed"
+    assert "no such column" in result.error
 
 
 def test_base_pack_context(tmp_path):
     ctx = BuildContext(config=load_config(REAL), dist=tmp_path, cache=tmp_path, force=False)
     assert ctx.region is None
-    assert ctx.out_dir == tmp_path / "base" and ctx.label == "base"
+    assert ctx.out_dir == tmp_path / "base"
+    assert ctx.label == "base"
 
 
 def test_validated_outputs_carry_layer_version_and_build_date(ctx):
@@ -226,7 +251,7 @@ def test_validated_outputs_carry_layer_version_and_build_date(ctx):
     assert (info.layer, info.layer_schema_version, info.data_date) == ("basemap", 1, "2026-10-16")
 
 
-def test_a_context_is_dated_once_when_it_is_made(tmp_path):
+def test_a_context_defaults_to_todays_utc_date(tmp_path):
     before = datetime.now(UTC).strftime("%Y-%m-%d")
     ctx = BuildContext(config=load_config(REAL), dist=tmp_path, cache=tmp_path, force=False)
     after = datetime.now(UTC).strftime("%Y-%m-%d")

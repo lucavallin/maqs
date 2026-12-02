@@ -77,7 +77,7 @@ def record_runs(monkeypatch):
     return calls
 
 
-def test_extract_name():
+def test_an_extract_id_becomes_a_dashed_file_name():
     assert extract.extract_name("europe/italy/nord-est") == NORD_EST
 
 
@@ -138,7 +138,8 @@ def test_fetch_extract_downloads_once_and_reuses(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
     path = extract.fetch_extract(cache, "europe/italy/nord-est")
     assert path == cache / "geofabrik" / f"{NORD_EST}-latest.osm.pbf"
-    assert path.read_bytes() == payload and len(fetched) == 2  # sidecar + file
+    assert path.read_bytes() == payload
+    assert len(fetched) == 2  # sidecar + file
     assert extract.fetch_extract(cache, "europe/italy/nord-est") == path
     assert len(fetched) == 2  # reused, not downloaded again
 
@@ -162,7 +163,8 @@ def test_hiking_pbf_runs_tags_filter_once(veneto, osmium_bin, no_download, monke
     tmp = src.with_name(f"{NORD_EST}-hiking.tmp.osm.pbf")
     expected = ["/usr/bin/osmium", "tags-filter", str(src), "r/route=hiking"]
     assert calls == [[*expected, "-o", str(tmp), "--overwrite"]]
-    assert out.exists() and not tmp.exists()
+    assert out.exists()
+    assert not tmp.exists()
     extract.hiking_pbf(veneto)
     assert len(calls) == 1
 
@@ -189,7 +191,8 @@ def test_write_poly_from_geojson_features(tmp_path):
     assert text.startswith("veneto\n")
     assert text.count("END\n") == 4  # three sections + the file terminator
     assert "!" in text.split("END")[1]  # second section is the inner ring
-    assert "   12.2 46.0\n" in text and "   13.1 46.1\n" in text
+    assert "   12.2 46.0\n" in text
+    assert "   13.1 46.1\n" in text
 
 
 def test_write_poly_rejects_non_polygons(tmp_path):
@@ -223,8 +226,10 @@ def test_clip_poly_runs_getid_and_export(veneto, osmium_bin, no_download, monkey
     admin_pbf = veneto.cache / "veneto" / "admin.osm.pbf"
     assert poly == veneto.cache / "veneto" / "clip.poly"
     assert poly.read_text().startswith("veneto\n")
-    assert calls[0][:3] == ["/usr/bin/osmium", "getid", "-r"] and "r43648" in calls[0]
-    assert calls[1][1:4] == ["export", str(admin_pbf), "-f"] and "geojsonseq" in calls[1]
+    assert calls[0][:3] == ["/usr/bin/osmium", "getid", "-r"]
+    assert "r43648" in calls[0]
+    assert calls[1][1:4] == ["export", str(admin_pbf), "-f"]
+    assert "geojsonseq" in calls[1]
     assert not admin_pbf.exists()  # intermediates removed
 
 
@@ -248,9 +253,11 @@ def test_region_pbf_uses_polygon_or_bbox(veneto, test_region, osmium_bin, no_dow
         *["/usr/bin/osmium", "extract", "--polygon", str(poly), "-s", "complete_ways"],
         *[str(src), "-o", str(tmp), "--overwrite"],
     ]
-    assert out.exists() and not tmp.exists()
+    assert out.exists()
+    assert not tmp.exists()
     out2 = extract.region_pbf(test_region)
-    assert calls[-1][2:4] == ["--bbox", "12.21,46.08,12.29,46.13"] and out2.name == "region.osm.pbf"
+    assert calls[-1][2:4] == ["--bbox", "12.21,46.08,12.29,46.13"]
+    assert out2.name == "region.osm.pbf"
 
 
 def test_region_hiking_pbf_uses_smart_strategy(cfg, tmp_path, osmium_bin, no_download, monkeypatch):
@@ -308,11 +315,11 @@ def test_failed_cuts_leave_neither_the_output_nor_a_partial_file(
     seed_geofabrik(test_region)
     fail_after_writing(monkeypatch)
     region_dir = test_region.cache / "test"
-    with pytest.raises(tools.ToolError):
+    with pytest.raises(tools.ToolError, match="interrupted"):
         extract.region_pbf(test_region)
     assert list(region_dir.iterdir()) == []
     region_dir.joinpath("region.osm.pbf").write_bytes(b"osm")
-    with pytest.raises(tools.ToolError):
+    with pytest.raises(tools.ToolError, match="interrupted"):
         extract.filtered_region_pbf(test_region, "roads", ["w/highway=primary"])
     assert sorted(p.name for p in region_dir.iterdir()) == ["region.osm.pbf"]
 
@@ -322,12 +329,13 @@ def test_failed_tags_filter_leaves_no_file_and_a_retry_runs_again(
 ):
     src = seed_geofabrik(veneto)
     fail_after_writing(monkeypatch)
-    with pytest.raises(tools.ToolError):
+    with pytest.raises(tools.ToolError, match="interrupted"):
         extract.hiking_pbf(veneto)
     assert [p.name for p in src.parent.iterdir()] == [src.name]
     calls = record_runs(monkeypatch)
     out = extract.hiking_pbf(veneto)
-    assert len(calls) == 1 and out.read_bytes() == b"osm"
+    assert len(calls) == 1
+    assert out.read_bytes() == b"osm"
     assert sorted(p.name for p in src.parent.iterdir()) == sorted([src.name, out.name])
 
 
@@ -341,7 +349,9 @@ def test_successful_cut_leaves_only_the_final_file(
     assert out.read_bytes() == b"osm"
 
 
-def test_osm_timestamp(osmium_bin, monkeypatch):
+def test_the_extract_timestamp_is_its_replication_header_or_none_when_blank(
+    osmium_bin, monkeypatch
+):
     def reply(stdout):
         return lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout, "")
 
@@ -382,7 +392,8 @@ def test_places_pbf_cuts_every_extract_by_the_box_and_merges_them(
     ]
     tmp = ctx.cache / "veneto" / "places-box.tmp.osm.pbf"
     assert calls[-1] == ["/usr/bin/osmium", "merge", *map(str, cuts), "-o", str(tmp), "--overwrite"]
-    assert out.exists() and not tmp.exists()
+    assert out.exists()
+    assert not tmp.exists()
     extract.places_pbf(ctx, peaks)
     assert len(calls) == 5  # everything reused
     ctx.force = True

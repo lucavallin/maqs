@@ -57,22 +57,19 @@ def stubs(ctx, hiking, monkeypatch):
     return stub_tippecanoe(monkeypatch, min_zoom=6, max_zoom=14)
 
 
-def test_outputs_and_expectations(ctx):
+def test_outputs_are_the_versioned_index_and_overlay_with_their_expectations(ctx):
     step = TrailsStep()
     sqlite, pmtiles = step.outputs(ctx)
-    assert (
-        sqlite == ctx.dist / "test" / "test-trails.v1.sqlite"
-        and pmtiles == ctx.dist / "test" / "test-trails.v1.pmtiles"
-    )
+    assert sqlite == ctx.dist / "test" / "test-trails.v1.sqlite"
+    assert pmtiles == ctx.dist / "test" / "test-trails.v1.pmtiles"
     e = step.expectation(ctx, sqlite)
-    assert (
-        isinstance(e, SqliteExpectation)
-        and e.layer == "trails"
-        and e.region == "test"
-        and e.row_ranges == {}
-    )
+    assert isinstance(e, SqliteExpectation)
+    assert e.layer == "trails"
+    assert e.region == "test"
+    assert e.row_ranges == {}
     e2 = step.expectation(ctx, pmtiles)
-    assert (e2.min_zoom, e2.max_zoom) == (6, 14) and e2.tile_types == frozenset({"mvt"})
+    assert (e2.min_zoom, e2.max_zoom) == (6, 14)
+    assert e2.tile_types == frozenset({"mvt"})
 
 
 def test_expectation_carries_the_region_row_range(ctx):
@@ -88,13 +85,11 @@ def test_build_writes_sqlite_overlay_and_anomalies(ctx, stubs):
     result = run_step(TrailsStep(), ctx)
     assert result.status == "built", result.error
     assert result.command == stubs["argv"]
-    assert (
-        stubs["argv"][:2] == ["/usr/bin/tippecanoe", "-o"]
-        and "-l" in stubs["argv"]
-        and "-Z6" in stubs["argv"]
-        and "-z14" in stubs["argv"]
-        and not any(a.startswith("-r") for a in stubs["argv"])  # trails keep tippecanoe's default
-    )
+    assert stubs["argv"][:2] == ["/usr/bin/tippecanoe", "-o"]
+    assert "-l" in stubs["argv"]
+    assert "-Z6" in stubs["argv"]
+    assert "-z14" in stubs["argv"]
+    assert not any(a.startswith("-r") for a in stubs["argv"])  # trails keep tippecanoe's default
     conn = open_readonly(ctx.out_dir / "test-trails.v1.sqlite")
     rows = conn.execute(
         "SELECT id, ref, name, difficulty, geometry_status, length_m, ascent_m, geometry "
@@ -104,7 +99,8 @@ def test_build_writes_sqlite_overlay_and_anomalies(ctx, stubs):
         ("501", 2, "ordered"),
         ("502", None, "incomplete"),
     ]
-    assert decode_polyline(rows[0][7])[0] == pytest.approx(P[1], abs=1e-6) and rows[0][5] > 1000
+    assert decode_polyline(rows[0][7])[0] == pytest.approx(P[1], abs=1e-6)
+    assert rows[0][5] > 1000
     assert rows[0][6] is None  # no terrain archive in this build
     assert conn.execute(
         "SELECT rowid FROM trails_fts WHERE trails_fts MATCH 'alta'"
@@ -113,11 +109,10 @@ def test_build_writes_sqlite_overlay_and_anomalies(ctx, stubs):
     kinds = {a.kind for a in result.anomalies}
     assert {"missing_member", "terrain_missing"} <= kinds
     assert [f["properties"]["ref"] for f in stubs["features"]] == ["501", "502"]
-    assert (
-        stubs["features"][0]["geometry"]["type"] == "LineString"
-        and stubs["features"][0]["properties"]["id"] == 1
-    )
-    assert result.outputs[0].rows == {"trails": 2} and result.outputs[1].tile_type == "mvt"
+    assert stubs["features"][0]["geometry"]["type"] == "LineString"
+    assert stubs["features"][0]["properties"]["id"] == 1
+    assert result.outputs[0].rows == {"trails": 2}
+    assert result.outputs[1].tile_type == "mvt"
 
 
 def test_build_computes_ascent_from_the_terrain_archive(ctx, stubs):
@@ -138,11 +133,22 @@ def test_build_computes_ascent_from_the_terrain_archive(ctx, stubs):
     ascent, descent = conn.execute(
         "SELECT ascent_m, descent_m FROM trails WHERE ref = '501'"
     ).fetchone()
-    assert (
-        ascent is not None and ascent > 0 and descent == 0.0
-    )  # the trail runs east, uphill on this tile
+    # the trail runs east, uphill on this tile
+    assert ascent is not None
+    assert ascent > 0
+    assert descent == 0.0
     kinds = {a.kind for a in result.anomalies}
     assert not kinds & {"terrain_missing", "terrain_gap", "terrain_no_coverage"}
+
+
+def test_each_rtree_box_is_its_trail_bbox_in_rtree_column_order(ctx, stubs):
+    result = run_step(TrailsStep(), ctx)
+    assert result.status == "built", result.error
+    conn = open_readonly(ctx.out_dir / "test-trails.v1.sqlite")
+    box = "SELECT min_lon, max_lon, min_lat, max_lat FROM {} WHERE id = 1"
+    stored = conn.execute(box.format("trails")).fetchone()
+    # the R*Tree keeps 32-bit floats, rounded outwards
+    assert conn.execute(box.format("trails_rtree")).fetchone() == pytest.approx(stored, abs=1e-4)
 
 
 def test_secondary_rows_point_at_their_winner(ctx, stubs):
@@ -239,7 +245,9 @@ def test_partial_coverage_keeps_values_and_records_a_gap(ctx, stubs, monkeypatch
     assert result.status == "built", result.error
     conn = open_readonly(ctx.out_dir / "test-trails.v1.sqlite")
     ascent, descent = conn.execute("SELECT ascent_m, descent_m FROM trails").fetchone()
-    assert ascent is not None and ascent > 0 and descent is not None
+    assert ascent is not None
+    assert ascent > 0
+    assert descent is not None
     gaps = [a for a in result.anomalies if a.kind == "terrain_gap"]
     assert [a.id for a in gaps] == ["relation/100"]
     assert "terrain_no_coverage" not in {a.kind for a in result.anomalies}
@@ -280,5 +288,54 @@ def test_unreadable_terrain_archive_leaves_columns_null_and_the_build_going(ctx,
         (None, None),
     ]
     unreadable = [a for a in result.anomalies if a.kind == "terrain_unreadable"]
-    assert len(unreadable) == 1 and unreadable[0].id == "test-terrain.v1.pmtiles"
+    assert len(unreadable) == 1
+    assert unreadable[0].id == "test-terrain.v1.pmtiles"
+    assert (ctx.out_dir / "test-trails.v1.pmtiles").exists()
+
+
+def test_a_trail_without_geometry_has_no_box_no_rtree_row_no_feature_and_no_ascent(
+    ctx, stubs, monkeypatch, tmp_path
+):
+    _terrain_archive(ctx)
+    _use_pbf(
+        monkeypatch,
+        tmp_path,
+        {1: P[1], 2: P[2], 3: P[3]},
+        {10: ([1, 2, 3], {"highway": "path"})},
+        {100: ([("w", 10, "")], _route("1")), 101: ([("w", 99, "")], _route("2"))},
+    )
+    result = run_step(TrailsStep(), ctx)
+    assert result.status == "built", result.error
+    conn = open_readonly(ctx.out_dir / "test-trails.v1.sqlite")
+    assert conn.execute(
+        "SELECT geometry, min_lon, min_lat, max_lon, max_lat, geometry_status, ascent_m "
+        "FROM trails WHERE id = 2"
+    ).fetchone() == ("", None, None, None, None, "incomplete", None)
+    assert conn.execute("SELECT id FROM trails_rtree").fetchall() == [(1,)]
+    assert [f["properties"]["id"] for f in stubs["features"]] == [1]
+    no_coverage = [a for a in result.anomalies if a.kind == "terrain_no_coverage"]
+    assert no_coverage == []
+
+
+def test_a_tile_that_cannot_be_read_nulls_ascent_from_that_trail_on(ctx, stubs):
+    ctx.out_dir.mkdir(parents=True)
+    write_pmtiles(
+        ctx.out_dir / "test-terrain.v1.pmtiles",
+        tile_type=4,
+        min_zoom=0,
+        max_zoom=12,
+        tile_compression=1,
+        tile=b"not an image",
+        tile_id=zxy_to_tile_id(12, 2187, 1455),
+    )  # the archive opens; the tile under both trails does not decode
+    result = run_step(TrailsStep(), ctx)
+    assert result.status == "built", result.error
+    conn = open_readonly(ctx.out_dir / "test-trails.v1.sqlite")
+    assert conn.execute("SELECT ascent_m, descent_m FROM trails ORDER BY id").fetchall() == [
+        (None, None),
+        (None, None),
+    ]
+    unreadable = [a for a in result.anomalies if a.kind == "terrain_unreadable"]
+    assert [a.id for a in unreadable] == ["test-terrain.v1.pmtiles"]  # once, not per trail
+    assert "terrain tile is not a readable image" in unreadable[0].message
     assert (ctx.out_dir / "test-trails.v1.pmtiles").exists()

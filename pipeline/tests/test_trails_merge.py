@@ -36,13 +36,13 @@ A_SHIFTED = [[(12.25, 46.1002), (12.27, 46.1002)]]  # 22 m north of A
 FAR = [[(12.25, 46.20), (12.27, 46.20)]]
 
 
-def test_normalise_ref():
+def test_a_ref_is_trimmed_and_upper_cased():
     assert normalise_ref(" 501 ") == "501"
     assert normalise_ref("cai 501") == "CAI 501"
     assert normalise_ref(None) is None
 
 
-def test_overlap_share():
+def test_a_line_22_m_away_overlaps_fully_and_a_distant_one_not_at_all():
     assert overlap_share(A_SHIFTED[0], A[0], overlap_m=50.0, step_m=25.0) == pytest.approx(1.0)
     assert overlap_share(FAR[0], A[0], overlap_m=50.0, step_m=25.0) == 0.0
 

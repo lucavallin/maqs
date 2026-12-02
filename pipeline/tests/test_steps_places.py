@@ -17,7 +17,7 @@ from tests.step_fixtures import stub_tags_filter, stub_tippecanoe
 
 
 @pytest.mark.parametrize(
-    "tags, kind",
+    ("tags", "kind"),
     [
         ({"natural": "peak", "name": "Col Visentin"}, "peak"),
         ({"natural": "peak"}, "peak"),  # unnamed peaks are kept
@@ -40,32 +40,41 @@ from tests.step_fixtures import stub_tags_filter, stub_tippecanoe
         ({"highway": "bus_stop"}, None),
     ],
 )
-def test_place_kind(tags, kind):
+def test_listed_kinds_are_kept_and_settlements_only_when_named(tags, kind):
     assert place_kind(tags) == kind
 
 
 @pytest.mark.parametrize(
-    "raw, expected",
+    ("raw", "expected"),
     [
         ("1763", (1763.0, None)),
         ("1763.5 m", (1763.5, None)),
         (" 1,763 ", (1763.0, None)),
         ("1,500 m", (1500.0, None)),
+        ("1,5", (1.5, None)),  # a decimal comma
         ("1763m", (1763.0, None)),
         (None, (None, None)),
         ("ca. 1700", (None, "unparsable ele 'ca. 1700'")),
         ("5000 ft", (None, "unparsable ele '5000 ft'")),
     ],
 )
-def test_parse_ele(raw, expected):
+def test_ele_is_read_in_metres_and_anything_else_is_reported(raw, expected):
     assert parse_ele(raw) == expected
 
 
-def test_rank_score():
-    assert rank_score("Q123", 1763.0) == 2763.0
-    assert rank_score(None, 1763.0) == 1763.0
-    assert rank_score("Q1", None) == 1000.0
-    assert rank_score(None, None) == 0.0
+@pytest.mark.parametrize(
+    ("wikidata", "ele", "expected"),
+    [
+        ("Q123", 1763.0, 2763.0),
+        (None, 1763.0, 1763.0),
+        ("Q1", None, 1000.0),
+        (None, None, 0.0),
+        ("", 100.0, 100.0),
+    ],
+    ids=["wikidata-and-ele", "ele-only", "wikidata-only", "neither", "empty-wikidata"],
+)
+def test_a_non_empty_wikidata_tag_counts_as_1000_m_of_elevation(wikidata, ele, expected):
+    assert rank_score(wikidata, ele) == expected
 
 
 def test_place_filters_cover_the_brief():
@@ -88,7 +97,10 @@ def write_places(tmp_path):
                 tags={
                     "natural": "peak",
                     "name": "Col Visentin",
+                    "name:it": "Col Visentin",
                     "name:de": "Visentin",
+                    "name:fur": "Cuel Visentin",
+                    "name:sl": "Visentin (sl)",
                     "ele": "1763",
                     "wikidata": "Q123",
                 },
@@ -121,7 +133,7 @@ def write_places(tmp_path):
     return path
 
 
-def test_read_places(tmp_path):
+def test_place_nodes_become_records_and_other_nodes_are_left_out(tmp_path):
     records = {r.osm_id: r for r in read_places(write_places(tmp_path))}
     assert set(records) == {1, 2, 4}
     peak = records[1]
@@ -134,7 +146,8 @@ def test_read_places(tmp_path):
         2763.0,
     )
     assert (records[2].kind, records[2].ele, records[2].rank_score) == ("pass", 1500.0, 1500.0)
-    assert records[4].ele is None and records[4].rank_score == 0.0
+    assert records[4].ele is None
+    assert records[4].rank_score == 0.0
     assert records[4].anomalies[0].kind == "ele"
     assert (peak.lon, peak.lat) == (12.25, 46.10)
 
@@ -150,7 +163,8 @@ def test_build_writes_sqlite_and_overlay(ctx, tmp_path, monkeypatch):
     assert result.status == "built", result.error
     assert filtered["expressions"] == list(PLACE_FILTERS)
     # every point kept at every zoom: no density-based dot dropping below z14
-    assert captured["argv"][-2] == "-r1" and captured["argv"][-1].endswith(".geojsonseq")
+    assert captured["argv"][-2] == "-r1"
+    assert captured["argv"][-1].endswith(".geojsonseq")
     assert result.command == captured["argv"]
     conn = open_readonly(ctx.out_dir / "test-places.v1.sqlite")
     rows = conn.execute(
@@ -166,6 +180,10 @@ def test_build_writes_sqlite_and_overlay(ctx, tmp_path, monkeypatch):
         "WHERE places_fts MATCH 'visentin'"
     ).fetchall()
     assert match == [(1,)]
+    names = conn.execute(
+        "SELECT osm_type, name_it, name_de, name_fur, name_sl FROM places WHERE osm_id = 1"
+    ).fetchone()
+    assert names == ("node", "Col Visentin", "Visentin", "Cuel Visentin", "Visentin (sl)")
     inside = conn.execute(
         "SELECT id FROM places_rtree "
         "WHERE min_lon <= 12.25 AND max_lon >= 12.25 AND min_lat <= 46.10 AND max_lat >= 46.10"
