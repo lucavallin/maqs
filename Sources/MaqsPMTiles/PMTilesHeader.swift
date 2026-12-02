@@ -1,34 +1,23 @@
 import Foundation
 
 /// The compressions this reader decodes; PMTiles codes 1 and 2.
-package enum PMTilesCompression: UInt8, Sendable {
+enum PMTilesCompression: UInt8, Sendable {
     case none = 1
     case gzip = 2
 }
 
 /// The fixed 127-byte PMTiles v3 header. Every section is checked to lie inside the file.
-package struct PMTilesHeader: Sendable, Equatable {
+package struct PMTilesHeader: Sendable {
     static let size = 127
     private static let magic = Array("PMTiles".utf8)
 
-    var rootOffset, rootLength, metadataOffset, metadataLength, leafOffset, leafLength, tileDataOffset, tileDataLength: UInt64
-    var addressedTiles: UInt64
-    var clustered: Bool
-    package var internalCompression, tileCompression: PMTilesCompression
-    package var tileType: UInt8
-    package var minZoom, maxZoom: Int
-    package var bounds: (west: Double, south: Double, east: Double, north: Double)
-
-    package static func == (lhs: PMTilesHeader, rhs: PMTilesHeader) -> Bool {
-        lhs.rootOffset == rhs.rootOffset && lhs.rootLength == rhs.rootLength
-            && lhs.metadataOffset == rhs.metadataOffset && lhs.metadataLength == rhs.metadataLength
-            && lhs.leafOffset == rhs.leafOffset && lhs.leafLength == rhs.leafLength
-            && lhs.tileDataOffset == rhs.tileDataOffset && lhs.tileDataLength == rhs.tileDataLength
-            && lhs.addressedTiles == rhs.addressedTiles && lhs.clustered == rhs.clustered
-            && lhs.internalCompression == rhs.internalCompression && lhs.tileCompression == rhs.tileCompression
-            && lhs.tileType == rhs.tileType && lhs.minZoom == rhs.minZoom && lhs.maxZoom == rhs.maxZoom
-            && lhs.bounds == rhs.bounds
-    }
+    let rootOffset, rootLength, metadataOffset, metadataLength, leafOffset, leafLength, tileDataOffset, tileDataLength: UInt64
+    let addressedTiles: UInt64
+    let clustered: Bool
+    let internalCompression, tileCompression: PMTilesCompression
+    package let tileType: UInt8
+    package let minZoom, maxZoom: Int
+    package let bounds: (west: Double, south: Double, east: Double, north: Double)
 
     /// Parses the first bytes of a file of `fileSize` bytes.
     static func parse(_ bytes: Data, fileSize: UInt64) throws(PMTilesReadError) -> PMTilesHeader {

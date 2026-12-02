@@ -14,11 +14,10 @@ public struct MaqsConfiguration: Sendable {
     /// A background `URLSession` identifier. Set it on iOS so downloads survive suspension;
     /// `nil` uses a foreground session (macOS, tests).
     public var backgroundSessionIdentifier: String?
-    // The two URL literals below are compile-time constants a test pins, and the only force unwraps in `Sources/`.
     /// Where the latest manifest is read from. Only this file is read through `latest`.
-    public var manifestURL = URL(string: "https://github.com/lucavallin/maqs/releases/latest/download/manifest.json")!
+    public var manifestURL = Self.literalURL("https://github.com/lucavallin/maqs/releases/latest/download/manifest.json")
     /// Where the online providers file is read from.
-    public var sourcesURL = URL(string: "https://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json")!
+    public var sourcesURL = Self.literalURL("https://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json")
     /// The storage root. `nil` means `Application Support/Maqs` in the app's container.
     public var storageDirectory: URL?
     /// How old a cached manifest may be before ``RefreshPolicy/ifStale`` fetches again.
@@ -37,4 +36,11 @@ public struct MaqsConfiguration: Sendable {
 
     /// The full `User-Agent` header value: the app's string followed by the package token.
     package var fullUserAgent: String { "\(userAgent) \(MaqsVersion.userAgentToken)" }
+
+    /// A default URL spelled in this file. A literal that is not a URL is a programming error, never input, and
+    /// `MaqsConfigurationTests` pins both defaults, so a typo traps in the tests before it ships.
+    private static func literalURL(_ literal: StaticString) -> URL {
+        guard let url = URL(string: literal.description) else { preconditionFailure("not a URL: \(literal)") }
+        return url
+    }
 }

@@ -14,6 +14,15 @@ import Testing
         #expect(configuration.catalogMaxAge == .seconds(86_400))
     }
 
+    @Test("the default URLs are the latest release's manifest and the sources file on main")
+    func defaultURLs() {
+        let configuration = MaqsConfiguration(layers: [], userAgent: "Test/1")
+        #expect(configuration.manifestURL.absoluteString
+                == "https://github.com/lucavallin/maqs/releases/latest/download/manifest.json")
+        #expect(configuration.sourcesURL.absoluteString
+                == "https://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json")
+    }
+
     @Test("the full User-Agent is the app string followed by the package token")
     func userAgent() {
         let configuration = MaqsConfiguration(layers: [], userAgent: "Test/1 (iOS)")

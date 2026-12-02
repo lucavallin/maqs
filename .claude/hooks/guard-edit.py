@@ -42,6 +42,9 @@ ALLOWED_IMPORTS = {
     "MaqsTerrain": {"MaqsPMTiles"},
     "MaqsUI": {"MaqsCore", "MaqsPMTiles"},
 }
+# System libraries a library target never imports. They need no Package.swift entry, so only this
+# check keeps them out: MaqsCore has no SQLite (CLAUDE.md, Stack and structure).
+DENIED_IMPORTS = {"MaqsCore": {"SQLite3"}}
 
 # These three patterns are written in the subset Python's re and GNU grep -E share, and swift.yml's
 # guards job uses the same strings; test_claude_hooks.py checks that the two copies stay equal.
@@ -162,12 +165,19 @@ def checks(rel: str, text: str, new_file: bool = False) -> list:
         if rel.startswith("Sources/MaqsUI/"):
             add("S05", BLOCK, count(r"^\s*public\b.*\bMLN[A-Z]", code),
                 "no public declaration names a MapLibre type (ADR 0017)")
+        if rel.startswith("Sources/MaqsPMTiles/"):
+            add("S19", BLOCK, count(r"^\s*(?:@\w+\s+)*(?:public|open)\s", code),
+                "MaqsPMTiles has no product: what MaqsTerrain and MaqsUI share is `package`, never public "
+                "or open (ADR 0017, .claude/rules/pmtiles-terrain.md)")
         module = rel.split("/")[1] if src and rel.count("/") >= 2 else ""
         if module in ALLOWED_IMPORTS:
             allowed = ALLOWED_IMPORTS[module] | {module}
-            add("S06", BLOCK, sum(1 for name in MAQS_IMPORT.findall(text) if name not in allowed),
-                f"{module} may import only {sorted(ALLOWED_IMPORTS[module]) or 'no Maqs module'}; a new edge "
-                "needs docs/architecture.md, Package.swift and an ADR, then ALLOWED_IMPORTS here")
+            denied = sorted(DENIED_IMPORTS.get(module, ()))
+            add("S06", BLOCK, sum(1 for name in MAQS_IMPORT.findall(text) if name not in allowed)
+                + sum(count(IMPORT_PREFIX + re.escape(name) + r"\b", text) for name in denied),
+                f"{module} may import only {sorted(ALLOWED_IMPORTS[module]) or 'no Maqs module'}"
+                + (f" and never {', '.join(denied)}" if denied else "")
+                + "; a new edge needs docs/architecture.md, Package.swift and an ADR, then ALLOWED_IMPORTS here")
         if client:
             add("S07", BLOCK, count(r"\btry!", code), "no try! outside tests (CLAUDE.md conventions)")
             add("S10", BLOCK, count(r"api\.github\.com", code),

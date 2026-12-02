@@ -38,7 +38,6 @@ package final class PMTilesArchive: Sendable {
         }
     }
 
-    package let url: URL
     package let header: PMTilesHeader
     /// The metadata's `tile_schema`, when present.
     package let tileSchema: String?
@@ -63,7 +62,6 @@ package final class PMTilesArchive: Sendable {
         let root = try Self.section(file, header: header, offset: header.rootOffset, length: header.rootLength,
                                     cap: Self.maxDirectoryBytes)
         let metadata = try Self.metadata(file, header: header)
-        self.url = url
         self.header = header
         self.file = file
         self.rootEntries = try Directory.decode(root)

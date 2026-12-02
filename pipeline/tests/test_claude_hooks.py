@@ -80,6 +80,19 @@ BLOCKED = [
         },
     ),
     (
+        "S06",
+        "Write",
+        "Sources/MaqsCore/Store.swift",
+        {"content": "import Foundation\ninternal import SQLite3\n"},
+    ),
+    ("S19", "Write", "Sources/MaqsPMTiles/P.swift", {"content": "public struct P {}\n"}),
+    (
+        "S19",
+        "Write",
+        "Sources/MaqsPMTiles/O.swift",
+        {"content": "@MainActor\nopen class O {}\n"},
+    ),
+    (
         "S07",
         "Edit",
         "Sources/MaqsCore/B.swift",
@@ -135,6 +148,18 @@ ALLOWED = [
         "Write",
         "Sources/MaqsUI/Map/MaqsMapView+Coordinator.swift",
         {"content": "import MapLibre\n"},
+    ),
+    (
+        "SQLite in MaqsData",
+        "Write",
+        "Sources/MaqsData/Store.swift",
+        {"content": "import Foundation\ninternal import SQLite3\n"},
+    ),
+    (
+        "package access and an open call in MaqsPMTiles",
+        "Write",
+        "Sources/MaqsPMTiles/P.swift",
+        {"content": "package struct P {\n    let fd = open(path, O_RDONLY)\n}\n"},
     ),
     (
         "an existing try! is left alone",
