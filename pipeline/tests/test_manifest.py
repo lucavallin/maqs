@@ -16,7 +16,7 @@ from maqs.manifest import (
     read_report,
     write_manifest,
 )
-from maqs.schemas import validate
+from maqs.schemas import SchemaError, validate
 from tests.manifest_fixtures import base_report, output, region_report, write_dist
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -338,6 +338,15 @@ def test_a_report_of_the_wrong_shape_is_a_manifest_error(tmp_path, malform):
     dist = write_dist(tmp_path / "dist", {"veneto": malform(region_report("veneto"))})
     with pytest.raises(ManifestError, match="^veneto: build-report.json: "):
         read_report(dist, "veneto")
+
+
+def test_the_assembled_manifest_is_checked_against_its_schema(cfg, tmp_path):
+    # read_report leaves an output's bytes to the manifest schema, checked before any write.
+    dist = write_dist(
+        tmp_path / "dist", _reports(veneto=_with_output(region_report("veneto"), bytes=0))
+    )
+    with pytest.raises(SchemaError, match="^/regions/1/layers/trails/0/bytes: "):
+        build_manifest(cfg, dist, "data-2026-11", now=NOW)
 
 
 def test_base_pack_with_a_non_basemap_output_fails(cfg, tmp_path):

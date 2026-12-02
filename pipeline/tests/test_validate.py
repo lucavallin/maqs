@@ -102,9 +102,20 @@ def test_internal_compression_failure_is_listed_with_others(tmp_path):
     data = bytearray(p.read_bytes())
     data[97] = 3  # internal compression byte -> brotli
     p.write_bytes(bytes(data))
-    with pytest.raises(ValidationError) as exc:
+    # validate's own message, not read_metadata's "unsupported internal compression brotli".
+    with pytest.raises(ValidationError, match=r"pmtiles: internal compression brotli") as exc:
         validate_output(p, BASEMAP)
-    assert "internal compression brotli" in str(exc.value) and "zoom range" in str(exc.value)
+    assert "zoom range" in str(exc.value)
+
+
+def test_metadata_that_fails_to_read_is_a_validation_error(tmp_path):
+    p = write_pmtiles(tmp_path / "b.pmtiles", max_zoom=14)
+    data = bytearray(p.read_bytes())
+    offset = int.from_bytes(data[24:32], "little")  # metadata offset
+    data[offset : offset + 2] = b"\0\0"  # gzip magic
+    p.write_bytes(bytes(data))
+    with pytest.raises(ValidationError, match="metadata is not valid gzip"):
+        validate_output(p, BASEMAP)
 
 
 def test_size_cap_boundary(tmp_path):

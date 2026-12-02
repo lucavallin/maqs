@@ -1,10 +1,13 @@
 import hashlib
 import http.client
 import io
+import re
+import socket
+from pathlib import Path
 
 import pytest
 
-from maqs.cache import TIMEOUT_S, FetchError, download, md5_of, parse_md5_sidecar
+from maqs.cache import TIMEOUT_S, USER_AGENT, FetchError, download, md5_of, parse_md5_sidecar
 
 
 class FakeResponse(io.BytesIO):
@@ -44,6 +47,19 @@ def test_download_streams_to_part_file_then_renames(tmp_path):
     assert dest.read_bytes() == b"payload" and not dest.with_suffix(".pbf.part").exists()
     assert seen["ua"] == "maqs-test/1"
     assert seen["timeout"] == TIMEOUT_S == 60
+
+
+def test_download_identifies_the_pipeline_by_default(tmp_path):
+    # fetch_extract calls download without user_agent, so this is what Geofabrik sees.
+    seen = {}
+
+    def opener(request, timeout=None):
+        seen["ua"] = request.get_header("User-agent")
+        return FakeResponse(b"payload")
+
+    download("https://example.test/x.pbf", tmp_path / "x.pbf", opener=opener)
+    assert seen["ua"] == USER_AGENT
+    assert re.fullmatch(r"maqs-pipeline/\S+ \(\+https://github\.com/lucavallin/maqs\)", seen["ua"])
 
 
 def test_download_failure_leaves_no_file(tmp_path):
@@ -106,3 +122,38 @@ def test_download_turns_http_errors_into_fetch_errors_and_leaves_no_file(tmp_pat
 def test_unit_tests_cannot_reach_the_network(tmp_path):
     with pytest.raises(RuntimeError, match="network disabled"):
         download("https://example.test/x.pbf", tmp_path / "x.pbf")
+
+
+# The guard tests below use a literal loopback address, so nothing is looked up and, should the
+# guard break, the connect goes nowhere but this machine.
+
+
+def test_unit_tests_cannot_connect_through_http_client():
+    conn = http.client.HTTPConnection("127.0.0.1", 9, timeout=1)
+    with pytest.raises(RuntimeError, match="network disabled"):
+        conn.request("GET", "/")
+
+
+@pytest.mark.parametrize("address", [pytest.param(("127.0.0.1", 9), id="network")])
+def test_a_unit_test_with_network_in_its_id_runs_guarded(address):
+    with socket.socket() as sock, pytest.raises(RuntimeError, match="network disabled"):
+        sock.connect_ex(address)
+
+
+def test_only_the_network_marker_skips_a_test_without_run_network(pytester):
+    # Runs this suite's hooks in an inner session: a node merely named `network` is a unit test.
+    pytester.makeconftest(Path(__file__).with_name("conftest.py").read_text(encoding="utf-8"))
+    pytester.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("n", [pytest.param(1, id="network")])
+        def test_unit(n):
+            pass
+
+        @pytest.mark.network
+        def test_live():
+            pass
+        """
+    )
+    pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=1, skipped=1)

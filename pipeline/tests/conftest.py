@@ -1,3 +1,4 @@
+import socket
 import urllib.request
 from pathlib import Path
 
@@ -5,6 +6,9 @@ import pytest
 
 from maqs.context import BuildContext
 from tests.step_fixtures import region_ctx
+
+# pytest's own plugin for running the hooks below in an inner session (test_cache.py).
+pytest_plugins = ["pytester"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -16,25 +20,37 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+def _is_live(node: pytest.Item) -> bool:
+    # The marker, not `"network" in node.keywords`: keywords also hold directory, module,
+    # function and parametrize-id names, so a unit test named `network` would be skipped.
+    return node.get_closest_marker("network") is not None
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if config.getoption("--run-network"):
         return
     skip = pytest.mark.skip(reason="needs --run-network")
     for item in items:
-        if "network" in item.keywords:
+        if _is_live(item):
             item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)
 def _no_network_in_unit_tests(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
-    """Unit tests never reach the network; only tests marked `network` may."""
-    if "network" in request.keywords:
+    """Unit tests never reach the network; only tests marked `network` may.
+
+    urlopen is the pipeline's one entry point; the socket patch also refuses http.client, a
+    library or a raw socket that a later change might add.
+    """
+    if _is_live(request.node):
         return
 
     def refuse(*args, **kwargs):
         raise RuntimeError("network disabled in unit tests")
 
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
 
 
 @pytest.fixture

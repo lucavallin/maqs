@@ -108,6 +108,24 @@ def test_missing_config_file_is_a_usage_error(tmp_path):
     assert result.exit_code == 2
 
 
+def test_without_config_the_cli_finds_regions_yaml_in_a_parent_of_the_cwd(tmp_path, monkeypatch):
+    # The release workflow runs every command from pipeline/ with no --config.
+    (tmp_path / "repo" / "config").mkdir(parents=True)
+    (tmp_path / "repo" / "config" / "regions.yaml").write_text(REAL.read_text())
+    (tmp_path / "repo" / "pipeline").mkdir()
+    monkeypatch.chdir(tmp_path / "repo" / "pipeline")
+    result = CliRunner().invoke(main, ["regions"])
+    assert result.exit_code == 0, result.output
+    assert "europe/italy/nord-est" in result.output
+
+
+def test_without_config_a_tree_without_regions_yaml_exits_1_and_asks_for_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(main, ["regions"])
+    assert result.exit_code == 1
+    assert "config/regions.yaml not found in" in result.output and "pass --config" in result.output
+
+
 def test_build_stops_on_tool_mismatch(monkeypatch, tmp_path):
     bad = [
         ToolStatus("versatiles", "5.0.0", "4.9.0", Path("/x"), False, "found 4.9.0, pinned 5.0.0")
@@ -344,6 +362,14 @@ def test_check_config_rejects_a_bad_sources_file(tmp_path):
     result = CliRunner().invoke(main, ["--config", str(cfg_dir / "regions.yaml"), "check-config"])
     assert result.exit_code == 2
     assert "sources.json: /layers/basemap/0/tiles" in result.output
+
+
+def test_check_config_rejects_a_bad_regions_file_with_a_message(tmp_path):
+    bad = tmp_path / "regions.yaml"
+    bad.write_text("regions: [\n")
+    result = CliRunner().invoke(main, ["--config", str(bad), "check-config"])
+    assert result.exit_code == 1
+    assert "invalid configuration:" in result.output and "invalid YAML" in result.output
 
 
 def test_check_config_validates_a_manifest(tmp_path):
@@ -611,6 +637,15 @@ def test_release_check_counts_entries_carried_from_earlier_releases(tmp_path):
     result = release_check(tmp_path, doc)
     assert result.exit_code == 0, result.output
     assert result.stdout.splitlines()[-1] == "carried 1 entries from earlier releases"
+
+
+def test_release_check_refuses_a_manifest_that_fails_the_schema(tmp_path):
+    doc = json.loads(json.dumps(MANIFEST))
+    write_assets(tmp_path / "dist", doc)
+    doc["regions"][0]["layers"]["trails"][0]["sha256"] = "Z" * 64
+    result = release_check(tmp_path, doc)
+    assert result.exit_code == 1
+    assert "/regions/0/layers/trails/0/sha256" in result.output
 
 
 def test_release_check_refuses_an_unreadable_previous(tmp_path):

@@ -45,7 +45,7 @@ The formats and formulas are in [`docs/data-format.md`](data-format.md); the con
 
 ### Tests
 
-`uv run pytest` runs without the external tools and without the network. An autouse fixture in `tests/conftest.py` makes `urllib.request.urlopen` raise in every test not marked `network`. OSM fixtures are written in code with pyosmium's `SimpleWriter` (`tests/osm_fixtures.py`): nodes, then ways, then relations, each by ascending id, the order osmium expects. The one `network` test (`tests/test_integration_network.py`, run with `--run-network`) builds the `test` region end to end against the live sources, into a temporary `dist` but with the repository-root `.cache/`, so the Geofabrik extract is downloaded once and reused. The `test` region has no `expect` block; the network test asserts its row counts instead.
+`uv run pytest` runs without the external tools and without the network. An autouse fixture in `tests/conftest.py` makes `urllib.request.urlopen` and every socket connect raise in every test not marked `network`, so `http.client` or a library cannot get past it either. It goes by the marker, not by name: a directory, module, function or parametrize id called `network` does not make a test live. OSM fixtures are written in code with pyosmium's `SimpleWriter` (`tests/osm_fixtures.py`): nodes, then ways, then relations, each by ascending id, the order osmium expects. The one `network` test (`tests/test_integration_network.py`, run with `--run-network`) builds the `test` region end to end against the live sources, into a temporary `dist` but with the repository-root `.cache/`, so the Geofabrik extract is downloaded once and reused. The `test` region has no `expect` block; the network test asserts its row counts instead.
 
 ### CI
 

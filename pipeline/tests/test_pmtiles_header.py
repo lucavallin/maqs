@@ -1,8 +1,16 @@
 import dataclasses
+import gzip
+from pathlib import Path
 
 import pytest
 
-from maqs.pmtiles_header import MAX_METADATA_BYTES, PMTilesError, read_header, read_metadata
+from maqs.pmtiles_header import (
+    MAX_METADATA_BYTES,
+    PMTilesError,
+    inflate_gzip,
+    read_header,
+    read_metadata,
+)
 from tests.helpers import write_pmtiles
 
 
@@ -34,6 +42,15 @@ def test_reads_webp_uncompressed(tmp_path):
 def test_rejects_bad_magic(tmp_path):
     p = tmp_path / "x.pmtiles"
     p.write_bytes(b"NOTPMTILES" + b"\x00" * 200)
+    with pytest.raises(PMTilesError, match="not a PMTiles v3 archive"):
+        read_header(p)
+
+
+def test_rejects_a_version_other_than_3(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles")
+    data = bytearray(p.read_bytes())
+    data[7] = 2  # version byte after the magic
+    p.write_bytes(bytes(data))
     with pytest.raises(PMTilesError, match="not a PMTiles v3 archive"):
         read_header(p)
 
@@ -70,6 +87,42 @@ def test_rejects_truncated_tile_data(tmp_path):
 def test_rejects_metadata_gzip_bomb(tmp_path):
     p = write_pmtiles(tmp_path / "a.pmtiles", metadata={"k": "a" * (MAX_METADATA_BYTES + 1)})
     with pytest.raises(PMTilesError, match="metadata exceeds"):
+        read_metadata(p, read_header(p))
+
+
+def test_inflate_gzip_rejects_a_stream_cut_before_its_end():
+    # zlib returns what it decoded without raising; only the missing end of stream tells.
+    with pytest.raises(PMTilesError, match="invalid gzip data"):
+        inflate_gzip(gzip.compress(b"x" * 100, mtime=0)[:-8], 1000)
+
+
+def _overwrite_metadata_start(path: Path, replacement: bytes) -> None:
+    data = bytearray(path.read_bytes())
+    offset = read_header(path).metadata_offset
+    data[offset : offset + len(replacement)] = replacement
+    path.write_bytes(bytes(data))
+
+
+def test_rejects_metadata_that_is_not_json(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", internal_compression=1, metadata={"a": 1})
+    _overwrite_metadata_start(p, b"x")
+    with pytest.raises(PMTilesError, match="metadata is not JSON"):
+        read_metadata(p, read_header(p))
+
+
+def test_rejects_metadata_that_is_not_valid_gzip(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", metadata={"a": 1})
+    _overwrite_metadata_start(p, b"\0\0")  # gzip magic
+    with pytest.raises(PMTilesError, match="metadata is not valid gzip"):
+        read_metadata(p, read_header(p))
+
+
+def test_rejects_metadata_under_an_unsupported_internal_compression(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles")
+    data = bytearray(p.read_bytes())
+    data[97] = 3  # brotli
+    p.write_bytes(bytes(data))
+    with pytest.raises(PMTilesError, match="unsupported internal compression brotli"):
         read_metadata(p, read_header(p))
 
 

@@ -136,7 +136,63 @@ def test_validate_sqlite_rejects_garbage_and_truncation(tmp_path):
     path = tmp_path / "test-trails.sqlite"
     write_sqlite(path, "trails", META, fill_one_trail)
     path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="malformed|not a database|integrity check failed"):
+        validate_output(path, expectation())
+
+
+def test_validate_sqlite_rejects_a_file_at_the_size_cap(tmp_path):
+    path = tmp_path / "test-trails.sqlite"
+    write_sqlite(path, "trails", META, fill_one_trail)
+    with pytest.raises(ValidationError, match="exceeds the size cap"):
+        validate_output(path, expectation(size_cap=path.stat().st_size))
+
+
+def test_validate_sqlite_rejects_a_file_labelled_for_another_region(tmp_path):
+    path = tmp_path / "test-trails.sqlite"
+    write_sqlite(path, "trails", META, fill_one_trail)
+    with pytest.raises(ValidationError, match="metadata region 'test', expected 'veneto'"):
+        validate_output(path, expectation(region="veneto"))
+
+
+@pytest.mark.parametrize(
+    "change, rows",
+    [
+        pytest.param("DELETE FROM metadata", 0, id="no row"),
+        pytest.param("INSERT INTO metadata SELECT * FROM metadata", 2, id="two rows"),
+    ],
+)
+def test_validate_sqlite_requires_exactly_one_metadata_row(tmp_path, change, rows):
+    path = tmp_path / "test-trails.sqlite"
+    write_sqlite(path, "trails", META, fill_one_trail)
+    conn = sqlite3.connect(path)
+    conn.execute(change)
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValidationError, match=f"metadata has {rows} rows, expected 1"):
+        validate_output(path, expectation())
+
+
+def test_validate_sqlite_says_when_the_schema_version_is_not_an_integer(tmp_path):
+    # The version comparison would reject 'v1' anyway; this pins the message that says why.
+    path = tmp_path / "test-trails.sqlite"
+    write_sqlite(path, "trails", META, fill_one_trail)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE metadata SET schema_version = 'v1'")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValidationError, match="metadata schema_version 'v1' is not an integer"):
+        validate_output(path, expectation())
+
+
+def test_validate_sqlite_rejects_a_file_that_fails_the_integrity_check(tmp_path):
+    # An R*Tree rowid map that disagrees with its nodes passes every other check.
+    path = tmp_path / "test-trails.sqlite"
+    write_sqlite(path, "trails", META, fill_one_trail)
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE trails_rtree_rowid SET nodeno = 99")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValidationError, match="integrity check failed"):
         validate_output(path, expectation())
 
 

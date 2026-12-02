@@ -3,6 +3,7 @@ import struct
 
 import pytest
 
+from maqs import pmtiles_reader
 from maqs.pmtiles_header import PMTilesError
 from maqs.pmtiles_reader import (
     Entry,
@@ -30,9 +31,9 @@ def test_zxy_to_tile_id_matches_the_spec_order(zxy, tile_id):
 
 
 def test_zxy_to_tile_id_rejects_out_of_range():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="out of range"):
         zxy_to_tile_id(1, 2, 0)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="out of range"):
         zxy_to_tile_id(32, 0, 0)
 
 
@@ -68,8 +69,25 @@ def test_read_directory_run_length_covers_a_range():
 
 
 def test_read_directory_rejects_truncated_data():
-    with pytest.raises(PMTilesError, match="directory"):
+    with pytest.raises(PMTilesError, match="directory claims"):
         read_directory(_varint(2) + _varint(5))
+
+
+def test_read_directory_rejects_a_varint_cut_off_by_the_end_of_the_data():
+    # One entry passes the count check; its offset varint has a continuation bit and no next byte.
+    with pytest.raises(PMTilesError, match="truncated directory varint"):
+        read_directory(_varint(1) + b"\x05\x01\x01\x80")
+
+
+def test_read_directory_rejects_a_varint_longer_than_ten_bytes():
+    with pytest.raises(PMTilesError, match="directory varint too long"):
+        read_directory(b"\x80" * 10 + b"\x01" + bytes(60))
+
+
+def test_an_empty_directory_finds_no_tile():
+    # The spec requires at least one entry, but the reference readers accept an empty one.
+    entries = read_directory(_varint(0))
+    assert entries == [] and find_entry(entries, 0) is None
 
 
 def test_read_directory_rejects_an_entry_count_larger_than_the_data():
@@ -99,15 +117,23 @@ def test_archive_returns_uncompressed_tile_as_is(tmp_path):
     assert PMTilesArchive(p).tile(12, 1, 1) == b"RIFF...."
 
 
-def _write_leaf_archive(tmp_path, root_leaf_offset_varint=1):
+def _write_leaf_archive(
+    tmp_path, root_leaf_offset_varint=1, leaf_run_length=1, root_leaf_length=None
+):
     tile_id = zxy_to_tile_id(12, 5, 6)
     tile = b"leaf-tile"
     leaf = gzip.compress(
-        _varint(1) + _varint(tile_id) + _varint(1) + _varint(len(tile)) + _varint(1), mtime=0
+        _varint(1) + _varint(tile_id) + _varint(leaf_run_length) + _varint(len(tile)) + _varint(1),
+        mtime=0,
     )
+    leaf_length = len(leaf) if root_leaf_length is None else root_leaf_length
     # root: one leaf pointer (run length 0) at leaf offset 0
     root = gzip.compress(
-        _varint(1) + _varint(0) + _varint(0) + _varint(len(leaf)) + _varint(root_leaf_offset_varint)
+        _varint(1)
+        + _varint(0)
+        + _varint(0)
+        + _varint(leaf_length)
+        + _varint(root_leaf_offset_varint)
     )
     meta = gzip.compress(b"{}", mtime=0)
     root_off = 127
@@ -187,6 +213,57 @@ def test_archive_rejects_unsupported_tile_compression(tmp_path):
     p.write_bytes(bytes(data))
     with pytest.raises(PMTilesError, match="unsupported tile compression"):
         PMTilesArchive(p).tile(0, 0, 0)
+
+
+def test_archive_rejects_a_leaf_entry_that_points_at_another_leaf(tmp_path):
+    p = _write_leaf_archive(tmp_path, leaf_run_length=0)
+    with pytest.raises(PMTilesError, match="nested leaf directories are not supported"):
+        PMTilesArchive(p).tile(12, 5, 6)
+
+
+def test_archive_rejects_a_zero_length_leaf_entry(tmp_path):
+    # The spec forbids length 0; the empty gzip section is a typed error, not a crash.
+    p = _write_leaf_archive(tmp_path, root_leaf_length=0)
+    with pytest.raises(PMTilesError, match="invalid gzip data"):
+        PMTilesArchive(p).tile(12, 5, 6)
+
+
+def test_a_zero_length_tile_entry_reads_empty_uncompressed_and_fails_under_gzip(tmp_path):
+    # The spec forbids length 0; either way the read neither crashes nor allocates unbounded.
+    p = write_pmtiles(tmp_path / "z.pmtiles", max_zoom=12, tile_compression=1, tile=b"", tile_id=0)
+    assert PMTilesArchive(p).tile(0, 0, 0) == b""
+    data = bytearray(p.read_bytes())
+    data[98] = 2  # declare gzip tile compression
+    p.write_bytes(bytes(data))
+    with pytest.raises(PMTilesError, match="invalid gzip data"):
+        PMTilesArchive(p).tile(0, 0, 0)
+
+
+def test_archive_rejects_unsupported_internal_compression(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=12)
+    data = bytearray(p.read_bytes())
+    data[97] = 3  # brotli
+    p.write_bytes(bytes(data))
+    with pytest.raises(PMTilesError, match="unsupported internal compression brotli"):
+        PMTilesArchive(p)
+
+
+# The cap tests use uncompressed sections so the cap's own message is what matches: under gzip,
+# inflate_gzip's limit would raise "exceeds" as well.
+
+
+def test_archive_refuses_a_tile_over_the_tile_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(pmtiles_reader, "MAX_TILE_BYTES", 1)
+    p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=12, tile_compression=1, tile_id=0)
+    with pytest.raises(PMTilesError, match="tile of 2 bytes exceeds 1"):
+        PMTilesArchive(p).tile(0, 0, 0)
+
+
+def test_archive_refuses_a_directory_over_the_directory_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(pmtiles_reader, "MAX_DIRECTORY_BYTES", 1)
+    p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=12, internal_compression=1)
+    with pytest.raises(PMTilesError, match="section of 5 bytes exceeds 1"):
+        PMTilesArchive(p)
 
 
 def test_read_directory_rejects_a_first_entry_with_offset_zero():
