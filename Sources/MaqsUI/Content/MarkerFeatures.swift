@@ -22,8 +22,8 @@ struct MarkerKey: Equatable {
 /// Builds the GeoJSON of the `maqs-markers` source.
 enum MarkerFeatures {
     /// One `Point` feature per marker with `maqs_id`, `maqs_image`, `maqs_label` (omitted without a label),
-    /// `maqs_hidden`, `maqs_selected`, `maqs_rank` (omitted for an unranked marker) and `maqs_a11y` (omitted without a
-    /// spoken label).
+    /// `maqs_hidden`, `maqs_selected`, `maqs_rank` (omitted for an unranked marker, and for a non-finite rank, which
+    /// counts as none) and `maqs_a11y` (omitted without a spoken label).
     ///
     /// `imageName` is the name of the variant to draw, selected or not; the caller picks it. Duplicate ids keep the
     /// last marker, a marker with a bad coordinate is skipped, and an unknown `selectedID` marks nothing.
@@ -40,7 +40,13 @@ enum MarkerFeatures {
                 "maqs_selected": marker.id == selectedID,
             ]
             if let label = marker.label { properties["maqs_label"] = label }
-            if let rank = marker.rank { properties["maqs_rank"] = rank }
+            if let rank = marker.rank {
+                if rank.isFinite {
+                    properties["maqs_rank"] = rank
+                } else {
+                    logger.debug("drew a marker with a non-finite rank as unranked")
+                }
+            }
             if let spoken = marker.accessibilityLabel { properties["maqs_a11y"] = spoken }
             return [
                 "type": "Feature",

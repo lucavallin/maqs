@@ -34,6 +34,21 @@ import Testing
         #expect(properties(list[1])["maqs_rank"] == nil)
     }
 
+    @Test(arguments: [Double.nan, .infinity, -.infinity])
+    func aNonFiniteRankIsUnranked(_ rank: Double) throws {
+        let list = try features(MarkerFeatures.geoJSON([key("bad", rank: rank), key("ok", rank: 3)], selectedID: nil))
+        try #require(list.map { properties($0)["maqs_id"] as? String } == ["bad", "ok"])
+        #expect(properties(list[0])["maqs_rank"] == nil)
+        #expect(properties(list[1])["maqs_rank"] as? Double == 3)
+    }
+
+    @Test func anUnwritableCollectionIsWrittenEmpty() throws {
+        let data = GeoJSONInput.featureCollection([["type": "Feature", "properties": ["n": Double.nan]]])
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["type"] as? String == "FeatureCollection")
+        #expect((object["features"] as? [Any])?.isEmpty == true)
+    }
+
     @Test func encodesPointsWithLongitudeFirstSelectionAndHiddenFlags() throws {
         let list = try features(MarkerFeatures.geoJSON([key("a", label: "Hut"), key("b", hidden: true)], selectedID: "a"))
         #expect(list.count == 2)

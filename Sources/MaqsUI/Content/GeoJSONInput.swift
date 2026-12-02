@@ -18,7 +18,13 @@ enum GeoJSONInput {
 
     static func featureCollection(_ features: [[String: Any]]) -> Data {
         let object: [String: Any] = ["type": "FeatureCollection", "features": features]
-        // Only strings, numbers and booleans go in, so serialisation cannot fail.
+        // JSONSerialization raises an Objective-C exception, which Swift cannot catch, on a non-finite number, so the
+        // builders put in only strings, booleans and finite numbers. This check is the backstop that turns a slip into
+        // an empty source instead of a crash; once it passes, writing does not throw.
+        guard JSONSerialization.isValidJSONObject(object) else {
+            logger.error("map content not written: a feature holds a value JSON cannot carry")
+            return Data(#"{"features":[],"type":"FeatureCollection"}"#.utf8)
+        }
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 }

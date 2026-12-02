@@ -18,7 +18,8 @@ public struct MapMarker: Identifiable, Sendable {
     public let isHidden: Bool
     /// How much the marker matters next to the other ranked ones. A ranked marker gives way: where ranked markers would
     /// overlap, the higher rank is drawn and the others are left out until there is room, and a label that does not
-    /// fit goes before its marker. An unranked marker, nil, is always drawn, as is the selected one.
+    /// fit goes before its marker. An unranked marker, nil, is always drawn, as is the selected one. A non-finite rank
+    /// (NaN or an infinity) counts as none.
     public let rank: Double?
     /// What VoiceOver says for the marker, when its label alone does not say enough (that a place is dimmed, say).
     /// Nil reads the label, else the id; an empty string leaves the marker out of VoiceOver, for one that only
@@ -33,7 +34,8 @@ public struct MapMarker: Identifiable, Sendable {
     ///   - content: What the marker shows.
     ///   - label: A text under the marker, if any.
     ///   - isHidden: Whether the marker is drawn muted.
-    ///   - rank: How much the marker matters, for markers that give way to one another; nil to always draw it.
+    ///   - rank: How much the marker matters, for markers that give way to one another; nil to always draw it. A
+    ///     non-finite rank counts as nil.
     ///   - accessibilityLabel: What VoiceOver says for it; nil reads the label, empty leaves it out.
     public init(
         id: String, coordinate: CLLocationCoordinate2D, content: MarkerContent = .dot, label: String? = nil,
