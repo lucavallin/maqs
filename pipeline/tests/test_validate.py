@@ -133,6 +133,14 @@ def test_lists_every_failure_at_once(tmp_path):
     assert "tile type webp" in str(exc.value) and "zoom range" in str(exc.value)
 
 
+def test_a_failed_check_is_a_value_error(tmp_path):
+    # Like the pipeline's other input errors (ConfigError, PMTilesError), it derives from
+    # ValueError, the builtin closest to "this file is not what it must be".
+    p = write_pmtiles(tmp_path / "b.pmtiles", max_zoom=12)
+    with pytest.raises(ValueError, match="zoom range 0-12, expected 0-14"):
+        validate_output(p, BASEMAP)
+
+
 def test_constants():
-    assert int(1.9 * 2**30) == validate.SIZE_CAP
+    # SIZE_CAP is tied to the manifest schema's bytes maximum in test_schemas.py.
     assert validate.BASE_PACK_CAP == 15_000_000

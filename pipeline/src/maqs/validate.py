@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from maqs.config import RowRange
-from maqs.pmtiles_header import PMTilesError, read_header, read_metadata
+from maqs.pmtiles_header import Header, PMTilesError, read_header, read_metadata
 from maqs.sqlite_out import SCHEMA_VERSION, open_readonly, table_names
 
 log = logging.getLogger("maqs.validate")
@@ -20,7 +20,7 @@ TEST_REGION_WARN = 5_000_000
 ALLOWED_COMPRESSION = {"none", "gzip"}
 
 
-class ValidationError(Exception):
+class ValidationError(ValueError):
     """One or more checks failed; the message lists all of them."""
 
 
@@ -82,31 +82,13 @@ def validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
     except PMTilesError as exc:
         extra = "; " + "; ".join(failures) if failures else ""
         raise ValidationError(f"{path.name}: {exc}{extra}") from exc
-    if header.tile_compression not in ALLOWED_COMPRESSION:
-        failures.append(
-            f"tile compression {header.tile_compression} (MapLibre reads gzip or none only)"
-        )
+    failures += _header_failures(header, expect)
     metadata: dict = {}
-    if header.internal_compression not in ALLOWED_COMPRESSION:
-        failures.append(f"internal compression {header.internal_compression}")
-    else:
+    if header.internal_compression in ALLOWED_COMPRESSION:
         try:
             metadata = read_metadata(path, header)
         except PMTilesError as exc:
             failures.append(str(exc))
-    if (header.min_zoom, header.max_zoom) != (expect.min_zoom, expect.max_zoom):
-        failures.append(
-            f"zoom range {header.min_zoom}-{header.max_zoom}, "
-            f"expected {expect.min_zoom}-{expect.max_zoom}"
-        )
-    if header.tile_type not in expect.tile_types:
-        failures.append(
-            f"tile type {header.tile_type}, expected one of {sorted(expect.tile_types)}"
-        )
-    if header.addressed_tiles == 0:
-        failures.append("zero tiles")
-    if not header.clustered:
-        failures.append("not clustered")
     if failures:
         raise ValidationError(f"{path.name}: " + "; ".join(failures))
     return OutputInfo(
@@ -123,6 +105,30 @@ def validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
         source=expect.source,
         metadata=metadata,
     )
+
+
+def _header_failures(header: Header, expect: Expectation) -> list[str]:
+    failures: list[str] = []
+    if header.tile_compression not in ALLOWED_COMPRESSION:
+        failures.append(
+            f"tile compression {header.tile_compression} (MapLibre reads gzip or none only)"
+        )
+    if header.internal_compression not in ALLOWED_COMPRESSION:
+        failures.append(f"internal compression {header.internal_compression}")
+    if (header.min_zoom, header.max_zoom) != (expect.min_zoom, expect.max_zoom):
+        failures.append(
+            f"zoom range {header.min_zoom}-{header.max_zoom}, "
+            f"expected {expect.min_zoom}-{expect.max_zoom}"
+        )
+    if header.tile_type not in expect.tile_types:
+        failures.append(
+            f"tile type {header.tile_type}, expected one of {sorted(expect.tile_types)}"
+        )
+    if header.addressed_tiles == 0:
+        failures.append("zero tiles")
+    if not header.clustered:
+        failures.append("not clustered")
+    return failures
 
 
 def validate_sqlite(path: Path, expect: SqliteExpectation) -> OutputInfo:
@@ -144,35 +150,9 @@ def validate_sqlite(path: Path, expect: SqliteExpectation) -> OutputInfo:
         missing = sorted(expect.tables - table_names(conn))
         if missing:
             raise ValidationError(f"{path.name}: missing tables: {', '.join(missing)}")
-        meta = conn.execute(
-            "SELECT schema_version, layer, region, osm_timestamp, attribution FROM metadata"
-        ).fetchall()
-        if len(meta) != 1:
-            failures.append(f"metadata has {len(meta)} rows, expected 1")
-            osm_timestamp, attribution = None, None
-        else:
-            schema_version, layer, region, osm_timestamp, attribution = meta[0]
-            if layer != expect.layer:
-                failures.append(f"metadata layer {layer!r}, expected {expect.layer!r}")
-            if region != expect.region:
-                failures.append(f"metadata region {region!r}, expected {expect.region!r}")
-            expected_version = SCHEMA_VERSION.get(expect.layer)
-            if not isinstance(schema_version, int):
-                failures.append(f"metadata schema_version {schema_version!r} is not an integer")
-            elif schema_version != expected_version:
-                failures.append(
-                    f"metadata schema_version {schema_version}, expected {expected_version}"
-                )
-        rows: dict[str, int] = {}
-        for table in expect.count_tables:
-            rows[table] = conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-            wanted = expect.row_ranges.get(table)
-            if wanted is not None and not (wanted.min <= rows[table] <= wanted.max):
-                failures.append(
-                    f"{table} has {rows[table]} rows, expected {wanted.min}..{wanted.max}"
-                )
-            elif rows[table] == 0:
-                log.warning("%s: %s has zero rows", path.name, table)
+        meta_failures, osm_timestamp, attribution = _check_metadata(conn, expect)
+        rows, row_failures = _count_rows(conn, expect, path.name)
+        failures += meta_failures + row_failures
     except sqlite3.DatabaseError as exc:
         raise ValidationError(f"{path.name}: {exc}") from exc
     finally:
@@ -194,6 +174,45 @@ def validate_sqlite(path: Path, expect: SqliteExpectation) -> OutputInfo:
         metadata={},
         rows=rows,
     )
+
+
+def _check_metadata(
+    conn: sqlite3.Connection, expect: SqliteExpectation
+) -> tuple[list[str], str | None, str | None]:
+    """The metadata row's failures, with its osm_timestamp and attribution for the report."""
+    meta = conn.execute(
+        "SELECT schema_version, layer, region, osm_timestamp, attribution FROM metadata"
+    ).fetchall()
+    if len(meta) != 1:
+        return [f"metadata has {len(meta)} rows, expected 1"], None, None
+    schema_version, layer, region, osm_timestamp, attribution = meta[0]
+    failures: list[str] = []
+    if layer != expect.layer:
+        failures.append(f"metadata layer {layer!r}, expected {expect.layer!r}")
+    if region != expect.region:
+        failures.append(f"metadata region {region!r}, expected {expect.region!r}")
+    expected_version = SCHEMA_VERSION.get(expect.layer)
+    if not isinstance(schema_version, int):
+        failures.append(f"metadata schema_version {schema_version!r} is not an integer")
+    elif schema_version != expected_version:
+        failures.append(f"metadata schema_version {schema_version}, expected {expected_version}")
+    return failures, osm_timestamp, attribution
+
+
+def _count_rows(
+    conn: sqlite3.Connection, expect: SqliteExpectation, name: str
+) -> tuple[dict[str, int], list[str]]:
+    """Each counted table's rows, and a failure for each count outside its expected range."""
+    rows: dict[str, int] = {}
+    failures: list[str] = []
+    for table in expect.count_tables:
+        rows[table] = conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+        wanted = expect.row_ranges.get(table)
+        if wanted is not None and not (wanted.min <= rows[table] <= wanted.max):
+            failures.append(f"{table} has {rows[table]} rows, expected {wanted.min}..{wanted.max}")
+        elif rows[table] == 0:
+            log.warning("%s: %s has zero rows", name, table)
+    return rows, failures
 
 
 def validate_output(path: Path, expect: Expectation | SqliteExpectation) -> OutputInfo:

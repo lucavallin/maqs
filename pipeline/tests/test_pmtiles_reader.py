@@ -118,14 +118,23 @@ def test_archive_returns_uncompressed_tile_as_is(tmp_path):
 
 
 def _write_leaf_archive(
-    tmp_path, root_leaf_offset_varint=1, leaf_run_length=1, root_leaf_length=None
+    tmp_path,
+    root_leaf_offset_varint=1,
+    leaf_run_length=1,
+    root_leaf_length=None,
+    leaf_directory=None,
 ):
     tile_id = zxy_to_tile_id(12, 5, 6)
     tile = b"leaf-tile"
-    leaf = gzip.compress(
-        _varint(1) + _varint(tile_id) + _varint(leaf_run_length) + _varint(len(tile)) + _varint(1),
-        mtime=0,
-    )
+    if leaf_directory is None:
+        leaf_directory = (
+            _varint(1)
+            + _varint(tile_id)
+            + _varint(leaf_run_length)
+            + _varint(len(tile))
+            + _varint(1)
+        )
+    leaf = gzip.compress(leaf_directory, mtime=0)
     leaf_length = len(leaf) if root_leaf_length is None else root_leaf_length
     # root: one leaf pointer (run length 0) at leaf offset 0
     root = gzip.compress(
@@ -270,3 +279,57 @@ def test_read_directory_rejects_a_first_entry_with_offset_zero():
     data = _varint(1) + _varint(0) + _varint(1) + _varint(5) + _varint(0)
     with pytest.raises(PMTilesError, match="negative tile offset"):
         read_directory(data)
+
+
+def _root_directory_with_too_many_entries(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=12, internal_compression=1)
+    data = bytearray(p.read_bytes())
+    data[127] = 0x7F  # the root's entry count: 127 entries cannot fit in its five bytes
+    p.write_bytes(bytes(data))
+    return p
+
+
+def _tile_that_is_not_gzip(tmp_path):
+    p = write_pmtiles(
+        tmp_path / "a.pmtiles", max_zoom=12, tile_compression=1, tile=b"not gzip", tile_id=0
+    )
+    data = bytearray(p.read_bytes())
+    data[98] = 2  # declare gzip tile compression
+    p.write_bytes(bytes(data))
+    return p
+
+
+@pytest.mark.parametrize(
+    "build, read, message",
+    [
+        pytest.param(
+            _root_directory_with_too_many_entries,
+            PMTilesArchive,
+            "directory claims 127 entries",
+            id="root-directory",
+        ),
+        pytest.param(
+            lambda tmp_path: _write_leaf_archive(tmp_path, leaf_directory=_varint(100)),
+            lambda p: PMTilesArchive(p).tile(12, 5, 6),
+            "directory claims 100 entries",
+            id="leaf-directory",
+        ),
+        pytest.param(
+            lambda tmp_path: _write_leaf_archive(tmp_path, root_leaf_length=0),
+            lambda p: PMTilesArchive(p).tile(12, 5, 6),
+            "invalid gzip data",
+            id="leaf-section-gzip",
+        ),
+        pytest.param(
+            _tile_that_is_not_gzip,
+            lambda p: PMTilesArchive(p).tile(0, 0, 0),
+            "invalid gzip data",
+            id="tile-gzip",
+        ),
+    ],
+)
+def test_an_error_from_a_corrupt_section_names_the_archive(tmp_path, build, read, message):
+    path = build(tmp_path)
+    with pytest.raises(PMTilesError, match=message) as exc:
+        read(path)
+    assert str(exc.value).startswith(f"{path}: ")

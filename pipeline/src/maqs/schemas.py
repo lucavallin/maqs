@@ -18,7 +18,6 @@ from jsonschema import Draft202012Validator, ValidationError
 from jsonschema.validators import extend
 
 SCHEMAS_DIR = Path(__file__).resolve().parents[3] / "config" / "schemas"
-SIZE_CAP_BYTES = 2_040_109_465  # 1.9 GiB, the same cap validate.py enforces per file
 
 
 class SchemaError(ValueError):

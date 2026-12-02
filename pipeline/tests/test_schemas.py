@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from maqs.schemas import SCHEMAS_DIR, SIZE_CAP_BYTES, SchemaError, load_schema, validate
+from maqs.schemas import SCHEMAS_DIR, SchemaError, load_schema, validate
+from maqs.validate import SIZE_CAP
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE_URL = "https://github.com/lucavallin/maqs/releases/download/data-2026-11"
@@ -304,6 +305,8 @@ def test_equal_min_and_max_zoom_is_accepted():
     validate(doc, "sources")
 
 
-def test_manifest_size_cap_matches_the_release_cap():
+def test_the_manifest_schema_caps_bytes_at_the_pipeline_size_cap():
+    # The pipeline's bound is exclusive (a file of SIZE_CAP bytes fails validate.py) and the
+    # schema's maximum inclusive, so the schema admits one byte more; validate.py runs first.
     entry = load_schema("manifest")["$defs"]["entry"]
-    assert entry["properties"]["bytes"]["maximum"] == SIZE_CAP_BYTES
+    assert entry["properties"]["bytes"]["maximum"] == SIZE_CAP

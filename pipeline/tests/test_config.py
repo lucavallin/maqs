@@ -272,11 +272,91 @@ def _region_with(line: str) -> str:
             "base pack id 'base' is reserved",
             id="pack-base",
         ),
+        pytest.param(
+            _region_with("osm: europe/italy/nord-est"),
+            "region 'a': osm must be a mapping with a geofabrik extract name, got 'europe/",
+            id="osm-string",
+        ),
+        pytest.param(
+            _region_with("osm: {}"),
+            "region 'a': osm must be a mapping with a geofabrik extract name",
+            id="osm-without-geofabrik",
+        ),
+        pytest.param(
+            _region_with("osm: { geofabrik: '' }"),
+            "region 'a': osm must be a mapping with a geofabrik extract name",
+            id="osm-geofabrik-empty",
+        ),
+        pytest.param(
+            _region_with("osm: { geofabrik: 5 }"),
+            "region 'a': osm must be a mapping with a geofabrik extract name",
+            id="osm-geofabrik-int",
+        ),
+        pytest.param(
+            _region_with("clip: [43648]"),
+            r"region 'a': clip must be a mapping, got \[43648\]",
+            id="clip-list",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: [] }"),
+            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            id="clip-admin-empty",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: 43648 }"),
+            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            id="clip-admin-int",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: ['43648'] }"),
+            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            id="clip-admin-string",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: [0] }"),
+            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            id="clip-admin-zero",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: [43648, -1] }"),
+            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            id="clip-admin-negative",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: [true] }"),
+            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            id="clip-admin-true",
+        ),
+        pytest.param(
+            MINIMAL.replace("{ it: A, en: A }", "{ it: , en: A }"),
+            "region 'a': name.it must be a non-empty string, got None",
+            id="name-null",
+        ),
+        pytest.param(
+            MINIMAL.replace("{ it: A, en: A }", "{ it: '', en: A }"),
+            "region 'a': name.it must be a non-empty string, got ''",
+            id="name-empty",
+        ),
+        pytest.param(
+            MINIMAL.replace("{ it: A, en: A }", "{ it: A, en: 5 }"),
+            "region 'a': name.en must be a non-empty string, got 5",
+            id="name-int",
+        ),
+        pytest.param(
+            MINIMAL.replace("{ it: A, en: A }", "{ it: [A], en: A }"),
+            r"region 'a': name.it must be a non-empty string, got \['A'\]",
+            id="name-list",
+        ),
     ],
 )
 def test_malformed_config_is_a_config_error(tmp_path, text, message):
     with pytest.raises(ConfigError, match=message):
         load_config(write(tmp_path, text))
+
+
+def test_a_clip_without_admin_relations_still_loads(tmp_path):
+    # `clip: {}` names no admin relations, so the data layers are cut by the bbox, as with no clip.
+    assert load_config(write(tmp_path, _region_with("clip: {}"))).region("a").clip == {}
 
 
 def test_invalid_yaml_names_the_file(tmp_path):

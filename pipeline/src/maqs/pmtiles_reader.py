@@ -110,11 +110,7 @@ class PMTilesArchive:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.header: Header = read_header(path)
-        self._root = read_directory(
-            self._section(
-                self.header.root_dir_offset, self.header.root_dir_length, MAX_DIRECTORY_BYTES
-            )
-        )
+        self._root = self._directory(self.header.root_dir_offset, self.header.root_dir_length)
 
     def _read(self, offset: int, length: int) -> bytes:
         with self.path.open("rb") as f:
@@ -130,10 +126,26 @@ class PMTilesArchive:
         raw = self._read(offset, length)
         compression = self.header.internal_compression
         if compression == "gzip":
-            return inflate_gzip(raw, cap)
+            return self._inflate(raw, cap)
         if compression == "none":
             return raw
         raise PMTilesError(f"{self.path}: unsupported internal compression {compression}")
+
+    def _directory(self, offset: int, length: int) -> list[Entry]:
+        """The directory section at `offset`. read_directory sees only bytes, so its errors gain
+        the archive's path here; the section's own errors carry it already."""
+        data = self._section(offset, length, MAX_DIRECTORY_BYTES)
+        try:
+            return read_directory(data)
+        except PMTilesError as exc:
+            raise PMTilesError(f"{self.path}: {exc}") from exc
+
+    def _inflate(self, raw: bytes, cap: int) -> bytes:
+        """inflate_gzip, its errors prefixed with the archive's path, which its bytes lack."""
+        try:
+            return inflate_gzip(raw, cap)
+        except PMTilesError as exc:
+            raise PMTilesError(f"{self.path}: {exc}") from exc
 
     def tile(self, z: int, x: int, y: int) -> bytes | None:
         """The decompressed tile, or None when the archive has no such tile."""
@@ -142,11 +154,7 @@ class PMTilesArchive:
         if entry is not None and entry.run_length == 0:
             if entry.offset + entry.length > self.header.leaf_dirs_length:
                 raise PMTilesError(f"{self.path}: leaf directory beyond the leaf section")
-            leaf = read_directory(
-                self._section(
-                    self.header.leaf_dirs_offset + entry.offset, entry.length, MAX_DIRECTORY_BYTES
-                )
-            )
+            leaf = self._directory(self.header.leaf_dirs_offset + entry.offset, entry.length)
             entry = find_entry(leaf, tile_id)
             if entry is not None and entry.run_length == 0:
                 raise PMTilesError(f"{self.path}: nested leaf directories are not supported")
@@ -161,7 +169,7 @@ class PMTilesArchive:
         raw = self._read(self.header.tile_data_offset + entry.offset, entry.length)
         compression = self.header.tile_compression
         if compression == "gzip":
-            return inflate_gzip(raw, MAX_TILE_BYTES)
+            return self._inflate(raw, MAX_TILE_BYTES)
         if compression == "none":
             return raw
         raise PMTilesError(f"{self.path}: unsupported tile compression {compression}")

@@ -249,12 +249,49 @@ def _parse_expect(raw: object, where: str) -> dict[str, RowRange]:
     return out
 
 
+def _parse_name(raw: object, where: str) -> dict[str, str]:
+    if not isinstance(raw, dict) or not {"it", "en"} <= set(raw):
+        raise ConfigError(f"{where}: name must have 'it' and 'en'")
+    # A null or a number is rejected, not coerced: str() would publish "None" as a display name.
+    for key, value in raw.items():
+        if not isinstance(value, str) or not value:
+            raise ConfigError(f"{where}: name.{key} must be a non-empty string, got {value!r}")
+    return raw
+
+
+def _parse_osm(raw: object, where: str) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    geofabrik = raw.get("geofabrik") if isinstance(raw, dict) else None
+    if not isinstance(raw, dict) or not isinstance(geofabrik, str) or not geofabrik:
+        raise ConfigError(
+            f"{where}: osm must be a mapping with a geofabrik extract name, got {raw!r}"
+        )
+    return raw
+
+
+def _parse_clip(raw: object, where: str) -> dict | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where}: clip must be a mapping, got {raw!r}")
+    # No admin key (`clip: {}`) cuts by the bbox, like no clip at all.
+    admin = raw.get("admin")
+    if admin is not None and (
+        not isinstance(admin, list) or not admin or not all(_is_int(i) and i > 0 for i in admin)
+    ):
+        raise ConfigError(
+            f"{where}: clip.admin must be a non-empty list of positive OSM relation ids, "
+            f"got {admin!r}"
+        )
+    return raw
+
+
 def _parse_region(raw: dict) -> Region:
     rid = _check_id("region", raw.get("id"))
     where = f"region '{rid}'"
-    name = raw.get("name")
-    if not isinstance(name, dict) or not {"it", "en"} <= set(name):
-        raise ConfigError(f"{where}: name must have 'it' and 'en'")
+    name = _parse_name(raw.get("name"), where)
+    osm = _parse_osm(raw.get("osm"), where)
     hd = raw.get("hd_max_zoom")
     if hd is not None and (not _is_int(hd) or hd < 13):
         raise ConfigError(f"{where}: hd_max_zoom must be an integer >= 13")
@@ -264,13 +301,13 @@ def _parse_region(raw: dict) -> Region:
     fixture = raw.get("fixture", False)
     if not isinstance(fixture, bool):
         raise ConfigError(f"{where}: fixture must be true or false, got {fixture!r}")
-    places_extent, places_neighbours = _parse_places(raw.get("places"), raw.get("osm"), where)
+    places_extent, places_neighbours = _parse_places(raw.get("places"), osm, where)
     return Region(
         id=rid,
-        name={k: str(v) for k, v in name.items()},
+        name=name,
         bbox=_parse_bbox(raw.get("bbox"), where),
-        osm=raw.get("osm"),
-        clip=raw.get("clip"),
+        osm=osm,
+        clip=_parse_clip(raw.get("clip"), where),
         fixture=fixture,
         hd_max_zoom=hd,
         bbox_border=border,
