@@ -1,0 +1,115 @@
+#if canImport(MapLibre)
+internal import MapLibre
+import UIKit
+
+extension MaqsMapView.Coordinator {
+    // MARK: Taps
+
+    @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        tap(at: recognizer.location(in: mapView))
+    }
+
+    // MARK: Markers for VoiceOver
+
+    /// One element per marker drawn in the view, labelled with its label: a button whose activation taps the map on
+    /// it, or text when the app handles no tap.
+    func markerAccessibilityElements() -> [Any] {
+        guard let style = mapView.style else { return [] }
+        let layers = Set(["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"].filter {
+            style.layer(withIdentifier: $0) != nil
+        })
+        guard !layers.isEmpty else { return [] }
+        let drawn = mapView.visibleFeatures(in: mapView.bounds, styleLayerIdentifiers: layers).compactMap {
+            feature -> DrawnMarker? in
+            guard let id = feature.attribute(forKey: "maqs_id") as? String else { return nil }
+            return DrawnMarker(
+                id: id, label: feature.attribute(forKey: "maqs_label") as? String,
+                spokenLabel: feature.attribute(forKey: "maqs_a11y") as? String,
+                isSelected: (feature.attribute(forKey: "maqs_selected") as? NSNumber)?.boolValue ?? false,
+                point: mapView.convert(feature.coordinate, toPointTo: mapView))
+        }
+        return MarkerAccessibility.items(drawn, in: mapView.bounds, isActionable: map?.onTap != nil).map { item in
+            let element = MarkerAccessibilityElement(accessibilityContainer: mapView)
+            element.accessibilityLabel = item.label
+            element.accessibilityIdentifier = item.id
+            let kind: UIAccessibilityTraits = item.isActionable ? .button : .staticText
+            element.accessibilityTraits = item.isSelected ? [kind, .selected] : kind
+            element.accessibilityFrameInContainerSpace = item.frame
+            if item.isActionable {
+                let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
+                element.onActivate = { [weak self] in self?.tap(at: point) }
+            }
+            return element
+        }
+    }
+
+    @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        longPress(at: recognizer.location(in: mapView))
+    }
+
+    /// Hands the app a long press at `point` of the map view, with what lies around it as for a tap.
+    func longPress(at point: CGPoint) {
+        guard let onLongPress = map?.onLongPress else { return }
+        onLongPress(MapTap(coordinate: mapView.convert(point, toCoordinateFrom: mapView), hits: hits(at: point)))
+    }
+
+    /// Hands the app a tap at `point` of the map view with what lies in the ``tapSide`` square around it.
+    func tap(at point: CGPoint) {
+        guard let onTap = map?.onTap else { return }
+        onTap(MapTap(coordinate: mapView.convert(point, toCoordinateFrom: mapView), hits: hits(at: point)))
+    }
+
+    /// Asks MapLibre once per ``TapRun``, from the top of the style down, so the hits are topmost first and each
+    /// knows its region. MapLibre returns a feature once per tile it lies in, so a hit is kept once.
+    private func hits(at point: CGPoint) -> [MapHit] {
+        guard let style = mapView.style else { return [] }
+        let rect = CGRect(x: point.x - Self.tapSide / 2, y: point.y - Self.tapSide / 2,
+                          width: Self.tapSide, height: Self.tapSide)
+        let layers = style.layers.reversed().compactMap { layer -> (layer: String, source: String)? in
+            guard let layer = layer as? MLNVectorStyleLayer, let source = layer.sourceIdentifier else { return nil }
+            return (layer.identifier, source)
+        }
+        var hits: [MapHit] = []
+        var seen: Set<MapHit> = []
+        for run in TapRuns.group(layers) {
+            for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: run.layers) {
+                guard let hit = run.target.hit(feature), seen.insert(hit).inserted else { continue }
+                hits.append(hit)
+            }
+        }
+        return hits
+    }
+
+    /// MapLibre's own single tap, on the map view itself, begins only over an annotation, here the user's location,
+    /// or while one is selected, and selects or deselects it. Alone, it and the map's tap compete, and a tap on the
+    /// location, or the next tap after it, may never reach `onTap`. So both recognize: MapLibre's selection shows
+    /// nothing, as the map gives no annotation a callout, and the app gets the tap with what lies under it. Taps
+    /// an app adds to other views are left to UIKit.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === tapRecognizer, let tap = other as? UITapGestureRecognizer,
+              tap.view === mapView else { return false }
+        return tap.numberOfTapsRequired == 1 && tap.numberOfTouchesRequired == 1
+    }
+}
+
+private extension TapTarget {
+    /// The hit for one of these features; `nil` for a feature without the id this kind needs.
+    func hit(_ feature: any MLNFeature) -> MapHit? {
+        switch self {
+        case .marker: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.marker)
+        case .line: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.line)
+        case .trail(let region): Self.featureID(feature).map { .trail(OverlayFeature(region: region, featureID: $0)) }
+        case .place(let region): Self.featureID(feature).map { .place(OverlayFeature(region: region, featureID: $0)) }
+        }
+    }
+
+    /// An overlay feature's `id` property, the row of its region's SQLite file. The tiles carry it as a property, not as
+    /// the vector tile feature id.
+    static func featureID(_ feature: any MLNFeature) -> Int64? {
+        (feature.attribute(forKey: "id") as? NSNumber)?.int64Value
+    }
+}
+#endif

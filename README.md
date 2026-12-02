@@ -518,7 +518,11 @@ MaqsUI/
 ├── Map/
 │   ├── MaqsMap.swift              # the map's model: style, lines, markers, overlays, camera, location, taps,
 │   │                              #   connectivity, credits; the first one in a process sets up the gateway
+│   ├── MaqsMap+Packs.swift        # reads the packs, their archive headers and the online sources; the offer
+│   ├── MaqsMap+Style.swift        # builds the light and dark styles off the main actor; credits, gateway set-up
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
+│   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
+│   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it

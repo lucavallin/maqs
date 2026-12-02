@@ -2,7 +2,6 @@
 import CoreLocation
 import Foundation
 import MaqsCore
-internal import MaqsPMTiles
 import SwiftUI
 import UIKit
 import os
@@ -135,7 +134,7 @@ struct MapStyles: Sendable, Equatable {
 
     /// The smallest catalog region under the map's centre that is not installed and not being installed, for the app
     /// to offer as a download; `nil` when an installed region covers the centre or no catalog region does.
-    public private(set) var uninstalledRegion: PackSummary?
+    public internal(set) var uninstalledRegion: PackSummary?
 
     /// Whether online tiles are paused because the provider answered 429. The map then draws what it has and asks
     /// again when the pause ends. It is read from the gateway every 5 s, so it can trail the pause by up to that.
@@ -146,54 +145,54 @@ struct MapStyles: Sendable, Equatable {
     /// overlays show. A layer drawn from
     /// the online source carries the source's `sources.json` credits, one an installed pack provides the manifest's,
     /// each with its page when the manifest names one. They follow every style the map builds and the catalog.
-    public private(set) var credits: [MapCredit] = []
+    public internal(set) var credits: [MapCredit] = []
 
     /// The last thing that went wrong: an app style that is not valid, or a style MapLibre failed to load. The map
     /// keeps drawing from the last style that built and still follows the packs. `nil` again once the app's style
     /// builds. The style is built off the main actor, so an invalid style is reported once its build ends, not when
     /// ``configuration`` is set.
-    public private(set) var lastError: MapError?
+    public internal(set) var lastError: MapError?
 
     // MARK: Read by the view and by tests
 
     /// The assembled styles for the current packs and configuration; `nil` until the packs have been read once.
-    private(set) var styles: MapStyles?
+    var styles: MapStyles?
     /// What the gateway routes: the installed regions and base packs.
-    private(set) var routingTable = InstalledContent.none.table
+    var routingTable = InstalledContent.none.table
     /// The gateway's counters as of its last read, every ``MapSeams/gatewayReadInterval``.
     private(set) var gatewayCounters = GatewayCounters()
     /// What ``credits`` comes from besides the manifest: the layers and sources of the latest style, set as its build
     /// starts once a style is published, and with the first style.
-    @ObservationIgnored private(set) var creditInputs: CreditInputs?
+    @ObservationIgnored var creditInputs: CreditInputs?
     /// The drawn layers that get no credit at all, each logged when it first has none.
-    @ObservationIgnored private(set) var uncreditedLayers: Set<Layer> = []
+    @ObservationIgnored var uncreditedLayers: Set<Layer> = []
     /// The coordinator of the view showing this map, which owns the MapLibre view.
     @ObservationIgnored private(set) weak var coordinator: MaqsMapView.Coordinator?
 
     // MARK: State
 
-    @ObservationIgnored private let maqs: Maqs
-    @ObservationIgnored private let seams: MapSeams
+    @ObservationIgnored let maqs: Maqs
+    @ObservationIgnored let seams: MapSeams
     /// The online sources and installed content of the last pack read; the style is rebuilt from these.
-    @ObservationIgnored private var sources: OnlineSources?
-    @ObservationIgnored private var installedPacks: [InstalledPack] = []
-    @ObservationIgnored private var content = InstalledContent.none
+    @ObservationIgnored var sources: OnlineSources?
+    @ObservationIgnored var installedPacks: [InstalledPack] = []
+    @ObservationIgnored var content = InstalledContent.none
     /// The catalog last seen: a region's box comes from it.
-    @ObservationIgnored private var catalogSeen: Catalog?
+    @ObservationIgnored var catalogSeen: Catalog?
     /// The base styles of the last published build that succeeded; the style is built from them while the app's is
     /// invalid.
-    @ObservationIgnored private var lastGoodBases: (light: Data, dark: Data)?
-    @ObservationIgnored private var packsRead = false
+    @ObservationIgnored var lastGoodBases: (light: Data, dark: Data)?
+    @ObservationIgnored var packsRead = false
     /// What the packs said last time, with transient states (queued, downloading, failed) folded together, so download
     /// progress does not read the packs again.
-    @ObservationIgnored private var packSnapshot: [PackID: InstalledPack?]?
-    @ObservationIgnored private var archiveInfos: [URL: ArchiveInfo] = [:]
-    @ObservationIgnored private var readGeneration = 0
-    @ObservationIgnored private var styleGeneration = 0
-    @ObservationIgnored private var gatewayKey: GatewayKey?
+    @ObservationIgnored var packSnapshot: [PackID: InstalledPack?]?
+    @ObservationIgnored var archiveInfos: [URL: ArchiveInfo] = [:]
+    @ObservationIgnored var readGeneration = 0
+    @ObservationIgnored var styleGeneration = 0
+    @ObservationIgnored var gatewayKey: GatewayKey?
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var connectivityTask: Task<Void, Never>?
-    @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored var readTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// A camera request made before a view could apply it: none showed the map yet, or it had no size.
     @ObservationIgnored private var pendingCamera: CameraRequest?
@@ -205,7 +204,7 @@ struct MapStyles: Sendable, Equatable {
     }
 
     /// What `GatewayState.configure` was last given, to configure it again only when something changed.
-    private struct GatewayKey: Equatable {
+    struct GatewayKey: Equatable {
         var templates: TileTemplates
         var onlineAllowed: Bool
     }
@@ -276,240 +275,6 @@ struct MapStyles: Sendable, Equatable {
             observing = true
             observePacks()
         }
-    }
-
-    // MARK: Packs
-
-    /// Reads the packs and the catalog, and arms an observation that calls this again after their next change.
-    private func observePacks() {
-        let state = maqs.state
-        let (packs, catalog) = withObservationTracking {
-            (state.packs, state.catalog)
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.observePacks() }
-        }
-        updateOffer(catalog: catalog, packs: packs)
-        let catalogChanged = catalog != catalogSeen
-        catalogSeen = catalog
-        let snapshot = packs.mapValues { state -> InstalledPack? in
-            if case .installed(let pack) = state { return pack }
-            return nil
-        }
-        if snapshot != packSnapshot {
-            packSnapshot = snapshot
-            readPacks(packs.keys.sorted { Self.describe($0) < Self.describe($1) })
-        } else if catalogChanged && packsRead {
-            refreshContent()
-        }
-        if catalogChanged { updateCredits() }
-    }
-
-    /// Reads every pack's installed files (a pack being updated keeps its old files until the update ends), the headers
-    /// of archives not read before, and the online sources; a newer read supersedes this one.
-    private func readPacks(_ ids: [PackID]) {
-        readGeneration += 1
-        let generation = readGeneration
-        let maqs = maqs
-        let known = archiveInfos
-        readTask = Task { [weak self] in
-            let interval = signposter.beginInterval("pack read", id: signposter.makeSignpostID(), "\(ids.count) packs")
-            let sources = await maqs.onlineSources
-            var packs: [InstalledPack] = []
-            for id in ids {
-                if let pack = await maqs.installedPack(id) { packs.append(pack) }
-            }
-            let infos = await Self.readArchives(MapInputs.tileArchives(of: packs).filter { known[$0] == nil })
-            signposter.endInterval("pack read", interval, "\(packs.count) installed, \(infos.count) archive headers read")
-            guard let self, self.readGeneration == generation else { return }
-            self.packsChanged(packs, sources: sources, infos: infos)
-        }
-    }
-
-    private func packsChanged(_ packs: [InstalledPack], sources: OnlineSources?, infos: [URL: ArchiveInfo]) {
-        let listed = Set(MapInputs.tileArchives(of: packs))
-        archiveInfos = archiveInfos.merging(infos) { _, new in new }.filter { listed.contains($0.key) }
-        let firstRead = !packsRead
-        let rebuild = firstRead || sources != self.sources
-        installedPacks = packs
-        self.sources = sources
-        packsRead = true
-        refreshContent(rebuild: rebuild, logPacks: firstRead)
-    }
-
-    /// Works out the installed content from the last packs read and the current catalog, and rebuilds the style when
-    /// it changed or `rebuild` asks for it. The pack ids are logged when the content changed, and on the first read
-    /// (`logPacks`) even when nothing is installed.
-    private func refreshContent(rebuild: Bool = false, logPacks: Bool = false) {
-        let content = MapInputs.content(packs: installedPacks, layers: maqs.configuration.layers,
-                                        catalog: maqs.state.catalog, archives: archiveInfos)
-        guard rebuild || content != self.content else { return }
-        if content != self.content || logPacks {
-            let ids = installedPacks.map { Self.describe($0.id) }.joined(separator: ", ")
-            logger.info("map packs: \(ids.isEmpty ? "none" : ids, privacy: .public)")
-        }
-        self.content = content
-        if routingTable != content.table { routingTable = content.table }
-        rebuildStyles()
-    }
-
-    /// The header of each archive, read off the main actor. An archive that cannot be opened is logged and left out:
-    /// its region then answers that layer empty.
-    @concurrent private nonisolated static func readArchives(_ urls: [URL]) async -> [URL: ArchiveInfo] {
-        var infos: [URL: ArchiveInfo] = [:]
-        for url in urls {
-            do {
-                let header = try PMTilesArchive(url: url).header
-                infos[url] = ArchiveInfo(
-                    minZoom: header.minZoom, maxZoom: header.maxZoom,
-                    bounds: BoundingBox(minLon: header.bounds.west, minLat: header.bounds.south,
-                                        maxLon: header.bounds.east, maxLat: header.bounds.north))
-            } catch {
-                logger.error("map archive \(url.lastPathComponent, privacy: .public) cannot be read (\(String(describing: error), privacy: .public)): its tiles are answered empty")
-            }
-        }
-        return infos
-    }
-
-    private func updateOffer(catalog: Catalog?, packs: [PackID: PackState]) {
-        let offer = RegionOffer.region(at: camera.center, catalog: catalog, packs: packs)
-        if offer != uninstalledRegion { uninstalledRegion = offer }
-    }
-
-    // MARK: Style
-
-    /// What one style build gave: the styles and the bases they came from, or why the bases did not build and the
-    /// styles built from the last good bases instead, `nil` when there are none or those failed too.
-    private enum StyleBuild: Sendable {
-        case built(MapStyles, bases: (light: Data, dark: Data))
-        case failed(MapError, fallback: MapStyles?)
-    }
-
-    /// Hands the gateway the table and the templates, then has the light and dark styles assembled off the main actor
-    /// and publishes them, unless a newer rebuild started meanwhile. The gateway's templates come only from what the
-    /// whole `Maqs` says (the online sources and the configured layers), never from one map's hillshade switch, and the
-    /// gateway keeps claiming every template set it had before: no tile URL a style of this process names reaches the
-    /// network unclaimed, whatever another map or a change of sources did.
-    private func rebuildStyles() {
-        guard packsRead else { return }
-        GatewayState.shared.setTable(content.table)
-        let templates = MapInputs.templates(sources: sources, layers: maqs.configuration.layers,
-                                            showsHillshade: configuration.showsHillshade)
-        configureGateway(templates)
-        let creditInputs = MapInputs.creditInputs(templates: templates, content: content, overlays: overlays)
-        // Once a style is published every build publishes one, the app's or the last good base's, so the credits
-        // follow the change at once; the first style's come with it.
-        if styles != nil { publishCredits(creditInputs) }
-        styleGeneration += 1
-        let generation = styleGeneration
-        let style = configuration.style
-        let lastGoodBases = lastGoodBases
-        let light = styleInputs(templates, dark: false)
-        let dark = styleInputs(templates, dark: true)
-        Task { [weak self] in
-            let build = await Self.buildStyles(style, lastGoodBases: lastGoodBases, light: light, dark: dark)
-            guard let self, self.styleGeneration == generation else { return }
-            self.publish(build, creditInputs)
-        }
-    }
-
-    /// Publishes, together, what a build that no newer rebuild superseded gave: its styles, ``lastError``, the bases to
-    /// fall back on and the credits of the inputs it was built from.
-    private func publish(_ build: StyleBuild, _ creditInputs: CreditInputs) {
-        let built: MapStyles?
-        switch build {
-        case .built(let styles, let bases):
-            lastGoodBases = bases
-            lastError = nil
-            built = styles
-        case .failed(let error, let fallback):
-            lastError = error
-            built = fallback
-        }
-        guard let built else { return }
-        if built != styles { styles = built }
-        publishCredits(creditInputs)
-    }
-
-    private func publishCredits(_ inputs: CreditInputs) {
-        creditInputs = inputs
-        updateCredits()
-    }
-
-    /// Works out ``credits`` for the published style with the catalog's manifest entries. A drawn layer that gets no
-    /// credit at all is logged when it first has none, and the credits known are published all the same.
-    private func updateCredits() {
-        guard let inputs = creditInputs else { return }
-        let manifest = maqs.state.catalog?.attribution ?? []
-        let uncredited = Credits.uncredited(drawn: inputs.drawn, online: inputs.online, manifest: manifest,
-                                            installed: inputs.installed)
-        for layer in uncredited where !uncreditedLayers.contains(layer) {
-            logger.error("no credit for the drawn \(layer.rawValue, privacy: .public) layer")
-        }
-        uncreditedLayers = Set(uncredited)
-        let credits = Credits.credits(drawn: inputs.drawn, online: inputs.online, manifest: manifest,
-                                      installed: inputs.installed)
-        if credits != self.credits { self.credits = credits }
-    }
-
-    /// What the assembler needs for one scheme besides the base, resolved here because the accent is resolved through
-    /// UIKit on the main actor.
-    private func styleInputs(_ templates: MapTemplates, dark: Bool) -> StyleInputs {
-        StyleInputs(
-            basemap: templates.basemap, terrain: templates.terrain, landcover: templates.landcover,
-            glyphs: BundledAssets.glyphsTemplate,
-            sprite: BundledAssets.spriteURL, labelLanguage: configuration.labelLanguage ?? Self.deviceLanguage,
-            pointsOfInterest: configuration.pointsOfInterest, overlays: content.overlays,
-            visiblePlaceKinds: overlays.places, showsTrails: overlays.trails,
-            content: ContentStyle(dark: dark, accentHex: Self.hex(accentColor(dark: dark))))
-    }
-
-    /// The light and dark styles of `style`, read and assembled off the main actor: the two ~220 KB bundled styles
-    /// take milliseconds to parse and write again. When they do not build, the packs are still followed, from the last
-    /// base styles that built: a removed pack's overlay must not stay in the style pointing at a deleted file.
-    @concurrent private nonisolated static func buildStyles(
-        _ style: MapStyle, lastGoodBases: (light: Data, dark: Data)?, light: StyleInputs, dark: StyleInputs
-    ) async -> StyleBuild {
-        let interval = signposter.beginInterval("style assembly", id: signposter.makeSignpostID(),
-                                                "\(light.overlays.count) overlays")
-        defer { signposter.endInterval("style assembly", interval) }
-        do {
-            let bases = try baseStyles(style)
-            return .built(try assemble(bases, light: light, dark: dark), bases: bases)
-        } catch {
-            logger.error("map style not built: \(String(describing: error), privacy: .public)")
-            guard let lastGoodBases else { return .failed(error, fallback: nil) }
-            do {
-                return .failed(error, fallback: try assemble(lastGoodBases, light: light, dark: dark))
-            } catch let fallbackError {
-                logger.error("map style not built from the last good base: \(String(describing: fallbackError), privacy: .public)")
-                return .failed(error, fallback: nil)
-            }
-        }
-    }
-
-    /// The light and dark base styles `style` names.
-    private nonisolated static func baseStyles(_ style: MapStyle) throws(MapError) -> (light: Data, dark: Data) {
-        switch style {
-        case .default: (try BundledAssets.defaultStyle(dark: false), try BundledAssets.defaultStyle(dark: true))
-        case .custom(let light, let dark): (light, dark ?? light)
-        }
-    }
-
-    private nonisolated static func assemble(
-        _ bases: (light: Data, dark: Data), light: StyleInputs, dark: StyleInputs
-    ) throws(MapError) -> MapStyles {
-        MapStyles(light: try StyleAssembler.assemble(bases.light, light),
-                  dark: try StyleAssembler.assemble(bases.dark, dark))
-    }
-
-    private func configureGateway(_ templates: MapTemplates) {
-        let key = GatewayKey(templates: templates.gateway, onlineAllowed: templates.onlineAllowed)
-        guard key != gatewayKey else { return }
-        gatewayKey = key
-        GatewayState.shared.configure(GatewayConfiguration(
-            templates: key.templates, onlineAllowed: key.onlineAllowed, userAgent: maqs.configuration.fullUserAgent,
-            sessionConfiguration: seams.gatewaySession))
-        logger.info("map tile gateway configured: online \(key.onlineAllowed ? "allowed" : "off", privacy: .public), terrain \(key.templates.terrain == nil ? "off" : "on", privacy: .public), land cover \(key.templates.landcover == nil ? "off" : "on", privacy: .public)")
     }
 
     // MARK: Camera actions
@@ -652,27 +417,6 @@ struct MapStyles: Sendable, Equatable {
             logger.info("map tiles in the last minute: local \(local, privacy: .public), empty \(empty, privacy: .public), online \(online, privacy: .public), base \(base, privacy: .public), failed \(failed, privacy: .public), stale template \(passed, privacy: .public)")
         }
         return now
-    }
-
-    // MARK: Helpers
-
-    private static var deviceLanguage: String? {
-        Locale.current.language.languageCode?.identifier
-    }
-
-    /// A resolved colour as `#RRGGBB`.
-    private static func hex(_ color: UIColor) -> String {
-        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        let bytes = [red, green, blue].map { Int((min(max($0, 0), 1) * 255).rounded()) }
-        return String(format: "#%02X%02X%02X", bytes[0], bytes[1], bytes[2])
-    }
-
-    private static func describe(_ pack: PackID) -> String {
-        switch pack {
-        case .region(let id): id
-        case .base(let id): "base \(id)"
-        }
     }
 }
 #endif
