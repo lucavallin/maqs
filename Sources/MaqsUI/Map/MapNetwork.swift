@@ -26,7 +26,9 @@ import MapLibre
         } else if let bytes = ambientCacheBytes {
             MLNOfflineStorage.shared.setMaximumAmbientCacheSize(UInt(bytes)) { error in
                 if let error {
-                    logger.error("map tile cache size not set: \(error.localizedDescription, privacy: .public)")
+                    // The message may name the cache database's path, so only the domain and code are public.
+                    let nsError = error as NSError
+                    logger.error("map tile cache size not set: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public): \(nsError.localizedDescription, privacy: .private)")
                 }
             }
         }

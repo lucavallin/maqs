@@ -433,7 +433,8 @@ final class GatewayState: Sendable {
     // MARK: The pause
 
     private func rateLimited(_ tile: TileRequest) {
-        logger.error("map tile \(Self.describe(tile), privacy: .private): status 429")
+        // Per tile, so debug (memory only); the pause it starts is logged as a notice below.
+        logger.debug("map tile \(Self.describe(tile), privacy: .private): status 429")
         let seconds: Int64? = state.withLock { state in
             state.report(.rateLimited)
             // A 429 during a pause answers a request sent before it began: the same burst, ignored.

@@ -545,7 +545,9 @@ struct MapStyles: Equatable {
     }
 
     func styleDidFail(_ error: any Error) {
-        logger.error("map style failed to load: \(error.localizedDescription, privacy: .public)")
+        // MapLibre's message may name a file path or URL, so only its domain and code are public.
+        let nsError = error as NSError
+        logger.error("map style failed to load: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public): \(nsError.localizedDescription, privacy: .private)")
         lastError = .styleFailedToLoad
     }
 

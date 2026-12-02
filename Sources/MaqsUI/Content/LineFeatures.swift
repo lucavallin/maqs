@@ -12,7 +12,7 @@ enum LineFeatures {
             let runs = line.segments.compactMap { run -> [[Double]]? in
                 let valid = run.filter(GeoJSONInput.isValid)
                 if valid.count != run.count {
-                    logger.debug("dropped \(run.count - valid.count) bad points from a line")
+                    logger.debug("dropped \(run.count - valid.count, privacy: .public) bad points from a line")
                 }
                 return valid.count >= 2 ? valid.map { [$0.longitude, $0.latitude] } : nil
             }
