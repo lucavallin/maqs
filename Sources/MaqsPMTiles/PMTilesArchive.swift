@@ -55,10 +55,11 @@ package final class PMTilesArchive: Sendable {
         let descriptor = open(url.path(percentEncoded: false), O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw .unreadableFile }
         let file = OpenFile(descriptor: descriptor)
-        var status = stat()
-        guard fstat(descriptor, &status) == 0, status.st_size >= 0 else { throw .unreadableFile }
-        let headerBytes = try Self.read(file, offset: 0, length: min(Int(status.st_size), PMTilesHeader.size), allowShort: true)
-        let header = try PMTilesHeader.parse(headerBytes, fileSize: UInt64(status.st_size))
+        // lseek, not fstat, which is on Apple's required-reason list; every read is a pread, so the moved offset is unused.
+        let end = lseek(descriptor, 0, SEEK_END)
+        guard end >= 0 else { throw .unreadableFile }
+        let headerBytes = try Self.read(file, offset: 0, length: min(Int(end), PMTilesHeader.size), allowShort: true)
+        let header = try PMTilesHeader.parse(headerBytes, fileSize: UInt64(end))
         let root = try Self.section(file, header: header, offset: header.rootOffset, length: header.rootLength,
                                     cap: Self.maxDirectoryBytes)
         let metadata = try Self.metadata(file, header: header)

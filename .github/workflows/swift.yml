@@ -65,6 +65,15 @@ jobs:
           if git ls-files | grep -E '(ViewModel|VM)\.swift$'; then
             echo 'a Swift file named like a ViewModel' >&2; exit 1
           fi
+      - name: No required-reason API in the package's sources
+        run: |
+          # A call on Apple's required-reason list must be declared in a PrivacyInfo.xcprivacy of the target that makes
+          # it, or App Store Connect refuses the app that links it; no Maqs target ships one. MaqsPMTiles reads the
+          # archive size with lseek for that reason. -I skips the bundled glyphs; no --include, so C sources count too.
+          api_re='\b(fstat|fstatat|lstat|stat|getattrlist|getattrlistbulk|fgetattrlist|getattrlistat|statfs|statvfs|fstatfs|fstatvfs)\(|\.(creationDate|modificationDate|contentModificationDateKey|creationDateKey|volumeAvailableCapacity\w*Key|volumeTotalCapacityKey|systemFreeSize|systemSize|systemUptime)\b|mach_absolute_time|UserDefaults|activeInputModes'
+          if grep -rnIE "$api_re" Sources; then
+            echo 'a required-reason API in Sources: avoid it, or give that target a PrivacyInfo.xcprivacy and narrow this check' >&2; exit 1
+          fi
       # The PreToolUse edit guard sees only Claude's file-tool edits; this scan holds Bash and human edits to
       # the same block-level checks (standard-library Python, under a second on the whole tree).
       - name: The edit guard's checks hold for the whole tree

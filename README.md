@@ -766,6 +766,8 @@ Outputs go to `dist/<region>/` at the repository root, even when you run from `p
   line, strict concurrency. There is no SwiftLint or SwiftFormat here.
 - **CI guards** (`swift.yml`'s `guards` job) check what a compiler cannot:
   - MapLibre is imported only by `MaqsUI` and its test target;
+  - no package source calls an API on Apple's required-reason list, since no
+    target ships a privacy manifest;
   - the bundled `sources.json` is a byte copy of `config/sources.json`;
   - `MaqsTerrain` and `MaqsCore` carry the same version;
   - the fixtures stay under their size cap;

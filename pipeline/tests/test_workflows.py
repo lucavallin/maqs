@@ -317,6 +317,50 @@ def test_swift_guards_check_maplibre_imports_and_mv():
     )
 
 
+REQUIRED_REASON_CALLS = [
+    "var status = stat()",
+    "guard fstat(descriptor, &status) == 0",
+    "fstatat(dir, name, &info, 0)",
+    "lstat(path, &info)",
+    "getattrlist(path, &list, &buffer, size, 0)",
+    "statfs(path, &info)",
+    "statvfs(path, &info)",
+    "let date = attributes.creationDate",
+    "values.modificationDate",
+    "[.contentModificationDateKey]",
+    "[.volumeAvailableCapacityForImportantUsageKey]",
+    "[.volumeTotalCapacityKey]",
+    "ProcessInfo.processInfo.systemUptime",
+    "let start = mach_absolute_time()",
+    "UserDefaults.standard.bool(forKey: key)",
+    "UITextInputMode.activeInputModes",
+]
+ALLOWED_CALLS = [
+    "let end = lseek(descriptor, 0, SEEK_END)",
+    "pread(file.descriptor, buffer, length, offset)",
+    "guard end >= 0, status.st_size >= 0",
+    "[.fileSizeKey]",
+    "row.modificationDateText = text",
+    "try FileManager.default.attributesOfItem(atPath: path)[.size]",
+    "// lseek, not fstat, which is on Apple's required-reason list",
+]
+
+
+def test_swift_guards_refuse_required_reason_apis():
+    # No Maqs target ships a PrivacyInfo.xcprivacy, so Sources may call nothing on Apple's list.
+    # Python's re reads this pattern (alternation, \b, \w, escaped "(" and ".") as grep -E does.
+    steps = {
+        s.get("name"): s["run"] for s in load("swift.yml")["jobs"]["guards"]["steps"] if "run" in s
+    }
+    run = steps["No required-reason API in the package's sources"]
+    assert 'if grep -rnIE "$api_re" Sources; then' in run
+    pattern = re.search(r"^\s*api_re='([^']+)'$", run, re.MULTILINE)
+    assert pattern
+    api_re = re.compile(pattern.group(1))
+    assert [line for line in REQUIRED_REASON_CALLS if not api_re.search(line)] == []
+    assert [line for line in ALLOWED_CALLS if api_re.search(line)] == []
+
+
 def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
     steps = load("swift.yml")["jobs"]["ios-simulator"]["steps"]
     run = next(s["run"] for s in steps if "xcodebuild -scheme" in s.get("run", ""))
