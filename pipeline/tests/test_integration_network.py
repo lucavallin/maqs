@@ -31,7 +31,7 @@ def test_test_region_builds_end_to_end(tmp_path):
         ],
     )
     assert result.exit_code == 0, result.output
-    report = json.loads((tmp_path / "test" / "build-report.json").read_text())
+    report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert report["validation"]["ok"] is True
     by_name = {s["name"]: s for s in report["steps"]}
     assert set(by_name) == {"basemap", "landcover", "terrain", "trails", "places", "curvature"}

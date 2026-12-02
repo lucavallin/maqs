@@ -272,6 +272,7 @@ def test_local_and_personal_files_are_ignored():
         cwd=REPO,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode in (0, 1), result.stderr

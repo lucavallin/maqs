@@ -191,8 +191,11 @@ def test_write_manifest_is_atomic_and_pretty(tmp_path, cfg, full_dist):
     m = build_manifest(cfg, full_dist, "data-2026-11", now=NOW)
     out = tmp_path / "out" / "manifest.json"
     write_manifest(out, m)
-    assert json.loads(out.read_text()) == m
-    assert out.read_text().endswith("}\n") and not (out.parent / "manifest.json.tmp").exists()
+    assert json.loads(out.read_text(encoding="utf-8")) == m
+    assert (
+        out.read_text(encoding="utf-8").endswith("}\n")
+        and not (out.parent / "manifest.json.tmp").exists()
+    )
 
 
 def test_attribution_strings_match_data_license():

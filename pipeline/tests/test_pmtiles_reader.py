@@ -177,6 +177,106 @@ def test_archive_follows_a_leaf_directory(tmp_path):
     assert archive.tile(12, 5, 7) is None
 
 
+def _write_archive_with_leaves(tmp_path, tiles):
+    """An archive whose root points at one leaf per tile, each leaf holding that one tile."""
+    tiles = sorted((zxy_to_tile_id(*zxy), data) for zxy, data in tiles)
+    leaves = [
+        gzip.compress(
+            _varint(1) + _varint(tile_id) + _varint(1) + _varint(len(data)) + _varint(offset + 1),
+            mtime=0,
+        )
+        for (tile_id, data), offset in zip(
+            tiles, [sum(len(d) for _, d in tiles[:i]) for i in range(len(tiles))], strict=True
+        )
+    ]
+    # Each leaf pointer covers the ids from its first tile up to the next pointer's.
+    starts = [0] + [tile_id for tile_id, _ in tiles[1:]]
+    root = (
+        _varint(len(tiles))
+        + b"".join(_varint(b - a) for a, b in zip([0, *starts], starts, strict=False))
+        + _varint(0) * len(tiles)
+        + b"".join(_varint(len(leaf)) for leaf in leaves)
+        + _varint(1)
+        + _varint(0) * (len(tiles) - 1)
+    )
+    root = gzip.compress(root, mtime=0)
+    meta = gzip.compress(b"{}", mtime=0)
+    leaf_section = b"".join(leaves)
+    tile_data = b"".join(data for _, data in tiles)
+    root_off = 127
+    meta_off = root_off + len(root)
+    leaf_off = meta_off + len(meta)
+    data_off = leaf_off + len(leaf_section)
+    header = bytearray(b"PMTiles\x03")
+    header += struct.pack(
+        "<QQQQQQQQQQQ",
+        root_off,
+        len(root),
+        meta_off,
+        len(meta),
+        leaf_off,
+        len(leaf_section),
+        data_off,
+        len(tile_data),
+        len(tiles),
+        len(tiles),
+        len(tiles),
+    )
+    header += bytes([1, 2, 1, 1, 0, 12]) + struct.pack("<iiii", 0, 0, 1, 1)
+    header += bytes([0]) + struct.pack("<ii", 0, 0)
+    p = tmp_path / "leaves.pmtiles"
+    p.write_bytes(bytes(header) + root + meta + leaf_section + tile_data)
+    return p
+
+
+def _count_parses(monkeypatch):
+    """The entry count of every directory the reader parses, in order."""
+    parsed = []
+    real = pmtiles_reader.read_directory
+
+    def counting(data):
+        entries = real(data)
+        parsed.append(len(entries))
+        return entries
+
+    monkeypatch.setattr(pmtiles_reader, "read_directory", counting)
+    return parsed
+
+
+def test_a_leaf_directory_is_parsed_once_for_the_lookups_under_it(tmp_path, monkeypatch):
+    parsed = _count_parses(monkeypatch)
+    archive = PMTilesArchive(_write_leaf_archive(tmp_path))
+    assert archive.tile(12, 5, 6) == b"leaf-tile"
+    assert archive.tile(12, 5, 7) is None
+    assert archive.tile(12, 5, 6) == b"leaf-tile"
+    assert len(parsed) == 2  # the root, then the leaf once
+
+
+def test_a_leaf_over_the_cache_bound_is_parsed_for_each_lookup(tmp_path, monkeypatch):
+    # What a hostile 16 MiB leaf gets: parsed when needed, never held.
+    monkeypatch.setattr(pmtiles_reader, "LEAF_CACHE_ENTRIES", 0)
+    parsed = _count_parses(monkeypatch)
+    archive = PMTilesArchive(_write_leaf_archive(tmp_path))
+    assert archive.tile(12, 5, 6) == b"leaf-tile"
+    assert archive.tile(12, 5, 6) == b"leaf-tile"
+    assert len(parsed) == 3
+
+
+def test_the_leaf_cache_drops_the_least_recently_used_leaf_at_its_bound(tmp_path, monkeypatch):
+    a, b, c = (12, 5, 6), (12, 1000, 1000), (12, 4000, 100)
+    path = _write_archive_with_leaves(tmp_path, [(a, b"tile-a"), (b, b"tile-b"), (c, b"tile-c")])
+    monkeypatch.setattr(pmtiles_reader, "LEAF_CACHE_ENTRIES", 2)  # two one-entry leaves
+    parsed = _count_parses(monkeypatch)
+    archive = PMTilesArchive(path)
+    for zxy, data in [(a, b"tile-a"), (b, b"tile-b"), (a, b"tile-a"), (c, b"tile-c")]:
+        assert archive.tile(*zxy) == data
+    assert len(parsed) == 4  # the root and each leaf once
+    assert archive.tile(*a) == b"tile-a"  # used after b, so c pushed b out, not a
+    assert len(parsed) == 4
+    assert archive.tile(*b) == b"tile-b"
+    assert len(parsed) == 5
+
+
 def test_archive_rejects_tile_beyond_eof(tmp_path):
     p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=12, tile=b"x" * 100, tile_id=0)
     data = bytearray(p.read_bytes())

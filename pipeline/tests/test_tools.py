@@ -13,6 +13,11 @@ def test_run_returns_output_for_a_successful_command():
     assert result.stdout.strip() == "hi"
 
 
+def test_run_reads_output_as_utf8_whatever_the_locale_and_replaces_bad_bytes():
+    script = "import sys; sys.stdout.buffer.write(b'caf\\xc3\\xa9 \\xff')"
+    assert run([sys.executable, "-c", script]).stdout == "café \ufffd"
+
+
 def test_run_raises_tool_error_with_stderr_tail():
     with pytest.raises(ToolError) as exc:
         run([sys.executable, "-c", "import sys; sys.stderr.write('boom\\n'); sys.exit(3)"])

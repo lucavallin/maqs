@@ -61,7 +61,7 @@ def test_golden_matches_the_sampler(archive: Path) -> None:
 def test_main_writes_sorted_json(archive: Path, tmp_path: Path) -> None:
     out = tmp_path / "golden.json"
     assert main([str(archive), str(out)]) == 0
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert json.loads(text) == build_golden(archive)
     assert text.endswith("\n")
     assert text == json.dumps(json.loads(text), sort_keys=True, indent=1) + "\n"

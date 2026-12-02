@@ -1,12 +1,15 @@
 """Tile lookup in a local PMTiles v3 archive: Hilbert tile ids, directories, leaf directories.
 
 Everything is bounds-checked against the file; a corrupt directory or an oversized tile is a
-PMTilesError. Only what the terrain sampler needs; the Swift reader mirrors it.
+PMTilesError. Only what the terrain sampler needs; the Swift reader mirrors it. Like the Swift
+reader, it keeps parsed leaf directories in a small cache, so the lookups under one leaf parse it
+once.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +18,12 @@ from maqs.pmtiles_header import Header, PMTilesError, inflate_gzip, read_header
 
 MAX_TILE_BYTES = 64 * 1024 * 1024
 MAX_DIRECTORY_BYTES = 16 * 1024 * 1024
+# The parsed leaf directories an archive keeps, counted in entries rather than leaves (a leaf counts
+# at least one, so empty leaves cannot grow the cache): about 11 MiB of Entry objects at the 168
+# bytes each tracemalloc measured on CPython 3.12. A leaf over the bound, as a 16 MiB directory of
+# one-byte varints is (4.2 million entries, about 700 MiB parsed), is parsed for its lookup and
+# not kept, so a hostile archive costs no more memory than it did without the cache.
+LEAF_CACHE_ENTRIES = 65_536
 
 
 def zxy_to_tile_id(z: int, x: int, y: int) -> int:
@@ -111,6 +120,10 @@ class PMTilesArchive:
         self.path = path
         self.header: Header = read_header(path)
         self._root = self._directory(self.header.root_dir_offset, self.header.root_dir_length)
+        # (offset, length) in the leaf section -> (parsed leaf, its cost), least recently used
+        # first.
+        self._leaves: OrderedDict[tuple[int, int], tuple[list[Entry], int]] = OrderedDict()
+        self._leaf_entries = 0
 
     def _read(self, offset: int, length: int) -> bytes:
         with self.path.open("rb") as f:
@@ -140,6 +153,22 @@ class PMTilesArchive:
         except PMTilesError as exc:
             raise PMTilesError(f"{self.path}: {exc}") from exc
 
+    def _leaf(self, offset: int, length: int) -> list[Entry]:
+        """The leaf directory at `offset` in the leaf section, parsed once while cached."""
+        key = (offset, length)
+        if key in self._leaves:
+            self._leaves.move_to_end(key)
+            return self._leaves[key][0]
+        leaf = self._directory(self.header.leaf_dirs_offset + offset, length)
+        cost = max(1, len(leaf))
+        if cost <= LEAF_CACHE_ENTRIES:
+            self._leaves[key] = (leaf, cost)
+            self._leaf_entries += cost
+            while self._leaf_entries > LEAF_CACHE_ENTRIES:
+                _, (_, evicted) = self._leaves.popitem(last=False)
+                self._leaf_entries -= evicted
+        return leaf
+
     def _inflate(self, raw: bytes, cap: int) -> bytes:
         """inflate_gzip, its errors prefixed with the archive's path, which its bytes lack."""
         try:
@@ -154,8 +183,7 @@ class PMTilesArchive:
         if entry is not None and entry.run_length == 0:
             if entry.offset + entry.length > self.header.leaf_dirs_length:
                 raise PMTilesError(f"{self.path}: leaf directory beyond the leaf section")
-            leaf = self._directory(self.header.leaf_dirs_offset + entry.offset, entry.length)
-            entry = find_entry(leaf, tile_id)
+            entry = find_entry(self._leaf(entry.offset, entry.length), tile_id)
             if entry is not None and entry.run_length == 0:
                 raise PMTilesError(f"{self.path}: nested leaf directories are not supported")
         if entry is None:

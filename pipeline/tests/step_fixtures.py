@@ -57,7 +57,7 @@ def stub_tippecanoe(
         calls["argv"] = argv
         calls["cwd"] = kw.get("cwd")
         folder = kw.get("cwd") or Path()
-        lines = (folder / argv[-1]).read_text().splitlines()
+        lines = (folder / argv[-1]).read_text(encoding="utf-8").splitlines()
         calls["features"] = [json.loads(line) for line in lines if line.strip()]
         out = folder / argv[argv.index("-o") + 1]
         write_pmtiles(out, tile_type=1, min_zoom=min_zoom, max_zoom=max_zoom)

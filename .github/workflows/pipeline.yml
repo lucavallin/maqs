@@ -36,7 +36,9 @@ jobs:
         with: { enable-cache: true }
       - run: uv sync
       - run: uv run ruff check . && uv run ruff format --check .
-      - run: uv run pytest -q
+      # The one pytest run, with every text read, write and subprocess held to an explicit encoding:
+      # a call that falls back to the locale's raises EncodingWarning, here an error.
+      - run: uv run python -X warn_default_encoding -W error::EncodingWarning -m pytest -q
 
   smoke:
     # Pins, cached binaries and runtime-library names verified on 24.04 only; moving images is deliberate: bump the runner, add the image to the cache key, re-bootstrap.

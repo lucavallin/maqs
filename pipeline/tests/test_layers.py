@@ -1,6 +1,21 @@
 import pytest
 
-from maqs.layers import LAYER_SCHEMA_VERSION, STANDARD_LAYERS, output_name
+from maqs.layers import LAYER_ORDER, LAYER_SCHEMA_VERSION, STANDARD_LAYERS, output_name
+
+
+def test_layers_run_in_one_order_with_terrain_hd_opt_in():
+    # The CLI's default layers are STANDARD_LAYERS and its build order LAYER_ORDER: this is the one
+    # test that spells LAYER_ORDER out (the next spells out STANDARD_LAYERS).
+    assert LAYER_ORDER == (
+        "basemap",
+        "landcover",
+        "terrain",
+        "terrain-hd",
+        "trails",
+        "places",
+        "curvature",
+    )
+    assert [layer for layer in LAYER_ORDER if layer != "terrain-hd"] == list(STANDARD_LAYERS)
 
 
 def test_every_standard_layer_has_schema_version_one_today():

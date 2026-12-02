@@ -82,6 +82,18 @@ def test_carried_entries_are_not_required_locally(tmp_path, doc):
     assert carried_count(doc) == 1
 
 
+def test_every_layer_of_a_base_pack_is_checked_not_only_its_basemap(tmp_path, doc):
+    # The schema allows a base pack only basemap today; a layer added later must not be named by
+    # the manifest and missing from the release.
+    write_assets(tmp_path, doc)
+    landcover = copy.deepcopy(doc["base"][0]["layers"]["basemap"][0])
+    landcover["file"] = "base-triveneto-landcover.v1.pmtiles"
+    landcover["url"] = landcover["url"].replace("-basemap.", "-landcover.")
+    doc["base"][0]["layers"]["landcover"] = [landcover]
+    with pytest.raises(ReleaseError, match="base-triveneto-landcover.v1.pmtiles: missing"):
+        local_assets(doc, tmp_path)
+
+
 def bumped(doc: dict, tmp_path: Path) -> tuple[dict, dict]:
     """A same-month re-run after a curvature bump: v2 built now, v1 carried at this tag.
 

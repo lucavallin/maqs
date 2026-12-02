@@ -6,23 +6,23 @@ import copy
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 from maqs.config import BasePack, Config, Region
+from maqs.context import BASE_TARGET
 from maqs.layers import STANDARD_LAYERS
-from maqs.report import report_path
+from maqs.report import STAMP_FORMAT, report_path
 from maqs.schemas import SchemaError, validate
 
-log = logging.getLogger("maqs.manifest")
+log = logging.getLogger(__name__)
 
 MANIFEST_VERSION = 1
 SHORTBREAD_VERSION = "1.1"
 REPO = "lucavallin/maqs"
 CI_RELEASE = "data-ci"
 RELEASE_TAG = re.compile(r"data-[0-9]{4}-(0[1-9]|1[0-2])")
-STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 VERSIONED_KEYS = frozenset({"layer", "layer_schema_version", "data_date"})
 OVERLAY_LAYERS = frozenset({"trails", "places"})
 
@@ -179,10 +179,10 @@ def _base_report(config: Config, dist: Path) -> dict | None:
     """The base-pack report, or None when no base pack is configured."""
     if not config.base_packs:
         return None
-    if not report_path(dist / "base").exists():
+    if not report_path(dist / BASE_TARGET).exists():
         needed = ", ".join(f"base-{pack.id}" for pack in config.base_packs)
-        raise ManifestError(f"base: build-report.json not found (needed for {needed})")
-    return read_report(dist, "base")
+        raise ManifestError(f"{BASE_TARGET}: build-report.json not found (needed for {needed})")
+    return read_report(dist, BASE_TARGET)
 
 
 def _base_docs(config: Config, report: dict | None, release: str) -> list[dict]:
@@ -215,9 +215,23 @@ def _base_doc(pack: BasePack, entries: list[dict]) -> dict:
     }
 
 
+def iter_entries(manifest: dict) -> Iterator[tuple[str, dict]]:
+    """Every file entry of every region and base pack, as (dist label, entry).
+
+    The dist label is the directory under dist/ that holds the entry's file: the region's id, or
+    BASE_TARGET for every base pack. Every layer is walked, a base pack's too, so a layer added to
+    the format is listed without a change here.
+    """
+    docs = [(r["id"], r) for r in manifest["regions"]]
+    docs += [(BASE_TARGET, b) for b in manifest["base"]]
+    for label, doc in docs:
+        for entries in doc["layers"].values():
+            for entry in entries:
+                yield label, entry
+
+
 def _entry_count(manifest: dict) -> int:
-    docs = [*manifest["regions"], *manifest["base"]]
-    return sum(len(entries) for doc in docs for entries in doc["layers"].values())
+    return sum(1 for _ in iter_entries(manifest))
 
 
 def url_tag(url: str) -> str:
@@ -269,7 +283,11 @@ def _check_previous(previous: dict, release: str) -> None:
 
 
 def _check_entry_urls(manifest: dict) -> None:
-    """What the schema cannot tie together, on every entry, carried ones included."""
+    """What the schema cannot tie together, on every entry, carried ones included.
+
+    Its own walk rather than iter_entries: a message names a base pack `base-<id>`, which the
+    shared dist label does not.
+    """
     dated = manifest["release"] != CI_RELEASE
     docs = [(r["id"], r) for r in manifest["regions"]]
     docs += [(f"base-{b['id']}", b) for b in manifest["base"]]
@@ -325,7 +343,7 @@ def build_manifest(
         ids = [rid for rid in known if rid in regions]
     reports = {rid: read_report(dist, rid) for rid in ids}
     base = _base_report(config, dist)
-    _check_created_at(stamp, reports if base is None else {**reports, "base": base})
+    _check_created_at(stamp, reports if base is None else {**reports, BASE_TARGET: base})
     region_docs = [_region_doc(config.region(rid), reports[rid], release) for rid in ids]
     manifest = {
         "manifest_version": MANIFEST_VERSION,

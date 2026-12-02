@@ -641,7 +641,9 @@ pipeline/
 │                                  #   nothing and prints each tool's version; maqs check-tools checks the pins
 ├── src/maqs/
 │   ├── cli.py                     # maqs build, regions, fetch, check-tools, check-config, manifest,
-│   │                              #   previous-manifest, release-check
+│   │                              #   previous-manifest, release-check: options, messages, exit codes
+│   ├── build.py                   # a build run: --region resolved into targets, their steps run in
+│   │                              #   layer order, one build report per target
 │   ├── config.py                  # loads and validates config/regions.yaml
 │   ├── context.py                 # what every step knows about the current build
 │   ├── layers.py                  # layer names, schema versions, versioned output names
@@ -823,7 +825,8 @@ queue, so the Swift workflow runs only when Swift paths change.
   - `macos`: `swift build` and `swift test` with warnings as errors;
   - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build.
 - **`pipeline.yml`** (pushes and pull requests touching `pipeline/`, `config/`,
-  the workflows or `.github/dependabot.yml`): `unit` (pytest and ruff) and
+  the workflows or `.github/dependabot.yml`): `unit` (ruff, and pytest with a
+  text read, write or subprocess that names no encoding as an error) and
   `smoke` (the test region and the base packs built from cached tools and the
   cached extract, then a CI manifest assembled and validated).
 - **`build-maps.yml`** (the 1st of each month at 03:00 UTC, or by hand): the

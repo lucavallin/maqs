@@ -10,12 +10,11 @@ from pathlib import Path
 
 import click
 
+from maqs.build import LAYER_STEPS, BuildTargetError, resolve_targets, run_build
 from maqs.config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
-from maqs.context import BASE_TARGET, BuildContext
-from maqs.curvature.step import CurvatureStep
+from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.manifest import CI_RELEASE, RELEASE_TAG, ManifestError, build_manifest, write_manifest
 from maqs.osm import extract
-from maqs.places.step import PlacesStep
 from maqs.release import (
     ReleaseError,
     ReleaseStateError,
@@ -24,39 +23,11 @@ from maqs.release import (
     local_assets,
     release_notes,
 )
-from maqs.report import build_report, report_path, write_report
 from maqs.schemas import SchemaError, validate
-from maqs.steps.base import Step, run_step
-from maqs.steps.terrain_hd import TerrainHDStep
-from maqs.steps.tiles import TILE_STEPS, BasePackStep
 from maqs.tools import check_tools
-from maqs.trails.step import TrailsStep
-from maqs.validate import TEST_REGION_WARN
 
-LAYER_ORDER: tuple[str, ...] = (
-    "basemap",
-    "landcover",
-    "terrain",
-    "terrain-hd",
-    "trails",
-    "places",
-    "curvature",
-)
-LAYER_STEPS: dict[str, type] = {
-    **TILE_STEPS,
-    "terrain-hd": TerrainHDStep,
-    "trails": TrailsStep,
-    "places": PlacesStep,
-    "curvature": CurvatureStep,
-}
-DEFAULT_LAYERS: tuple[str, ...] = (
-    "basemap",
-    "landcover",
-    "terrain",
-    "trails",
-    "places",
-    "curvature",
-)
+# Every layer the manifest requires of a region; terrain-hd is opt-in.
+DEFAULT_LAYERS: tuple[str, ...] = STANDARD_LAYERS
 LOG_FORMAT = "%(levelname)s %(name)s: %(message)s"
 
 
@@ -235,79 +206,6 @@ def _parse_layers(raw: str | None) -> list[str]:
     return [layer for layer in LAYER_ORDER if layer in layers]
 
 
-def _targets(
-    cfg: Config, target: str, *, dist: Path, cache: Path, force: bool
-) -> list[BuildContext]:
-    """Resolve --region into build contexts; anything unknown is a usage error (exit 2).
-
-    `base` is one context with no region: every base pack is a step of it, so all packs share
-    `dist/base/` and one build report.
-    """
-    if target == BASE_TARGET:
-        if not cfg.base_packs:
-            raise click.UsageError("--region base: no base_packs are configured")
-        return [BuildContext(cfg, dist, cache, force)]
-    if target == "all":
-        return [
-            BuildContext(cfg, dist, cache, force, region=cfg.region(rid))
-            for rid in cfg.region_ids(include_fixtures=True)
-        ]
-    try:
-        region = cfg.region(target)
-    except KeyError:
-        valid = ", ".join([*cfg.region_ids(include_fixtures=True), "all", "base"])
-        if any(target == f"base-{p.id}" for p in cfg.base_packs):
-            raise click.UsageError(
-                f"'{target}' is a base pack; base packs are built with --region base"
-                f" (valid: {valid})"
-            ) from None
-        raise click.UsageError(f"unknown region '{target}'; valid: {valid}") from None
-    return [BuildContext(cfg, dist, cache, force, region=region)]
-
-
-def run_build(
-    cfg: Config,
-    *,
-    target: str,
-    layers: list[str],
-    dist: Path,
-    cache: Path,
-    force: bool,
-    tool_versions: dict[str, str | None] | None = None,
-) -> list[tuple[str, dict]]:
-    """Run the steps for every context `target` names and write one report per context.
-
-    Returns (label, report) pairs; a failed step shows as `validation.ok == False`.
-    `tool_versions` is recorded in each report; when omitted the tools are probed here.
-    """
-    reports: list[tuple[str, dict]] = []
-    if tool_versions is None:
-        tool_versions = {s.name: s.found for s in check_tools()}
-    for ctx in _targets(cfg, target, dist=dist, cache=cache, force=force):
-        steps: list[Step] = (
-            [BasePackStep(p) for p in cfg.base_packs]
-            if ctx.region is None
-            else [LAYER_STEPS[name]() for name in layers]
-        )
-        results = [run_step(step, ctx) for step in steps]
-        for r in results:
-            detail = f" — {r.error}" if r.error else ""
-            click.echo(f"{ctx.label}: {r.name} {r.status} in {r.seconds:.1f}s{detail}")
-        if ctx.region and ctx.region.fixture:
-            total = sum(
-                o.bytes for r in results for o in r.outputs if o.layer in ("basemap", "terrain")
-            )
-            if total > TEST_REGION_WARN:
-                click.echo(
-                    f"warning: {ctx.label} basemap+terrain is {total} bytes,"
-                    f" over {TEST_REGION_WARN}; shrink its bbox or set bbox_border: 0"
-                )
-        report = build_report(ctx.label, results, tool_versions)
-        write_report(report_path(ctx.out_dir), report)
-        reports.append((ctx.label, report))
-    return reports
-
-
 @main.command()
 @click.option("--region", "target", required=True, help="A region id, 'all', or 'base'.")
 @click.option(
@@ -315,8 +213,8 @@ def run_build(
     default=",".join(DEFAULT_LAYERS),
     show_default=True,
     help=(
-        "Comma-separated layer names, built in this order: basemap, landcover, terrain,"
-        " terrain-hd, trails, places, curvature. terrain-hd is opt-in."
+        f"Comma-separated layer names, built in this order: {', '.join(LAYER_ORDER)}."
+        " terrain-hd is opt-in."
     ),
 )
 @click.option("--force", is_flag=True, help="Rebuild even when outputs exist.")
@@ -351,33 +249,43 @@ def build(
     if cache is None:
         cache = _repo_root(config_path) / ".cache"
     layer_names = _parse_layers(layers)
-    _targets(cfg, target, dist=dist, cache=cache, force=force)  # validate before touching tools
+    try:  # resolved before the tools are checked, so a typo fails at once
+        contexts = resolve_targets(cfg, target, dist=dist, cache=cache, force=force)
+    except BuildTargetError as exc:
+        raise click.UsageError(str(exc)) from exc
     versions = _checked_tool_versions()
-    reports = run_build(
-        cfg,
-        target=target,
-        layers=layer_names,
-        dist=dist,
-        cache=cache,
-        force=force,
-        tool_versions=versions,
-    )
-    failed = [label for label, report in reports if not report["validation"]["ok"]]
+    failed: list[str] = []
+    for built in run_build(contexts, layers=layer_names, tool_versions=versions):
+        for r in built.results:
+            detail = f" — {r.error}" if r.error else ""
+            click.echo(f"{built.label}: {r.name} {r.status} in {r.seconds:.1f}s{detail}")
+        if built.warning:
+            click.echo(f"warning: {built.warning}")
+        if not built.report["validation"]["ok"]:
+            failed.append(built.label)
     if failed:
         raise click.ClickException(f"build failed for: {', '.join(failed)} (see build-report.json)")
     click.echo("ok")
 
 
-def _validate_json_file(path: Path, schema: str) -> None:
+def _load_document(
+    path: Path,
+    schema: str,
+    *,
+    label: str,
+    error: type[click.ClickException] = click.ClickException,
+) -> dict:
+    """A JSON file that parses and passes `schema`; anything else raises `error`, its message
+    starting with `label`. ClickException exits 1; check-config passes UsageError, exit 2."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise click.UsageError(f"{path.name}: {exc}") from exc
+        raise error(f"{label}: {exc}") from exc
     try:
         validate(doc, schema)
     except SchemaError as exc:
-        raise click.UsageError(f"{path.name}: {exc.path}: {exc.message}") from exc
-    click.echo(f"ok: {path.name}")
+        raise error(f"{label}: {exc.path}: {exc.message}") from exc
+    return doc
 
 
 @main.command("check-config")
@@ -394,9 +302,12 @@ def check_config(ctx: click.Context, manifest_file: Path | None) -> None:
     config_path = _config_path(ctx)
     _load(config_path)
     click.echo(f"ok: {config_path.name}")
-    _validate_json_file(config_path.parent / "sources.json", "sources")
+    documents = [(config_path.parent / "sources.json", "sources")]
     if manifest_file is not None:
-        _validate_json_file(manifest_file, "manifest")
+        documents.append((manifest_file, "manifest"))
+    for path, schema in documents:
+        _load_document(path, schema, label=path.name, error=click.UsageError)
+        click.echo(f"ok: {path.name}")
 
 
 @main.command()
@@ -455,16 +366,11 @@ def manifest(
         dist = _repo_root(config_path) / "dist"
     if out is None:
         out = dist / "manifest.json"
-    previous_doc = None
-    if previous is not None:
-        try:
-            previous_doc = json.loads(previous.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise click.ClickException(f"--previous {previous}: {exc}") from exc
-        try:
-            validate(previous_doc, "manifest")
-        except SchemaError as exc:
-            raise click.ClickException(f"--previous {previous}: {exc.path}: {exc.message}") from exc
+    previous_doc = (
+        None
+        if previous is None
+        else _load_document(previous, "manifest", label=f"--previous {previous}")
+    )
     try:
         doc = build_manifest(cfg, dist, release, regions=region_ids, previous=previous_doc)
     except (ManifestError, SchemaError) as exc:
@@ -503,19 +409,6 @@ def previous_manifest(releases_file: Path, release: str) -> None:
     click.echo(tag or "none")
 
 
-def _read_manifest(path: Path) -> dict:
-    """A manifest file that parses and passes the schema; anything else exits 1."""
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise click.ClickException(f"{path}: {exc}") from exc
-    try:
-        validate(doc, "manifest")
-    except SchemaError as exc:
-        raise click.ClickException(f"{path}: {exc.path}: {exc.message}") from exc
-    return doc
-
-
 @main.command("release-check")
 @click.option(
     "--dist", type=click.Path(path_type=Path, exists=True, file_okay=False), required=True
@@ -544,8 +437,10 @@ def release_check(
     Prints one `<label>/<file> <bytes>` line per file to upload (relative to dist), a total
     line, and how many entries were carried from earlier releases.
     """
-    doc = _read_manifest(manifest_file)
-    previous_doc = None if previous is None else _read_manifest(previous)
+    doc = _load_document(manifest_file, "manifest", label=str(manifest_file))
+    previous_doc = (
+        None if previous is None else _load_document(previous, "manifest", label=str(previous))
+    )
     try:
         assets = local_assets(doc, dist, previous=previous_doc)
     except ReleaseError as exc:
@@ -553,7 +448,8 @@ def release_check(
     for asset in assets:
         click.echo(f"{asset.label}/{asset.file} {asset.bytes}")
     click.echo(f"total {len(assets)} assets, {sum(a.bytes for a in assets)} bytes")
-    click.echo(f"carried {carried_count(doc)} entries from earlier releases")
+    carried = carried_count(doc)
+    click.echo(f"carried {carried} entries from earlier releases")
     if notes is not None:
-        notes.write_text(release_notes(doc, carried_count(doc)), encoding="utf-8")
+        notes.write_text(release_notes(doc, carried), encoding="utf-8")
         click.echo(f"wrote {notes}")

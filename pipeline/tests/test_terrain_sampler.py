@@ -145,7 +145,7 @@ def test_a_tile_in_another_image_format_never_reaches_its_decoder(tmp_path, monk
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gs = bin_dir / "gs"
-    gs.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    gs.write_text(f'#!/bin/sh\ntouch "{marker}"\n', encoding="utf-8")
     gs.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(EpsImagePlugin, "gs_binary", None)

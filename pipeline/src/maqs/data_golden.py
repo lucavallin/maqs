@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("out", type=Path)
     args = parser.parse_args(argv)
     golden = build_golden(args.curvature)
-    args.out.write_text(json.dumps(golden, sort_keys=True, indent=1) + "\n")
+    args.out.write_text(json.dumps(golden, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     return 0
 
 

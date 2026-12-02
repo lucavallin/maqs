@@ -301,14 +301,16 @@ def test_main_writes_both_styles(tmp_path: Path) -> None:
     source = tmp_path / "styles"
     for folder in ("muted-terrain", "muted-dark-terrain"):
         (source / folder).mkdir(parents=True)
-        (source / folder / "style.json").write_text(json.dumps(sample_style()))
+        (source / folder / "style.json").write_text(json.dumps(sample_style()), encoding="utf-8")
     out = tmp_path / "out"
     assert main([str(source), str(out)]) == 0
-    light_text = (out / "default-light.json").read_text()
+    light_text = (out / "default-light.json").read_text(encoding="utf-8")
     assert light_text.endswith("\n")
     assert json.loads(light_text) == transform(sample_style(), LIGHT)
     assert light_text == json.dumps(json.loads(light_text), indent=1, sort_keys=False) + "\n"
-    assert json.loads((out / "default-dark.json").read_text()) == transform(sample_style(), DARK)
+    assert json.loads((out / "default-dark.json").read_text(encoding="utf-8")) == transform(
+        sample_style(), DARK
+    )
 
 
 def test_landcover_copies_each_land_fill_under_the_ocean() -> None:

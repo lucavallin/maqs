@@ -12,7 +12,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-log = logging.getLogger("maqs.tools")
+log = logging.getLogger(__name__)
 
 PINS: dict[str, str] = {
     "versatiles": "5.16.0",
@@ -35,7 +35,6 @@ class ToolMissing(RuntimeError):
     """A pinned tool is not on PATH."""
 
     def __init__(self, name: str) -> None:
-        self.tool = name
         super().__init__(f"{name} not found on PATH")
 
 
@@ -68,6 +67,11 @@ def run(
             cwd=str(cwd) if cwd else None,
             capture_output=capture,
             text=True,
+            # UTF-8 whatever the locale. Callers parse a version, a timestamp or a tile count from
+            # the output or show its tail in an error, so an undecodable byte becomes U+FFFD
+            # instead of failing the step.
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except OSError as exc:

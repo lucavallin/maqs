@@ -12,6 +12,17 @@ STANDARD_LAYERS: tuple[str, ...] = (
     "places",
     "curvature",
 )
+# Every layer a build can run, in the order a region's steps run: trails reads the terrain archive.
+# STANDARD_LAYERS plus the opt-in terrain-hd.
+LAYER_ORDER: tuple[str, ...] = (
+    "basemap",
+    "landcover",
+    "terrain",
+    "terrain-hd",
+    "trails",
+    "places",
+    "curvature",
+)
 
 # Tile layers, version 1: basemap is Shortbread 1.x gzip MVT z0-14 (a minor Shortbread version is
 # forward-compatible with the styles of the one before, so it keeps the number); landcover is

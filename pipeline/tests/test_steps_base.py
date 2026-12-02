@@ -116,7 +116,7 @@ def test_missing_tool_becomes_failed_result(ctx):
 
 def test_unwritable_out_dir_becomes_failed_result(ctx):
     ctx.dist.mkdir(parents=True)
-    (ctx.dist / "test").write_text("a file where the output directory should be")
+    (ctx.dist / "test").write_text("a file where the output directory should be", encoding="utf-8")
     step = FakeStep()
     result = run_step(step, ctx)
     assert result.status == "failed"

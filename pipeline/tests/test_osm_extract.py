@@ -187,7 +187,7 @@ def test_write_poly_from_geojson_features(tmp_path):
     ]
     path = tmp_path / "clip.poly"
     assert extract.write_poly(features, path, "veneto") == 3
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert text.startswith("veneto\n")
     assert text.count("END\n") == 4  # three sections + the file terminator
     assert "!" in text.split("END")[1]  # second section is the inner ring
@@ -216,7 +216,7 @@ def test_clip_poly_runs_getid_and_export(veneto, osmium_bin, no_download, monkey
         out = Path(argv[argv.index("-o") + 1])
         out.parent.mkdir(parents=True, exist_ok=True)
         if argv[1] == "export":
-            out.write_text("\x1e" + json.dumps(feature) + "\n")
+            out.write_text("\x1e" + json.dumps(feature) + "\n", encoding="utf-8")
         else:
             out.write_bytes(b"pbf")
 
@@ -225,7 +225,7 @@ def test_clip_poly_runs_getid_and_export(veneto, osmium_bin, no_download, monkey
     poly = extract.clip_poly(veneto)
     admin_pbf = veneto.cache / "veneto" / "admin.osm.pbf"
     assert poly == veneto.cache / "veneto" / "clip.poly"
-    assert poly.read_text().startswith("veneto\n")
+    assert poly.read_text(encoding="utf-8").startswith("veneto\n")
     assert calls[0][:3] == ["/usr/bin/osmium", "getid", "-r"]
     assert "r43648" in calls[0]
     assert calls[1][1:4] == ["export", str(admin_pbf), "-f"]
@@ -243,7 +243,7 @@ def test_region_pbf_uses_polygon_or_bbox(veneto, test_region, osmium_bin, no_dow
     for ctx in (veneto, test_region):
         seed_geofabrik(ctx)
     (veneto.cache / "veneto" / "clip.poly").parent.mkdir(parents=True)
-    (veneto.cache / "veneto" / "clip.poly").write_text("veneto\nEND\n")
+    (veneto.cache / "veneto" / "clip.poly").write_text("veneto\nEND\n", encoding="utf-8")
     out = extract.region_pbf(veneto)
     assert out == veneto.cache / "veneto" / "region.osm.pbf"
     src = veneto.cache / "geofabrik" / f"{NORD_EST}-latest.osm.pbf"

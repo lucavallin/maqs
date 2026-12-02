@@ -10,6 +10,8 @@ from pathlib import Path
 from maqs.steps.base import StepResult
 
 REPORT_VERSION = 1
+# `built_at` is written with this format and parsed with it by the manifest.
+STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def report_path(out_dir: Path) -> Path:
@@ -22,7 +24,7 @@ def build_report(
     tool_versions: dict[str, str | None],
     built_at: datetime | None = None,
 ) -> dict:
-    stamp = (built_at or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = (built_at or datetime.now(UTC)).strftime(STAMP_FORMAT)
     steps = []
     failures = []
     for r in results:

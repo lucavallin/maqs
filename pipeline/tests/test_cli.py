@@ -4,8 +4,12 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from maqs import cli, tools
-from maqs.cli import DEFAULT_LAYERS, LAYER_ORDER, LAYER_STEPS, _parse_layers, main
+from maqs import __version__, cli, tools
+from maqs import build as build_module
+from maqs.build import LAYER_STEPS
+from maqs.cache import USER_AGENT
+from maqs.cli import DEFAULT_LAYERS, _parse_layers, main
+from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.steps import tiles
 from maqs.steps.base import StepResult
 from maqs.tools import ToolStatus
@@ -36,6 +40,14 @@ def fake_run_writing_archives(argv, **kw):
         write_pmtiles(out, tile_type=1, max_zoom=10)
     else:
         write_pmtiles(out, tile_type=1, max_zoom=14, metadata={"attribution": "© OSM"})
+
+
+def test_version_is_the_one_the_user_agent_sends():
+    # One source, the installed package's metadata: Geofabrik sees the version --version prints.
+    result = CliRunner().invoke(main, ["--version"])
+    assert result.exit_code == 0, result.output
+    assert result.output.split()[-1] == __version__
+    assert USER_AGENT.startswith(f"maqs-pipeline/{__version__} ")
 
 
 def test_regions_lists_ids_extracts_and_base_packs(monkeypatch):
@@ -95,7 +107,8 @@ def test_build_base_refuses_a_config_without_base_packs(monkeypatch, tmp_path):
     no_packs.write_text(
         "schema_version: 1\n"
         "regions:\n"
-        "  - { id: solo, name: { it: Solo, en: Solo }, bbox: [12.2, 46.0, 12.3, 46.1] }\n"
+        "  - { id: solo, name: { it: Solo, en: Solo }, bbox: [12.2, 46.0, 12.3, 46.1] }\n",
+        encoding="utf-8",
     )
     result = CliRunner().invoke(
         main, ["--config", str(no_packs), "build", "--region", "base", "--dist", str(tmp_path)]
@@ -111,7 +124,9 @@ def test_missing_config_file_is_a_usage_error(tmp_path):
 def test_without_config_the_cli_finds_regions_yaml_in_a_parent_of_the_cwd(tmp_path, monkeypatch):
     # The release workflow runs every command from pipeline/ with no --config.
     (tmp_path / "repo" / "config").mkdir(parents=True)
-    (tmp_path / "repo" / "config" / "regions.yaml").write_text(REAL.read_text())
+    (tmp_path / "repo" / "config" / "regions.yaml").write_text(
+        REAL.read_text(encoding="utf-8"), encoding="utf-8"
+    )
     (tmp_path / "repo" / "pipeline").mkdir()
     monkeypatch.chdir(tmp_path / "repo" / "pipeline")
     result = CliRunner().invoke(main, ["regions"])
@@ -148,18 +163,18 @@ def test_default_dist_and_cache_sit_under_the_repo_root_not_the_cwd(monkeypatch,
     repo = tmp_path / "repo"
     (repo / "config").mkdir(parents=True)
     config = repo / "config" / "regions.yaml"
-    config.write_text(REAL.read_text())
+    config.write_text(REAL.read_text(encoding="utf-8"), encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     seen = {}
-    real_run_build = cli.run_build
+    real_resolve_targets = cli.resolve_targets
 
-    def recording_run_build(cfg, **kw):
+    def recording_resolve_targets(cfg, target, **kw):
         seen.update(kw)
-        return real_run_build(cfg, **kw)
+        return real_resolve_targets(cfg, target, **kw)
 
-    monkeypatch.setattr(cli, "run_build", recording_run_build)
+    monkeypatch.setattr(cli, "resolve_targets", recording_resolve_targets)
     result = CliRunner().invoke(
         main, ["--config", str(config), "build", "--region", "test", "--layers", "basemap,terrain"]
     )
@@ -183,7 +198,7 @@ def test_build_runs_steps_and_writes_report(monkeypatch, tmp_path):
     monkeypatch.setattr(tools, "run", fake_run_writing_archives)
     result = build("--region", "test", "--layers", "basemap,terrain", "--dist", str(tmp_path))
     assert result.exit_code == 0, result.output
-    report = json.loads((tmp_path / "test" / "build-report.json").read_text())
+    report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert [s["name"] for s in report["steps"]] == ["basemap", "terrain"]
     assert report["validation"]["ok"] is True
     assert report["tools"] == tools.PINS
@@ -198,7 +213,7 @@ def test_fixture_over_the_size_warning_names_both_levers(monkeypatch, tmp_path):
     ok_tools(monkeypatch)
     monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/fake/{name}"))
     monkeypatch.setattr(tools, "run", fake_run_writing_archives)
-    monkeypatch.setattr(cli, "TEST_REGION_WARN", 0)
+    monkeypatch.setattr(build_module, "TEST_REGION_WARN", 0)
     result = build("--region", "test", "--layers", "basemap,terrain", "--dist", str(tmp_path))
     assert result.exit_code == 0, result.output
     assert "warning: test basemap+terrain is" in result.output
@@ -215,7 +230,7 @@ def test_build_exit_1_when_a_step_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(tools, "run", fake_run)
     result = build("--region", "test", "--layers", "basemap,terrain", "--dist", str(tmp_path))
     assert result.exit_code == 1 and "network down" in result.output
-    report = json.loads((tmp_path / "test" / "build-report.json").read_text())
+    report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert report["validation"]["ok"] is False
 
 
@@ -242,7 +257,8 @@ def test_build_all_reports_every_region_when_the_first_fails(monkeypatch, tmp_pa
     assert "build failed for: test (see build-report.json)" in result.output
     region_ids = ["test", "triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige"]
     reports = {
-        rid: json.loads((tmp_path / rid / "build-report.json").read_text()) for rid in region_ids
+        rid: json.loads((tmp_path / rid / "build-report.json").read_text(encoding="utf-8"))
+        for rid in region_ids
     }
     assert reports["test"]["validation"]["ok"] is False
     assert [s["status"] for s in reports["test"]["steps"]] == ["failed", "failed"]
@@ -263,7 +279,7 @@ def test_build_base_packs(monkeypatch, tmp_path):
     result = build("--region", "base", "--dist", str(tmp_path))
     assert result.exit_code == 0, result.output
     assert (tmp_path / "base" / "base-triveneto-basemap.v1.pmtiles").exists()
-    report = json.loads((tmp_path / "base" / "build-report.json").read_text())
+    report = json.loads((tmp_path / "base" / "build-report.json").read_text(encoding="utf-8"))
     assert report["region"] == "base" and report["validation"]["ok"] is True
     assert [s["name"] for s in report["steps"]] == ["base-triveneto"]
     assert report["steps"][0]["outputs"][0]["file"] == "base-triveneto-basemap.v1.pmtiles"
@@ -287,7 +303,8 @@ def test_build_base_puts_every_pack_in_one_report(monkeypatch, tmp_path):
         "  - { id: south, regions: [b], max_zoom: 9 }\n"
         "regions:\n"
         "  - { id: a, name: { it: A, en: A }, bbox: [12.2, 46.0, 12.3, 46.1] }\n"
-        "  - { id: b, name: { it: B, en: B }, bbox: [12.2, 45.0, 12.3, 45.1] }\n"
+        "  - { id: b, name: { it: B, en: B }, bbox: [12.2, 45.0, 12.3, 45.1] }\n",
+        encoding="utf-8",
     )
     dist = tmp_path / "dist"
     result = CliRunner().invoke(
@@ -299,27 +316,21 @@ def test_build_base_puts_every_pack_in_one_report(monkeypatch, tmp_path):
         "base-south-basemap.v1.pmtiles",
         "build-report.json",
     ]
-    report = json.loads((dist / "base" / "build-report.json").read_text())
+    report = json.loads((dist / "base" / "build-report.json").read_text(encoding="utf-8"))
     assert report["region"] == "base"
     assert [s["name"] for s in report["steps"]] == ["base-north", "base-south"]
     assert [s["outputs"][0]["max_zoom"] for s in report["steps"]] == [8, 9]
 
 
-def test_default_layers_include_the_data_layers_in_build_order():
-    assert DEFAULT_LAYERS == ("basemap", "landcover", "terrain", "trails", "places", "curvature")
-    assert LAYER_ORDER == (
-        "basemap",
-        "landcover",
-        "terrain",
-        "terrain-hd",
-        "trails",
-        "places",
-        "curvature",
-    )
+def test_default_layers_are_the_layers_the_manifest_requires_in_build_order():
+    # The lists themselves are spelled out once, in test_layers.py.
+    assert DEFAULT_LAYERS == STANDARD_LAYERS
+    assert [layer for layer in LAYER_ORDER if layer in DEFAULT_LAYERS] == list(DEFAULT_LAYERS)
     assert set(LAYER_STEPS) == set(LAYER_ORDER)
-    assert "basemap,landcover,terrain,trails,places,curvature" in (
-        CliRunner().invoke(main, ["build", "--help"]).output.replace("\n", "").replace(" ", "")
-    )
+    help_text = CliRunner().invoke(main, ["build", "--help"]).output
+    help_text = help_text.replace("\n", "").replace(" ", "")
+    assert ",".join(DEFAULT_LAYERS) in help_text  # the default
+    assert ",".join(LAYER_ORDER) in help_text  # the build order
 
 
 def test_parse_layers_sorts_by_build_order_and_drops_duplicates():
@@ -336,7 +347,7 @@ def test_build_runs_the_default_layers_in_order_without_terrain_hd(monkeypatch, 
         ran.append(step.name)
         return StepResult(step.name, "built", 0.0)
 
-    monkeypatch.setattr(cli, "run_step", fake_run_step)
+    monkeypatch.setattr(build_module, "run_step", fake_run_step)
     result = build("--region", "test", "--dist", str(tmp_path))
     assert result.exit_code == 0, result.output
     assert ran == ["basemap", "landcover", "terrain", "trails", "places", "curvature"]
@@ -355,10 +366,10 @@ def test_check_config_passes_on_the_real_files():
 def test_check_config_rejects_a_bad_sources_file(tmp_path):
     cfg_dir = tmp_path / "config"
     cfg_dir.mkdir()
-    (cfg_dir / "regions.yaml").write_text(REAL.read_text())
-    bad = json.loads((REAL.parent / "sources.json").read_text())
+    (cfg_dir / "regions.yaml").write_text(REAL.read_text(encoding="utf-8"), encoding="utf-8")
+    bad = json.loads((REAL.parent / "sources.json").read_text(encoding="utf-8"))
     bad["layers"]["basemap"][0]["tiles"] = "http://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}"
-    (cfg_dir / "sources.json").write_text(json.dumps(bad))
+    (cfg_dir / "sources.json").write_text(json.dumps(bad), encoding="utf-8")
     result = CliRunner().invoke(main, ["--config", str(cfg_dir / "regions.yaml"), "check-config"])
     assert result.exit_code == 2
     assert "sources.json: /layers/basemap/0/tiles" in result.output
@@ -366,7 +377,7 @@ def test_check_config_rejects_a_bad_sources_file(tmp_path):
 
 def test_check_config_rejects_a_bad_regions_file_with_a_message(tmp_path):
     bad = tmp_path / "regions.yaml"
-    bad.write_text("regions: [\n")
+    bad.write_text("regions: [\n", encoding="utf-8")
     result = CliRunner().invoke(main, ["--config", str(bad), "check-config"])
     assert result.exit_code == 1
     assert "invalid configuration:" in result.output and "invalid YAML" in result.output
@@ -374,14 +385,14 @@ def test_check_config_rejects_a_bad_regions_file_with_a_message(tmp_path):
 
 def test_check_config_validates_a_manifest(tmp_path):
     good = tmp_path / "manifest.json"
-    good.write_text(json.dumps(MANIFEST))
+    good.write_text(json.dumps(MANIFEST), encoding="utf-8")
     assert check_config("--manifest", str(good)).exit_code == 0
-    bad_doc = json.loads(good.read_text())
+    bad_doc = json.loads(good.read_text(encoding="utf-8"))
     bad_doc["regions"][0]["layers"]["trails"][0]["url"] = (
         "https://github.com/lucavallin/maqs/releases/latest/download/veneto-trails.v1.sqlite"
     )
     bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps(bad_doc))
+    bad.write_text(json.dumps(bad_doc), encoding="utf-8")
     result = check_config("--manifest", str(bad))
     assert result.exit_code == 2 and "/regions/0/layers/trails/0/url" in result.output
 
@@ -406,7 +417,7 @@ def test_manifest_command_writes_a_valid_manifest(tmp_path):
     assert result.exit_code == 0, result.output
     out = dist / "manifest.json"
     assert "wrote" in result.output and out.exists()
-    doc = json.loads(out.read_text())
+    doc = json.loads(out.read_text(encoding="utf-8"))
     assert doc["release"] == "data-2026-11"
     assert [r["id"] for r in doc["regions"]] == list(ALL_REGIONS)
     assert check_config("--manifest", str(out)).exit_code == 0
@@ -434,7 +445,7 @@ def test_manifest_command_data_ci_covers_only_the_listed_regions(tmp_path):
     result = manifest_cmd("--release", "data-ci", "--dist", str(dist), "--regions", "test")
     assert result.exit_code == 0, result.output
     assert "(1 regions, 1 base packs)" in result.output
-    doc = json.loads((dist / "manifest.json").read_text())
+    doc = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
     assert [r["id"] for r in doc["regions"]] == ["test"]
 
 
@@ -445,17 +456,17 @@ def test_manifest_command_applies_previous(tmp_path):
     assert first.exit_code == 0
     # The new build ships curvature schema 2; the previous release's v1 entries are carried over.
     report_file = dist / "veneto" / "build-report.json"
-    report = json.loads(report_file.read_text())
+    report = json.loads(report_file.read_text(encoding="utf-8"))
     for s in report["steps"]:
         if s["name"] == "curvature":
             s["outputs"][0]["layer_schema_version"] = 2
             s["outputs"][0]["file"] = s["outputs"][0]["file"].replace(".v1.", ".v2.")
-    report_file.write_text(json.dumps(report))
+    report_file.write_text(json.dumps(report), encoding="utf-8")
     result = manifest_cmd(
         "--release", "data-2026-11", "--dist", str(dist), "--previous", str(previous)
     )
     assert result.exit_code == 0, result.output
-    doc = json.loads((dist / "manifest.json").read_text())
+    doc = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
     veneto = next(r for r in doc["regions"] if r["id"] == "veneto")
     assert [e["layer_schema_version"] for e in veneto["layers"]["curvature"]] == [2, 1]
     carried = veneto["layers"]["curvature"][1]["url"]
@@ -468,7 +479,7 @@ def test_manifest_command_applies_previous(tmp_path):
 def test_manifest_command_fails_on_an_unreadable_previous(tmp_path):
     dist = full_dist(tmp_path)
     broken = tmp_path / "previous.json"
-    broken.write_text("{not json")
+    broken.write_text("{not json", encoding="utf-8")
     result = manifest_cmd(
         "--release", "data-2026-11", "--dist", str(dist), "--previous", str(broken)
     )
@@ -480,9 +491,9 @@ def test_manifest_command_refuses_a_previous_that_fails_the_schema(tmp_path):
     previous = tmp_path / "previous.json"
     first = manifest_cmd("--release", "data-2026-10", "--dist", str(dist), "--out", str(previous))
     assert first.exit_code == 0, first.output
-    doc = json.loads(previous.read_text())
+    doc = json.loads(previous.read_text(encoding="utf-8"))
     doc["regions"][0]["layers"]["trails"][0]["sha256"] = "not-a-digest"
-    previous.write_text(json.dumps(doc))
+    previous.write_text(json.dumps(doc), encoding="utf-8")
     result = manifest_cmd(
         "--release", "data-2026-11", "--dist", str(dist), "--previous", str(previous)
     )
@@ -508,13 +519,13 @@ def test_manifest_command_says_how_many_entries_it_carried(tmp_path):
     )
     assert same.exit_code == 0 and "carried 0 entries from data-2026-10" in same.output
     report_file = dist / "veneto" / "build-report.json"
-    report = json.loads(report_file.read_text())
+    report = json.loads(report_file.read_text(encoding="utf-8"))
     for s in report["steps"]:
         if s["name"] == "trails":
             for o in s["outputs"]:
                 o["layer_schema_version"] = 2
                 o["file"] = o["file"].replace(".v1.", ".v2.")
-    report_file.write_text(json.dumps(report))
+    report_file.write_text(json.dumps(report), encoding="utf-8")
     bumped = manifest_cmd(
         "--release", "data-2026-11", "--dist", str(dist), "--previous", str(previous)
     )
@@ -580,7 +591,7 @@ def test_fetch_reports_a_download_failure(monkeypatch, tmp_path):
 
 
 def release_check(tmp_path, doc: dict, *args: str):
-    (tmp_path / "manifest.json").write_text(json.dumps(doc))
+    (tmp_path / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
     return CliRunner().invoke(
         main,
         [
@@ -606,7 +617,7 @@ def test_release_check_prints_paths_the_total_and_the_carried_count_then_notes(t
     assert lines[7].startswith("total 7 assets, ")
     assert lines[8] == "carried 0 entries from earlier releases"
     assert lines[9] == f"wrote {tmp_path / 'notes.md'}"
-    assert (tmp_path / "notes.md").read_text().startswith("# Map data 2026-11")
+    assert (tmp_path / "notes.md").read_text(encoding="utf-8").startswith("# Map data 2026-11")
 
 
 def test_release_check_fails_on_a_missing_asset(tmp_path):
@@ -620,7 +631,7 @@ def test_release_check_fails_on_a_missing_asset(tmp_path):
 def test_release_check_with_previous_skips_files_already_on_the_release(tmp_path):
     doc, previous = bumped(json.loads(json.dumps(MANIFEST)), tmp_path / "dist")
     assert release_check(tmp_path, doc).exit_code == 1  # v1 is not in dist
-    (tmp_path / "previous.json").write_text(json.dumps(previous))
+    (tmp_path / "previous.json").write_text(json.dumps(previous), encoding="utf-8")
     result = release_check(tmp_path, doc, "--previous", str(tmp_path / "previous.json"))
     assert result.exit_code == 0, result.output
     assert "veneto/veneto-curvature.v2.sqlite 1234" in result.stdout.splitlines()
@@ -651,14 +662,14 @@ def test_release_check_refuses_a_manifest_that_fails_the_schema(tmp_path):
 def test_release_check_refuses_an_unreadable_previous(tmp_path):
     doc = json.loads(json.dumps(MANIFEST))
     write_assets(tmp_path / "dist", doc)
-    (tmp_path / "previous.json").write_text("{not json")
+    (tmp_path / "previous.json").write_text("{not json", encoding="utf-8")
     result = release_check(tmp_path, doc, "--previous", str(tmp_path / "previous.json"))
     assert result.exit_code == 1 and "previous.json" in result.output
 
 
 def previous_manifest(tmp_path, releases, release="data-2026-11"):
     path = tmp_path / "releases.json"
-    path.write_text(json.dumps(releases))
+    path.write_text(json.dumps(releases), encoding="utf-8")
     return CliRunner().invoke(
         main, ["previous-manifest", "--releases", str(path), "--release", release]
     )
@@ -691,7 +702,7 @@ def test_previous_manifest_exits_1_when_the_newest_release_has_no_manifest(tmp_p
 
 def test_previous_manifest_exits_1_on_unreadable_or_malformed_input(tmp_path):
     broken = tmp_path / "broken.json"
-    broken.write_text("[not json")
+    broken.write_text("[not json", encoding="utf-8")
     result = CliRunner().invoke(
         main, ["previous-manifest", "--releases", str(broken), "--release", "data-2026-11"]
     )

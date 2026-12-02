@@ -289,6 +289,16 @@ def test_pipeline_workflow_runs_when_any_workflow_changes(name, event):
 CLAUDE_CONFIG_PATHS = {".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json"}
 
 
+def test_unit_tests_fail_on_a_text_call_without_an_encoding():
+    """open, read_text, write_text and text subprocesses name encoding="utf-8"; one that falls back
+    to the locale's warns, and the unit job's one pytest run makes that warning an error."""
+    runs = [s["run"] for s in load("pipeline.yml")["jobs"]["unit"]["steps"] if "run" in s]
+    tests = [run for run in runs if "pytest" in run]
+    assert tests == [
+        "uv run python -X warn_default_encoding -W error::EncodingWarning -m pytest -q"
+    ]
+
+
 @pytest.mark.parametrize("event", EVENTS)
 def test_claude_config_changes_do_not_start_the_smoke_build(event):
     # The smoke job makes Geofabrik and VersaTiles requests; the Claude Code files need neither.

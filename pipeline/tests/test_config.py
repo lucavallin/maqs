@@ -16,7 +16,7 @@ REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 
 def write(tmp_path: Path, text: str) -> Path:
     p = tmp_path / "regions.yaml"
-    p.write_text(text)
+    p.write_text(text, encoding="utf-8")
     return p
 
 
@@ -37,7 +37,7 @@ def test_loads_the_real_config():
     assert cfg.region("test").fixture is True
     assert cfg.region("veneto").osm == {"geofabrik": "europe/italy/nord-est"}
     assert cfg.region("veneto").clip == {"admin": [43648]}
-    assert cfg.base_pack("triveneto").regions == ("triveneto",)
+    assert next(p for p in cfg.base_packs if p.id == "triveneto").regions == ("triveneto",)
     # the regions' own extract, then the neighbours their places reach into (ADR 0020)
     assert cfg.geofabrik_extracts() == [
         "europe/italy/nord-est",
@@ -99,7 +99,8 @@ def test_base_pack_bbox_is_the_union_of_its_regions(tmp_path):
         "base_packs: []", "base_packs:\n  - { id: ab, regions: [a, b], max_zoom: 10 }"
     )
     cfg = load_config(write(tmp_path, text))
-    assert cfg.base_pack_bbox(cfg.base_pack("ab")) == (10.0, 44.0, 13.0, 46.0)
+    pack = next(p for p in cfg.base_packs if p.id == "ab")
+    assert cfg.base_pack_bbox(pack) == (10.0, 44.0, 13.0, 46.0)
 
 
 @pytest.mark.parametrize(

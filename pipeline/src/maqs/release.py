@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from maqs.manifest import RELEASE_TAG, url_tag
+from maqs.manifest import RELEASE_TAG, iter_entries, url_tag
 from maqs.validate import sha256
 
 MANIFEST_ASSET = "manifest.json"
@@ -29,26 +28,18 @@ class Asset:
     bytes: int
 
 
-def _entries(manifest: dict) -> Iterator[tuple[str, dict]]:
-    for region in manifest["regions"]:
-        for entries in region["layers"].values():
-            for entry in entries:
-                yield region["id"], entry
-    for pack in manifest["base"]:
-        for entry in pack["layers"]["basemap"]:
-            yield "base", entry
-
-
 def carried_count(manifest: dict) -> int:
     release = manifest["release"]
-    return sum(1 for _, e in _entries(manifest) if url_tag(e["url"]) != release)
+    return sum(1 for _, e in iter_entries(manifest) if url_tag(e["url"]) != release)
 
 
 def _already_on(release: str, previous: dict | None) -> set[tuple[str, str]]:
     """(file, sha256) of every entry the previous manifest names under this release's tag."""
     if previous is None:
         return set()
-    return {(e["file"], e["sha256"]) for _, e in _entries(previous) if url_tag(e["url"]) == release}
+    return {
+        (e["file"], e["sha256"]) for _, e in iter_entries(previous) if url_tag(e["url"]) == release
+    }
 
 
 def local_assets(manifest: dict, dist: Path, previous: dict | None = None) -> list[Asset]:
@@ -64,7 +55,7 @@ def local_assets(manifest: dict, dist: Path, previous: dict | None = None) -> li
     on_release = _already_on(release, previous)
     names: set[str] = set()
     assets: list[Asset] = []
-    for label, entry in _entries(manifest):
+    for label, entry in iter_entries(manifest):
         if url_tag(entry["url"]) != release:
             continue  # carried from an earlier release; its file lives there
         name = entry["file"]

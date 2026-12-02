@@ -44,7 +44,12 @@ def project(tmp_path: Path) -> Path:
 def run_hook(script: Path, payload: object) -> subprocess.CompletedProcess:
     raw = payload if isinstance(payload, str) else json.dumps(payload)
     return subprocess.run(
-        [sys.executable, str(script)], input=raw, capture_output=True, text=True, timeout=30
+        [sys.executable, str(script)],
+        input=raw,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
     )
 
 
@@ -251,6 +256,7 @@ def test_guard_finds_nothing_in_the_repository():
         [sys.executable, str(HOOKS / "guard-edit.py"), "--scan", str(REPO)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=120,
     )
     assert result.returncode == 0, result.stdout
@@ -272,6 +278,7 @@ def test_scan_refuses_the_github_rest_api_in_client_code(tmp_path, rel):
         [sys.executable, str(HOOKS / "guard-edit.py"), "--scan", str(tmp_path)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
     assert result.returncode == 1

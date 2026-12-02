@@ -106,12 +106,6 @@ class Config:
                 return r
         raise KeyError(region_id)
 
-    def base_pack(self, pack_id: str) -> BasePack:
-        for p in self.base_packs:
-            if p.id == pack_id:
-                return p
-        raise KeyError(pack_id)
-
     def base_pack_bbox(self, pack: BasePack) -> Bbox:
         return union_bbox(self.region(rid).bbox for rid in pack.regions)
 

@@ -71,6 +71,7 @@ def run_function(name: str, *args: str, env: dict[str, str]) -> subprocess.Compl
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
         check=False,
     )
@@ -171,6 +172,7 @@ def git(*args: str, cwd: Path) -> str:
         env=GIT_ENVIRON,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
         check=True,
     )

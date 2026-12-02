@@ -72,7 +72,7 @@ def test_tracks_hold_the_shapes_they_are_named_for(curvature: Path) -> None:
 def test_main_writes_sorted_json(curvature: Path, tmp_path: Path) -> None:
     out = tmp_path / "golden.json"
     assert main([str(curvature), str(out)]) == 0
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert json.loads(text) == build_golden(curvature)
     assert text.endswith("\n")
     assert text == json.dumps(json.loads(text), sort_keys=True, indent=1) + "\n"

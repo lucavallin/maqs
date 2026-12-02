@@ -12,7 +12,7 @@ from maqs.config import RowRange
 from maqs.pmtiles_header import Header, PMTilesError, read_header, read_metadata
 from maqs.sqlite_out import SCHEMA_VERSION, open_readonly, table_names
 
-log = logging.getLogger("maqs.validate")
+log = logging.getLogger(__name__)
 
 SIZE_CAP = int(1.9 * 2**30)
 BASE_PACK_CAP = 15_000_000

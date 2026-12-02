@@ -1,3 +1,6 @@
 """maqs pipeline: builds, validates and reports the map data packs."""
 
-__version__ = "0.1.0"
+from importlib.metadata import version
+
+# One source, pyproject.toml's version: `maqs --version` reads the same installed metadata.
+__version__ = version("maqs")

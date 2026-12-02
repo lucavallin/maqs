@@ -58,7 +58,7 @@ def test_report_ok_when_nothing_failed():
 def test_write_report_is_json_and_atomic(tmp_path):
     path = report_path(tmp_path)
     write_report(path, {"a": 1})
-    assert json.loads(path.read_text()) == {"a": 1}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
     assert not (tmp_path / "build-report.json.tmp").exists()
 
 
