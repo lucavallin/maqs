@@ -21,9 +21,8 @@ Two halves live here:
 
 **Status:** the pipeline builds all six layers of a region (basemap, land
 cover, terrain, trails, places, curvature) and the bundled base packs. The
-latest release is `data-2026-11`, with four regions. The package's four
+latest release is `data-2026-12`, with four regions. The package's four
 products are built and tested; no package version is tagged yet.
-[`docs/BRIEF.md`](docs/BRIEF.md) has the plan and
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
 behind it (ADRs 0001–0021).
 
@@ -38,11 +37,9 @@ behind it (ADRs 0001–0021).
 | **Data releases** | `data-YYYY-MM`, monthly, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
 | **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
 
-> `CLAUDE.md` is the engineering contract: workflow, conventions, hard rules,
-> budgets and the "things that will bite you" list. `docs/BRIEF.md` is the
-> source of truth for what to build; `docs/decisions.md` records why things are
-> the way they are. This README is how to use the data and the package, the
-> developer overview, and the guide to every file.
+> This README is how to use the data and the package, the developer overview,
+> and the guide to the repository. `docs/decisions.md` records why things are
+> the way they are.
 
 ## Table of contents
 
@@ -356,11 +353,9 @@ maqs/
 ├── pipeline/                # the Python data pipeline (below)
 ├── config/                  # regions.yaml, sources.json and their JSON Schemas (below)
 ├── scripts/                 # fixture, golden and map-asset generators (below)
-├── docs/                    # the brief, architecture, data format, decisions, specs and plans
+├── docs/                    # architecture, data format, decisions, specs and plans
 ├── .github/workflows/       # swift.yml, pipeline.yml, build-maps.yml (see Continuous integration)
-├── .claude/settings.json    # Claude Code's permission allow and deny lists for this repository
 ├── .gitignore               # Xcode and Swift build output, .cache/, dist/, Python caches, machine-local tool state
-├── CLAUDE.md                # the engineering contract — how to work here
 ├── README.md                # this file
 ├── CONTRIBUTING.md          # the commands for the pipeline and the package; how to propose a change
 ├── SECURITY.md              # how to report a vulnerability
@@ -669,7 +664,6 @@ scripts/
 └── update-map-assets.sh           # MaqsUI's glyphs, sprite and styles from pinned VersaTiles releases
 
 docs/
-├── BRIEF.md                       # the plan and the owner's standing rules
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
 ├── decisions.md                   # ADRs 0001–0021 in one file
@@ -742,7 +736,8 @@ uv run maqs manifest --release data-ci --regions test  # a CI manifest from the 
   `Sources/MaqsUI/MapAssets/`.
 - **The demo pins MapLibre as the root does.** After the root
   `Package.resolved` changes, delete the demo's and resolve again, then check
-  the two revisions match (the command is in `CLAUDE.md`).
+  the two revisions match: `rm Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`,
+  then `xcodebuild -resolvePackageDependencies -project Examples/MaqsDemo/MaqsDemo.xcodeproj`.
 - **Swift Testing prints a fake XCTest summary** ("Executed 0 tests"): read the
   `Test run with N tests` line.
 
@@ -857,13 +852,8 @@ is installed.
   with a body that records the diagnosis and the decision.
 - This repository never names or references the apps that use it.
 
-`CLAUDE.md` has the full set.
-
 ## Design docs
 
-- [`docs/BRIEF.md`](docs/BRIEF.md) — the plan, its phases and the owner's
-  standing rules: one map provider, as few providers as possible, nothing
-  unmaintained, trail data from more than one source.
 - [`docs/architecture.md`](docs/architecture.md) — how the pipeline, the
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
@@ -895,16 +885,30 @@ Recorded where they are decided; collected here.
 
 ## Roadmap
 
-The brief's phases are done (Phases 0–4). What remains:
+The pipeline, the monthly data releases and the package's four products are
+built. Next:
 
-- **Tag the first package version**, so consumers can pin a version rather
-  than a revision.
+- **Check the map on a real device.** Everything so far ran on the iOS
+  Simulator: the airplane-mode walk, the offline banner, the location prompt,
+  file protection, and the device and release-build timings are still open
+  ([`docs/architecture.md`](docs/architecture.md), ADRs 0016 and 0017).
+- **Find the cause of the hillshade seams** seen at some tile borders, online
+  and offline; MapLibre's DEM border backfill and the gateway's empty answer
+  for a missing neighbour tile are the candidates (ADR 0017).
+- **Settle the public API, then tag the first package version,** so consumers
+  can pin a version rather than a revision. Open before the tag: how the public
+  enums may grow, and the background-session handler's `@Sendable` signature
+  (ADR 0017).
+- **More trail sources beside OSM.** The Province of Bolzano's hiking routes,
+  SAT, Regione del Veneto, Regione FVG and OSM2CAI were surveyed (ADR 0006);
+  each needs its own ADR and adapter.
 - **More regions** are one `config/regions.yaml` entry each, when there is a
   need for them.
-- Out of scope, by the brief and `CLAUDE.md`: servers or anything with a bill,
-  rendering tiles from scratch, routing and map-matching, app-specific styles,
-  third-party Swift dependencies beyond MapLibre, map rendering on macOS, and a
-  second map provider or terrain source.
+
+Out of scope: servers or anything with a bill, rendering tiles from scratch,
+routing and map-matching, app-specific styles, third-party Swift dependencies
+beyond MapLibre, map rendering on macOS, and a second map provider or terrain
+source.
 
 ## Licences
 
