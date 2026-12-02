@@ -35,6 +35,7 @@ enum Layer: String, Sendable {
                     "id", "osm_type", "osm_id", "kind", "name", "name_it", "name_de", "name_fur", "name_sl", "ele",
                     "wikidata", "lon", "lat", "rank_score",
                 ]),
+                ("places_fts", []),
                 ("places_rtree", []),
             ]
         case .curvature:
@@ -70,9 +71,13 @@ struct LayerFile {
     /// Curvature only: the `segments.junction` column exists.
     let hasJunctionColumn: Bool
 
-    /// Opens `url` and checks, in order: the `metadata` table exists, it has exactly one row, its `layer` is
-    /// `layer`, its `schema_version` is 1, and every table and column this module reads exists. Unknown tables and
-    /// columns are ignored.
+    /// Opens `url` and checks, in order: the file defines no view, the `metadata` table exists, it has exactly one
+    /// row, its `layer` is `layer`, its `schema_version` is 1, and every table and column this module reads exists.
+    /// Unknown tables and columns are ignored.
+    ///
+    /// The pipeline writes no view. A view named like a table this module reads, or like an FTS5 shadow table, passes
+    /// the column checks and then runs whatever query it holds, an endless one included, inside the first count or
+    /// search; so any view rejects the file before the layer's tables are read.
     ///
     /// - Throws: ``QueryError/cannotOpen(file:)``, ``QueryError/incompatibleFile(file:missing:)``,
     ///   ``QueryError/corruptData(file:detail:)``, ``QueryError/wrongLayer(file:expected:found:)``,
@@ -80,6 +85,9 @@ struct LayerFile {
     static func open(_ url: URL, as layer: Layer) throws(QueryError) -> LayerFile {
         let connection = try Connection(url: url)
         let file = connection.fileName
+        let views = try connection.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'view' LIMIT 1")
+        defer { views.reset() }
+        guard try !views.step() else { throw .corruptData(file: file, detail: "the file defines a view") }
         try require("metadata", columns: metadataColumns, in: connection)
         let metadataRows = try count("metadata", in: connection)
         guard metadataRows == 1 else {
@@ -117,7 +125,8 @@ struct LayerFile {
     }
 
     /// Opens every file or none. Each rejection is logged with the file name and the error case before it is thrown;
-    /// each file is logged once the whole set has opened.
+    /// each file is logged once the whole set has opened. Values read from the file (a `layer` or `region` in an
+    /// error, the region opened) are logged private: the file is untrusted, so they are not a package-defined domain.
     ///
     /// - Throws: what ``open(_:as:)`` throws, and ``QueryError/duplicateRegion(_:)`` when two files hold one region.
     static func openAll(_ urls: [URL], as layer: Layer) throws(QueryError) -> [LayerFile] {
@@ -129,20 +138,35 @@ struct LayerFile {
             do throws(QueryError) {
                 file = try open(url, as: layer)
             } catch {
-                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(String(describing: error), privacy: .public)")
+                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
                 throw error
             }
             guard regions.insert(file.region).inserted else {
                 let error = QueryError.duplicateRegion(file.region)
-                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(String(describing: error), privacy: .public)")
+                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
                 throw error
             }
             files.append(file)
         }
         for file in files {
-            logger.info("\(layer.rawValue, privacy: .public) file \(file.fileName, privacy: .public) opened: region \(file.region, privacy: .public), \(file.rowCount, privacy: .public) rows")
+            logger.info("\(layer.rawValue, privacy: .public) file \(file.fileName, privacy: .public) opened: region \(file.region, privacy: .private), \(file.rowCount, privacy: .public) rows")
         }
         return files
+    }
+
+    /// The case of `error` without its values, the part of a rejection a log may show publicly.
+    private static func caseName(of error: QueryError) -> String {
+        switch error {
+        case .cannotOpen: "cannotOpen"
+        case .wrongLayer: "wrongLayer"
+        case .unsupportedSchemaVersion: "unsupportedSchemaVersion"
+        case .incompatibleFile: "incompatibleFile"
+        case .duplicateRegion: "duplicateRegion"
+        case .corruptData: "corruptData"
+        case .unreadable: "unreadable"
+        case .invalidInput: "invalidInput"
+        case .unknownSegment: "unknownSegment"
+        }
     }
 
     /// Throws ``QueryError/incompatibleFile(file:missing:)`` naming the table, or `table.column`, that is missing.

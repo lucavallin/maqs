@@ -44,8 +44,8 @@ public actor Roads {
     ///   - within: 1...500 metres.
     ///   - limit: 1...100.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a position or a bound out of range, before any file is read;
-    ///   ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline; otherwise a
-    ///   file error.
+    ///   ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline or a stored value
+    ///   longer than 16 MiB; otherwise a file error.
     public func segments(near position: CLLocationCoordinate2D, within: Double = 50, limit: Int = 20) throws(QueryError) -> [NearbySegment] {
         guard Geodesy.isValid(position) else { throw .invalidInput("position must be a real coordinate") }
         guard (1...500).contains(within) else { throw .invalidInput("within must be within 1...500 metres") }
@@ -96,8 +96,8 @@ public actor Roads {
 
     /// The segment of the OSM way `id`, from the first file that holds it; nil when none does.
     ///
-    /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline;
-    ///   otherwise a file error.
+    /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline or a
+    ///   stored value longer than 16 MiB; otherwise a file error.
     public func segment(_ id: RoadSegment.ID) throws(QueryError) -> RoadSegment? {
         try Self.stored(id, in: files)?.segment
     }
@@ -133,7 +133,8 @@ public actor Roads {
     ///   - distance: Above 0 and at most 10,000 metres.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a distance out of range or an `along` that is not finite, before
     ///   any file is read; ``QueryError/unknownSegment(_:)`` when no open file holds the segment;
-    ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded; otherwise a file error.
+    ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB;
+    ///   otherwise a file error.
     public func cornersAhead(from position: RoadPosition, distance: Double = 1_000) throws(QueryError) -> Lookahead {
         guard distance > 0, distance <= 10_000 else {
             throw .invalidInput("distance must be above 0 and at most 10000 metres")

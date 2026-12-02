@@ -113,6 +113,34 @@ import Testing
         }
     }
 
+    @Test("a value over 16 MiB is corruptData and the file's other trails still read")
+    func oversizedValue() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "big-trails.sqlite")
+        // `?` is a valid polyline character, so only the length cap stops the read (SQLITE_TOOBIG is result code 18).
+        try LayerFileWriter.trails([
+            TrailRow(id: 1, ref: "7", geometry: String(repeating: "?", count: Int(Connection.maximumValueBytes) + 1)),
+            TrailRow(id: 2, ref: "8", legs: [[Self.point(12.25, 46.1), Self.point(12.26, 46.1)]]),
+        ], to: url)
+        let trails = try Trails(files: [url])
+        await #expect(throws: QueryError.corruptData(file: "big-trails.sqlite", detail: "SQLite result code 18")) {
+            try await trails.trail(TrailID(source: "osm", sourceID: "relation/1"))
+        }
+        #expect(try await trails.trail(TrailID(source: "osm", sourceID: "relation/2"))?.path.first?.count == 2)
+        // The row's other columns still read: search never selects the path.
+        #expect(try await trails.search("7").map(\.featureID) == [1])
+    }
+
+    @Test("a value of exactly 16 MiB still reads")
+    func valueAtTheCap() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "long-trails.sqlite")
+        let website = String(repeating: "w", count: Int(Connection.maximumValueBytes))
+        try LayerFileWriter.trails([TrailRow(id: 1, ref: "7", website: website)], to: url)
+        let trail = try #require(await Trails(files: [url]).trail(region: "synthetic", featureID: 1))
+        #expect(trail.website?.utf8.count == Int(Connection.maximumValueBytes))
+    }
+
     // MARK: Area
 
     @Test("trails in an area are the primaries whose box meets it, longest first")

@@ -123,8 +123,8 @@ public actor Places {
     ///   - text: What the user typed; blank text finds nothing.
     ///   - kinds: Only these kinds; nil for all, an empty set finds nothing.
     ///   - limit: 1...500.
-    /// - Throws: ``QueryError/invalidInput(_:)`` for a limit out of range, before any file is read; otherwise a file
-    ///   error.
+    /// - Throws: ``QueryError/invalidInput(_:)`` for a limit out of range, before any file is read, and for a `text`
+    ///   longer than 16 MiB once quoted for full-text search; otherwise a file error.
     public func search(_ text: String, kinds: Set<PlaceKind>? = nil, limit: Int = 50) throws(QueryError) -> [Place] {
         guard (1...500).contains(limit) else { throw .invalidInput("limit must be within 1...500") }
         let words = FullText.words(text)
@@ -160,7 +160,7 @@ public actor Places {
 
     /// The place with the stable key `id`, from the first file that holds it; nil when none does.
     ///
-    /// - Throws: A file error.
+    /// - Throws: ``QueryError/invalidInput(_:)`` for an `osmType` longer than 16 MiB; otherwise a file error.
     public func place(_ id: PlaceID) throws(QueryError) -> Place? {
         for file in files {
             let statement = try file.connection.prepare("\(Self.select) WHERE p.osm_type = ?1 AND p.osm_id = ?2")

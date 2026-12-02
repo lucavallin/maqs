@@ -122,6 +122,25 @@ import Testing
         }
     }
 
+    @Test("a value over 16 MiB is corruptData and the file's other segments still read")
+    func oversizedValue() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "roads.sqlite")
+        let elsewhere = Self.line.map { CLLocationCoordinate2D(latitude: $0.latitude + 0.1, longitude: $0.longitude) }
+        // `?` is a valid polyline character, so only the length cap stops the read (SQLITE_TOOBIG is result code 18).
+        try LayerFileWriter.curvature(segments: [
+            SegmentRow(id: 1, startNode: 1, endNode: 2, coordinates: Self.line,
+                       geometry: String(repeating: "?", count: Int(Connection.maximumValueBytes) + 1)),
+            SegmentRow(id: 2, startNode: 3, endNode: 4, coordinates: elsewhere),
+        ], to: url)
+        let roads = try Roads(files: [url])
+        let tooBig = QueryError.corruptData(file: "roads.sqlite", detail: "SQLite result code 18")
+        await #expect(throws: tooBig) { try await roads.segments(near: Self.line[0]) }
+        await #expect(throws: tooBig) { try await roads.segment(1) }
+        #expect(try await roads.segment(2)?.geometry.count == 2)
+        #expect(try await roads.segments(near: elsewhere[0]).map(\.segment.id) == [2])
+    }
+
     @Test("no files gives empty results")
     func noFiles() async throws {
         let roads = try Roads(files: [])

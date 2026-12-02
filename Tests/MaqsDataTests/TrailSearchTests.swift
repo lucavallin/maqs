@@ -197,6 +197,17 @@ import Testing
         }
     }
 
+    @Test("a search text too long to bind is invalid input, not a damaged file")
+    func oversizedText() async throws {
+        let directory = try TemporaryDirectory()
+        let url = try synthetic([TrailRow(id: 1, name: "Alta Via", legs: Self.leg(12))], in: directory)
+        let trails = try Trails(files: [url])
+        // Half the cap, but a word with ß is searched in both spellings, so the quoted text is longer than the cap. The ß
+        // comes first so the spelling check finds it at once.
+        let text = "ß" + String(repeating: "a", count: Int(Connection.maximumValueBytes) / 2)
+        await #expect(throws: QueryError.invalidInput("text must be at most 16 MiB")) { try await trails.search(text) }
+    }
+
     // MARK: FTS-hostile text
 
     @Test("full-text syntax in the text never throws", arguments: [
@@ -285,6 +296,20 @@ import Testing
         let trails = try Trails(files: [url])
         for text in ["alta —", "* alta", "alta \""] {
             #expect(try await trails.search(text).map(\.featureID) == [1], "\(text)")
+        }
+    }
+
+    @Test("text over 16 MiB is invalid input when bound; at 16 MiB it binds")
+    func bindLimit() throws {
+        let files = try LayerFile.openAll([Fixtures.url("test/test-trails.v1.sqlite")], as: .trails)
+        let statement = try files[0].connection.prepare("SELECT length(?1)")
+        let cap = Int(Connection.maximumValueBytes)
+        try statement.bind(String(repeating: "a", count: cap) as String?, at: 1)
+        #expect(try statement.step())
+        #expect(statement.int64(at: 0) == Int64(cap))
+        statement.reset()
+        #expect(throws: QueryError.invalidInput("text must be at most 16 MiB")) {
+            try statement.bind(String(repeating: "a", count: cap + 1) as String?, at: 1)
         }
     }
 

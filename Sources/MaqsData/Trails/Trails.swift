@@ -43,7 +43,8 @@ public actor Trails {
     ///   - difficulty: A range within 1...6; trails without a grade are left out when it is given.
     ///   - limit: 1...500.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a limit or difficulty out of range or a `near` that is not a
-    ///   real position (NaN, infinity, the no-fix value), before any file is read; otherwise a file error.
+    ///   real position (NaN, infinity, the no-fix value), before any file is read, and for a `text` longer than
+    ///   16 MiB once quoted for full-text search; otherwise a file error.
     public func search(
         _ text: String, near: CLLocationCoordinate2D? = nil, difficulty: ClosedRange<Int>? = nil, limit: Int = 50
     ) throws(QueryError) -> [TrailSummary] {
@@ -90,7 +91,9 @@ public actor Trails {
 
     /// The trail with the stable key `id`, primary or secondary, from the first file that holds it; nil when none does.
     ///
-    /// - Throws: ``QueryError/corruptData(file:detail:)`` when the path cannot be decoded; otherwise a file error.
+    /// - Throws: ``QueryError/invalidInput(_:)`` for a `source` or `sourceID` longer than 16 MiB;
+    ///   ``QueryError/corruptData(file:detail:)`` when the path cannot be decoded or a stored value is longer than
+    ///   16 MiB; otherwise a file error.
     public func trail(_ id: TrailID) throws(QueryError) -> Trail? {
         for file in files {
             if let trail = try TrailRows.trail(in: file, where: "t.source = ?1 AND t.source_id = ?2", bind: { statement throws(QueryError) in
@@ -106,7 +109,8 @@ public actor Trails {
     /// The trail with row id `featureID` in the file of `region`, primary or secondary; nil when the region is not
     /// installed or has no such row.
     ///
-    /// - Throws: ``QueryError/corruptData(file:detail:)`` when the path cannot be decoded; otherwise a file error.
+    /// - Throws: ``QueryError/corruptData(file:detail:)`` when the path cannot be decoded or a stored value is longer
+    ///   than 16 MiB; otherwise a file error.
     public func trail(region: String, featureID: Int64) throws(QueryError) -> Trail? {
         guard let file = files.first(where: { $0.region == region }) else { return nil }
         return try TrailRows.trail(in: file, where: "t.id = ?1", bind: { statement throws(QueryError) in

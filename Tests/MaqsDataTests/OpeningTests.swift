@@ -131,7 +131,7 @@ import Testing
 
     @Test("a missing table is incompatible", arguments: [
         (Layer.trails, "trails"), (.trails, "trails_fts"), (.trails, "trails_rtree"),
-        (.places, "places"), (.places, "places_rtree"),
+        (.places, "places"), (.places, "places_fts"), (.places, "places_rtree"),
         (.curvature, "segments"), (.curvature, "corners"), (.curvature, "segments_rtree"),
     ])
     func missingTable(layer: Layer, table: String) throws {
@@ -140,6 +140,37 @@ import Testing
         try write(layer, to: url, dropping: table)
         #expect(throws: QueryError.incompatibleFile(file: "no-table.sqlite", missing: table)) {
             _ = try LayerFile.open(url, as: layer)
+        }
+    }
+
+    // A view can run any query, an endless one included, inside the reader's first count or search. These views are
+    // harmless and give the same rows, so the file would open without the check and a regression fails, not hangs.
+
+    @Test("a view in place of the main table is corrupt", arguments: layers)
+    func mainTableView(layer: Layer) throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "view.sqlite")
+        try write(layer, to: url)
+        let table = layer.mainTable
+        try LayerFileWriter.execute("""
+            ALTER TABLE \(table) RENAME TO \(table)_rows;
+            CREATE VIEW \(table) AS SELECT * FROM \(table)_rows;
+            """, in: url)
+        #expect(throws: QueryError.corruptData(file: "view.sqlite", detail: "the file defines a view")) {
+            _ = try LayerFile.open(url, as: layer)
+        }
+    }
+
+    @Test("a shadow table rewritten as a view is corrupt")
+    func shadowTableView() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "shadow-view.sqlite")
+        try write(.places, to: url)
+        // FTS5 reads its config table when it connects, so a view there runs inside the reader's own table checks.
+        try LayerFileWriter.execute("CREATE TABLE config_rows AS SELECT * FROM places_fts_config", in: url)
+        try LayerFileWriter.rewriteAsView("places_fts_config", selecting: "SELECT * FROM config_rows", in: url)
+        #expect(throws: QueryError.corruptData(file: "shadow-view.sqlite", detail: "the file defines a view")) {
+            _ = try LayerFile.open(url, as: .places)
         }
     }
 

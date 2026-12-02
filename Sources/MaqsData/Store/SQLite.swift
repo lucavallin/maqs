@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// A read-only SQLite connection to one layer file, opened as an immutable URI: no locks, no journal, no `-wal` or
-/// `-shm` file.
+/// `-shm` file. No value it reads or binds is longer than ``maximumValueBytes``.
 ///
 /// Apple's libsqlite3 invalidates the connection's descriptor when the file is unlinked or renamed while open: reads
 /// that miss SQLite's page cache then fail with `SQLITE_IOERR_VNODE`, which is ``QueryError/unreadable(file:)``.
@@ -10,12 +10,22 @@ import SQLite3
 /// Not `Sendable`: one reader actor owns each connection and runs every call to completion, so a connection and its
 /// statements are never used from two threads.
 final class Connection {
+    /// The longest string or blob a connection reads or binds (`SQLITE_LIMIT_LENGTH`; Apple's SQLite allows 2 GB).
+    ///
+    /// A layer file is untrusted, and a value is copied into a `String` and a geometry decoded into coordinates, so the
+    /// cap bounds what one value can make the reader allocate, as the PMTiles reader caps its lengths. 16 MiB is over
+    /// 200 times the longest value of the test region (a 70 KB trail path) and, as a polyline, millions of points. A
+    /// step that meets a longer value fails with `SQLITE_TOOBIG`, which is ``QueryError/corruptData(file:detail:)``;
+    /// the row's other columns and the file's other rows still read.
+    static let maximumValueBytes: Int32 = 16 << 20
+
     /// The file's last path component, the only name an error or a log line carries.
     let fileName: String
     private let handle: OpaquePointer
     private var statements: [String: Statement] = [:]
 
-    /// Opens `url` with `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` as `file:<percent-encoded path>?immutable=1`.
+    /// Opens `url` with `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` as `file:<percent-encoded path>?immutable=1` and
+    /// limits its values to ``maximumValueBytes``.
     ///
     /// SQLite reads nothing yet: a file that is not a database fails at the first statement, as ``QueryError/corruptData(file:detail:)``.
     /// - Throws: ``QueryError/cannotOpen(file:)`` when the URL is not a local file or SQLite cannot open it.
@@ -31,6 +41,7 @@ final class Connection {
         }
         // Extended codes tell a short read (a truncated file) from other I/O failures.
         sqlite3_extended_result_codes(handle, 1)
+        sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Self.maximumValueBytes)
         self.handle = handle
         self.fileName = fileName
     }
@@ -120,8 +131,13 @@ final class Statement {
     }
 
     /// Binds UTF-8 text, copied by SQLite, or NULL when `value` is nil.
+    ///
+    /// - Throws: ``QueryError/invalidInput(_:)`` for text longer than ``Connection/maximumValueBytes``. The connection's
+    ///   length limit would refuse it as `SQLITE_TOOBIG`, an error that reads as a damaged file, but text that long is a
+    ///   query argument, such as a search or an id, not a stored value.
     func bind(_ value: String?, at index: Int32) throws(QueryError) {
         guard let value else { return try check(sqlite3_bind_null(handle, index)) }
+        guard value.utf8.count <= Int(Connection.maximumValueBytes) else { throw .invalidInput("text must be at most 16 MiB") }
         let code = value.utf8CString.withUnsafeBufferPointer { buffer in
             // The count includes the terminating NUL, which SQLite must not store.
             sqlite3_bind_text64(handle, index, buffer.baseAddress, UInt64(buffer.count - 1), Self.transient, UInt8(SQLITE_UTF8))
