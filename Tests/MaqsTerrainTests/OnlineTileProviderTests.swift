@@ -105,11 +105,77 @@ private final class Counter: Sendable {
         let provider = try provider(configuration: configuration, cacheDirectory: directory.url)
         #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
         #expect(configuration.urlCache === originalCache)
+        #expect(configuration.httpAdditionalHeaders?["User-Agent"] == nil)
         let used = provider.session.configuration
         #expect(used.requestCachePolicy == .useProtocolCachePolicy)
         #expect(used.urlCache?.diskCapacity == 1 << 20)
         #expect(used.urlCache?.memoryCapacity == 0)
         #expect(used.httpAdditionalHeaders?["X-Maqs-Stub"] as? String == server.id)
+        #expect(used.httpAdditionalHeaders?["User-Agent"] as? String == Self.userAgent)
+        #expect(used.timeoutIntervalForResource == 60)
+        #expect(provider.session.delegate is SameOriginRedirects)
+    }
+
+    // MARK: Redirects and body size
+
+    @Test(arguments: [
+        "https://elsewhere.example.net/12/2187/1455",
+        "http://tiles.example.org/12/2187/1455",
+        "https://tiles.example.org:8443/12/2187/1455",
+    ])
+    func aRedirectToAnotherOriginIsRefused(target: String) async throws {
+        let targetURL = try #require(URL(string: target))
+        server.route(try Self.url(of: Self.key), status: 302, headers: ["Location": target], body: Data())
+        server.route(targetURL, body: try Self.fixtureTile())
+        let terrain = Terrain(providers: [try provider()], memoryCacheBytes: 64 << 20)
+        #expect(try await Self.sample(terrain, at: Self.centre(of: Self.key)) == .missing(.networkFailure))
+        #expect(server.requests.count == 1)
+        #expect(!server.requests.contains { $0.url == targetURL })
+    }
+
+    @Test func aRedirectOnTheSameOriginIsFollowed() async throws {
+        let moved = try #require(URL(string: "https://tiles.example.org/moved/12/2187/1455"))
+        server.route(try Self.url(of: Self.key), status: 301, headers: ["Location": moved.absoluteString], body: Data())
+        server.route(moved, body: try Self.fixtureTile())
+        let terrain = Terrain(providers: [try provider()], memoryCacheBytes: 64 << 20)
+        #expect(Self.isElevation(try await Self.sample(terrain, at: Self.centre(of: Self.key))))
+        #expect(server.requests.count == 2)
+        #expect(server.requests.last?.url == moved)
+        #expect(server.requests.last?.value(forHTTPHeaderField: "User-Agent") == Self.userAgent)
+    }
+
+    /// The fixture tile with zeros after it decodes as the tile (the WebP header gives its own length), so only the cap
+    /// keeps this body from being decoded.
+    @Test func aBodyOverTheCapIsDroppedUndecoded() async throws {
+        var body = try Self.fixtureTile()
+        body.append(Data(count: OnlineTileProvider.maxTileBytes + 1 - body.count))
+        server.route(try Self.url(of: Self.key), body: body)
+        let terrain = Terrain(providers: [try provider()], memoryCacheBytes: 64 << 20)
+        #expect(try await Self.sample(terrain, at: Self.centre(of: Self.key)) == .missing(.networkFailure))
+        #expect(server.requests.count == 1)
+    }
+
+    /// Reads `count` bytes as URLSession delivers a body, one at a time. A declared length of -1 is none: then only the
+    /// running count can refuse the body, as for one URLSession inflates beyond its declared length.
+    private static func read(_ count: Int, declaring declared: Int64 = -1, limit: Int = 8) async throws -> Data? {
+        let body = AsyncStream<UInt8> { continuation in
+            for byte in 0..<count { continuation.yield(UInt8(truncatingIfNeeded: byte)) }
+            continuation.finish()
+        }
+        return try await OnlineTileProvider.read(body, declaredLength: declared, limit: limit)
+    }
+
+    @Test func readKeepsABodyOfExactlyTheLimit() async throws {
+        #expect(try await Self.read(8) == Data(0..<8))
+        #expect(try await Self.read(8, declaring: 8) == Data(0..<8))
+    }
+
+    @Test func readDropsAnUndeclaredBodyOneByteOverTheLimit() async throws {
+        #expect(try await Self.read(9) == nil)
+    }
+
+    @Test func readRefusesADeclaredLengthOverTheLimitBeforeReading() async throws {
+        #expect(try await Self.read(0, declaring: 9) == nil)
     }
 
     @Test func a404IsNoData() async throws {

@@ -2,15 +2,25 @@ import Foundation
 
 /// Elevation tiles from an online terrarium source, with the etiquette a free demo server needs: an identifying
 /// User-Agent, the HTTP cache honoured, at most four requests at once, one request per tile however many callers want
-/// it, none for a tile nobody waits for any more, and none at all during a 429 cool-down. Every failure is a
+/// it, none for a tile nobody waits for any more, and none at all during a 429 cool-down. Redirects are followed only on
+/// the same origin (`SameOriginRedirects`) and a body is read up to `maxTileBytes`. Every failure is a
 /// `TileLoad.missing` value, never thrown.
 actor OnlineTileProvider: TileProvider {
     private static let concurrentRequests = 4
+    /// The most bytes one response body may have. `OnlineTerrainSource` takes tiles of at most 512 px, whose raw RGBA
+    /// pixels are 1 MiB and whose lossless WebP is a few hundred KB, so no honest tile comes near 4 MiB; the four
+    /// requests at once hold about 16 MiB of bodies at most, whatever a provider sends.
+    static let maxTileBytes = 4 << 20
+    /// The most seconds one tile may take from request to last byte. The `.default` configuration allows seven days, so
+    /// a body that trickles in could keep one of the four request slots that long.
+    private static let resourceTimeout: TimeInterval = 60
 
     /// What one request came back with, worked out off the actor (the decode is the expensive part).
     private enum Response: Sendable {
         case tile(ElevationTile, bytes: Int)
         case undecodable(bytes: Int)
+        /// A body over `maxTileBytes`, dropped unread past that point.
+        case oversized(status: Int)
         case status(Int, bytes: Int)
         case transportFailure(code: Int?)
     }
@@ -47,18 +57,23 @@ actor OnlineTileProvider: TileProvider {
     /// Source of waiter and flight ids.
     private var nextID: UInt64 = 0
 
-    /// `userAgent` is sent as given, so it already carries the package token. `cacheDirectory` nil keeps the
-    /// configuration's own `urlCache`.
+    /// `userAgent` is sent as given, so it already carries the package token; it goes on the session and again on each
+    /// request. `cacheDirectory` nil keeps the configuration's own `urlCache`.
     init(source: OnlineTerrainSource, userAgent: String, sessionConfiguration: URLSessionConfiguration,
          cacheDirectory: URL?, diskCacheBytes: Int, now: @escaping @Sendable () -> ContinuousClock.Instant) {
         // `copy()` of a URLSessionConfiguration always returns one; the fallback exists only to satisfy the cast.
         let configuration = sessionConfiguration.copy() as? URLSessionConfiguration ?? .default
+        var headers = configuration.httpAdditionalHeaders ?? [:]
+        headers["User-Agent"] = userAgent
+        configuration.httpAdditionalHeaders = headers
         if let cacheDirectory {
             configuration.urlCache = URLCache(memoryCapacity: 0, diskCapacity: diskCacheBytes, directory: cacheDirectory)
         }
         // The server's Cache-Control decides: a repeated look within its lifetime costs no request.
         configuration.requestCachePolicy = .useProtocolCachePolicy
-        self.session = URLSession(configuration: configuration)
+        configuration.timeoutIntervalForResource = Self.resourceTimeout
+        // The session keeps its delegate until `deinit` invalidates it.
+        self.session = URLSession(configuration: configuration, delegate: SameOriginRedirects(), delegateQueue: nil)
         self.source = source
         self.userAgent = userAgent
         self.now = now
@@ -170,21 +185,42 @@ actor OnlineTileProvider: TileProvider {
         return isCoolingDown(at: now()) ? .coolingDown : .send
     }
 
+    /// Sends one request and reads its body up to `maxTileBytes`; a longer body is dropped, its download cancelled, and
+    /// never decoded. A 2xx read this way is still stored in and served from the session's `URLCache`.
     private static func perform(_ request: URLRequest, on session: URLSession, tileSize: Int) async -> Response {
-        let data: Data
+        let body: URLSession.AsyncBytes
         let response: URLResponse
+        let received: Data?
         do {
-            (data, response) = try await session.data(for: request)
+            (body, response) = try await session.bytes(for: request)
+            received = try await read(body, declaredLength: response.expectedContentLength, limit: maxTileBytes)
         } catch {
             return .transportFailure(code: (error as? URLError)?.code.rawValue)
         }
+        // Stops the download of whatever is left of an oversized body.
+        if received == nil { body.task.cancel() }
         guard let http = response as? HTTPURLResponse else { return .transportFailure(code: nil) }
+        guard let data = received else { return .oversized(status: http.statusCode) }
         guard http.statusCode == 200 else { return .status(http.statusCode, bytes: data.count) }
         do {
             return .tile(try TerrariumDecoder.decode(data, expectedSize: tileSize), bytes: data.count)
         } catch {
             return .undecodable(bytes: data.count)
         }
+    }
+
+    /// The body of one response, or `nil` when it has more than `limit` bytes. A declared length over the limit is
+    /// refused before any byte is read. The count is checked as the bytes arrive too, because URLSession inflates a
+    /// `Content-Encoding: gzip` body itself, so what it delivers can be many times what it declared.
+    static func read<Body: AsyncSequence>(_ body: Body, declaredLength: Int64, limit: Int) async throws -> Data?
+        where Body.Element == UInt8 {
+        guard declaredLength <= Int64(limit) else { return nil }
+        var data = Data(capacity: max(Int(declaredLength), 0))
+        for try await byte in body {
+            guard data.count < limit else { return nil }
+            data.append(byte)
+        }
+        return data
     }
 
     /// Logs the outcome, updates the cool-down and turns the response into a tile load.
@@ -199,6 +235,9 @@ actor OnlineTileProvider: TileProvider {
             return .tile(decoded)
         case .undecodable(let bytes):
             logger.error("online terrain tile \(tile, privacy: .private): status 200, \(bytes, privacy: .public) bytes that are not a \(self.tileSize, privacy: .public) px terrarium tile")
+            return .missing(.networkFailure)
+        case .oversized(let status):
+            logger.error("online terrain tile \(tile, privacy: .private): status \(status, privacy: .public), body over \(Self.maxTileBytes, privacy: .public) bytes, dropped")
             return .missing(.networkFailure)
         case .status(404, let bytes):
             logger.info("online terrain tile \(tile, privacy: .private): status 404, \(bytes, privacy: .public) bytes")

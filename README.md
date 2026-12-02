@@ -432,6 +432,7 @@ MaqsTerrain/
 │   ├── LocalTileProvider.swift    # tiles from an installed PMTiles archive
 │   ├── OnlineTileProvider.swift   # a terrarium source online: identifying User-Agent, HTTP cache, four requests
 │   │                              #   at once, one request per tile however many callers want it
+│   ├── SameOriginRedirects.swift  # online tiles follow a redirect only to the same scheme, host and port
 │   ├── AsyncLimiter.swift         # at most N bodies at once, in arrival order, cancellable while waiting
 │   └── CoolDown.swift             # the pause after a 429: 60 s, doubling to 900 s
 ├── Public/
