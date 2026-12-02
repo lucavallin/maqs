@@ -19,6 +19,13 @@ private final class Counter: Sendable {
     func next() -> Int { value.withLock { $0 += 1; return $0 } }
 }
 
+/// Collects what the provider reports through its log sink.
+private final class LogRecorder: Sendable {
+    private let recorded = Mutex<[TerrainLogEvent]>([])
+    var events: [TerrainLogEvent] { recorded.withLock { $0 } }
+    func record(_ event: TerrainLogEvent) { recorded.withLock { $0.append(event) } }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct OnlineTileProviderTests {
     private static let template = "https://tiles.example.org/{z}/{x}/{y}"
     private static let userAgent = "Test/1 Maqs/0.1.0"
@@ -32,10 +39,11 @@ private final class Counter: Sendable {
     }
 
     private func provider(clock: TestClock = TestClock(), tileSize: Int = 512, configuration: URLSessionConfiguration? = nil,
-                          cacheDirectory: URL? = nil) throws -> OnlineTileProvider {
+                          cacheDirectory: URL? = nil, log: LogRecorder? = nil) throws -> OnlineTileProvider {
         let source = try OnlineTerrainSource(tiles: Self.template, format: "webp", tileSize: tileSize, minZoom: 0, maxZoom: 12)
         return OnlineTileProvider(source: source, userAgent: Self.userAgent, sessionConfiguration: configuration ?? server.configuration,
-                                  cacheDirectory: cacheDirectory, diskCacheBytes: 1 << 20, now: { clock.now })
+                                  cacheDirectory: cacheDirectory, diskCacheBytes: 1 << 20, now: { clock.now },
+                                  logSink: { log?.record($0) })
     }
 
     private static func fixtureTile() throws -> Data {
@@ -196,6 +204,24 @@ private final class Counter: Sendable {
         #expect(try await Self.sample(terrain, at: Self.centre(of: Self.key)) == .missing(.networkFailure))
     }
 
+    /// Offline, every tile of a call fails the same way; only the change of state is persisted.
+    @Test func aRunOfTransportErrorsPersistsOneLineUntilAnAnswerArrives() async throws {
+        let failing = TileKey(z: 12, x: 2186, y: 1455)
+        server.route(try Self.url(of: failing)) { _ in StubResponse(transportError: .notConnectedToInternet) }
+        server.route(try Self.url(of: Self.key), body: try Self.fixtureTile())
+        let log = LogRecorder()
+        let terrain = Terrain(providers: [try provider(log: log)], memoryCacheBytes: 64 << 20)
+        for _ in 0..<3 {
+            #expect(try await Self.sample(terrain, at: Self.centre(of: failing)) == .missing(.networkFailure))
+        }
+        let failed = TerrainLogEvent.transportFailing(code: URLError.Code.notConnectedToInternet.rawValue)
+        #expect(log.events == [failed])
+        #expect(Self.isElevation(try await Self.sample(terrain, at: Self.centre(of: Self.key))))
+        #expect(try await Self.sample(terrain, at: Self.centre(of: failing)) == .missing(.networkFailure))
+        #expect(log.events == [failed, failed])
+        #expect(server.requests.count == 5)
+    }
+
     @Test func garbageIsNetworkFailure() async throws {
         server.route(try Self.url(of: Self.key), body: Data("not a tile".utf8))
         let terrain = Terrain(providers: [try provider()], memoryCacheBytes: 64 << 20)
@@ -225,6 +251,26 @@ private final class Counter: Sendable {
         clock.advance(by: .seconds(31))
         #expect(Self.isElevation(try await Self.sample(terrain, at: point)))
         #expect(server.requests.count == 2)
+    }
+
+    /// A burst of 429s is one cool-down, so it persists one start line, and its end one more.
+    @Test func aCoolDownPersistsItsStartAndItsEndOnce() async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let keys = (0..<4).map { TileKey(z: 12, x: 2000 + $0, y: 1400) }
+        for key in keys { server.route(try Self.url(of: key)) { _ in StubResponse(status: 429, gate: gate) } }
+        let clock = TestClock()
+        let log = LogRecorder()
+        let terrain = Terrain(providers: [try provider(clock: clock, log: log)], memoryCacheBytes: 64 << 20)
+        let burst = Task { try await terrain.samples(at: keys.map(Self.centre), zoomLimits: keys.map { _ in 12 }) }
+        // All four requests are out before any 429 comes back.
+        try await Self.waitUntil { server.requests.count >= 4 }
+        gate.release()
+        #expect(try await burst.value.allSatisfy { $0 == .missing(.rateLimited) })
+        #expect(log.events == [.coolDownStarted(seconds: 60)])
+        clock.advance(by: .seconds(61))
+        #expect(try await Self.sample(terrain, at: Self.centre(of: Self.key)) == .missing(.noData))
+        #expect(log.events == [.coolDownStarted(seconds: 60), .coolDownEnded])
     }
 
     /// A 200 for a request sent before the 429 came back says nothing about the server's limit now.

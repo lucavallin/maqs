@@ -5,6 +5,9 @@ import Foundation
 /// it, none for a tile nobody waits for any more, and none at all during a 429 cool-down. Redirects are followed only on
 /// the same origin (`SameOriginRedirects`) and a body is read up to `maxTileBytes`. Every failure is a
 /// `TileLoad.missing` value, never thrown.
+///
+/// Each tile's outcome is logged at `debug`, which stays in memory, because one call can fetch 128 tiles. Changes of
+/// state are persisted: a cool-down starting or ending (`notice`), and transport errors starting (`error`).
 actor OnlineTileProvider: TileProvider {
     private static let concurrentRequests = 4
     /// The most bytes one response body may have. `OnlineTerrainSource` takes tiles of at most 512 px, whose raw RGBA
@@ -23,6 +26,11 @@ actor OnlineTileProvider: TileProvider {
         case oversized(status: Int)
         case status(Int, bytes: Int)
         case transportFailure(code: Int?)
+
+        /// Whether the server's answer arrived, whatever its status: everything but a transport failure.
+        var arrived: Bool {
+            if case .transportFailure = self { false } else { true }
+        }
     }
 
     /// One fetch of one tile and the callers waiting for it, by waiter id. The id tells a fetch its own flight from a
@@ -48,10 +56,14 @@ actor OnlineTileProvider: TileProvider {
     private let source: OnlineTerrainSource
     private let userAgent: String
     private let now: @Sendable () -> ContinuousClock.Instant
+    /// Told of each change of state persisted; nil unless a test passes one.
+    private let logSink: (@Sendable (TerrainLogEvent) -> Void)?
     private let limiter = AsyncLimiter(limit: concurrentRequests)
     private var coolDown = CoolDown()
     /// Whether a cool-down has started whose end is not logged yet.
     private var coolDownRunning = false
+    /// Whether a transport error has been persisted since the last answer arrived, so the next ones are not.
+    private var transportFailureLogged = false
     /// The flight of each tile being fetched. A key is present from the first caller until its fetch ends or is abandoned.
     private var flights: [TileKey: Flight] = [:]
     /// Source of waiter and flight ids.
@@ -60,7 +72,8 @@ actor OnlineTileProvider: TileProvider {
     /// `userAgent` is sent as given, so it already carries the package token; it goes on the session and again on each
     /// request. `cacheDirectory` nil keeps the configuration's own `urlCache`.
     init(source: OnlineTerrainSource, userAgent: String, sessionConfiguration: URLSessionConfiguration,
-         cacheDirectory: URL?, diskCacheBytes: Int, now: @escaping @Sendable () -> ContinuousClock.Instant) {
+         cacheDirectory: URL?, diskCacheBytes: Int, now: @escaping @Sendable () -> ContinuousClock.Instant,
+         logSink: (@Sendable (TerrainLogEvent) -> Void)? = nil) {
         // `copy()` of a URLSessionConfiguration always returns one; the fallback exists only to satisfy the cast.
         let configuration = sessionConfiguration.copy() as? URLSessionConfiguration ?? .default
         var headers = configuration.httpAdditionalHeaders ?? [:]
@@ -77,6 +90,7 @@ actor OnlineTileProvider: TileProvider {
         self.source = source
         self.userAgent = userAgent
         self.now = now
+        self.logSink = logSink
         self.zoomRange = source.minZoom...source.maxZoom
         self.tileSize = source.tileSize
     }
@@ -178,7 +192,7 @@ actor OnlineTileProvider: TileProvider {
     private func turn(of key: TileKey, flight: UInt64) -> Turn {
         guard let current = flights[key], current.id == flight, !current.waiters.isEmpty else {
             if flights[key]?.id == flight { flights[key] = nil }
-            logger.info("online terrain tile \(Self.describe(key), privacy: .private): not requested, nobody waits for it")
+            logger.debug("online terrain tile \(Self.describe(key), privacy: .private): not requested, nobody waits for it")
             return .abandoned
         }
         // A 429 may have arrived while this request waited for its turn.
@@ -226,33 +240,45 @@ actor OnlineTileProvider: TileProvider {
     /// Logs the outcome, updates the cool-down and turns the response into a tile load.
     private func settle(_ response: Response, for key: TileKey) -> TileLoad {
         let tile = Self.describe(key)
+        // An answer shows the transport works, so the next transport error is a change of state again.
+        if response.arrived { transportFailureLogged = false }
         switch response {
         case .tile(let decoded, let bytes):
-            logger.info("online terrain tile \(tile, privacy: .private): status 200, \(bytes, privacy: .public) bytes")
+            logger.debug("online terrain tile \(tile, privacy: .private): status 200, \(bytes, privacy: .public) bytes")
             // A tile that arrives during a pause answers a request sent before the 429 (it usually trails the 429,
             // having a body to carry), so it says nothing about the server's limit now and must not undo the doubling.
             if !isCoolingDown(at: now()) { coolDown.succeeded() }
             return .tile(decoded)
         case .undecodable(let bytes):
-            logger.error("online terrain tile \(tile, privacy: .private): status 200, \(bytes, privacy: .public) bytes that are not a \(self.tileSize, privacy: .public) px terrarium tile")
+            logger.debug("online terrain tile \(tile, privacy: .private): status 200, \(bytes, privacy: .public) bytes that are not a \(self.tileSize, privacy: .public) px terrarium tile")
             return .missing(.networkFailure)
         case .oversized(let status):
-            logger.error("online terrain tile \(tile, privacy: .private): status \(status, privacy: .public), body over \(Self.maxTileBytes, privacy: .public) bytes, dropped")
+            logger.debug("online terrain tile \(tile, privacy: .private): status \(status, privacy: .public), body over \(Self.maxTileBytes, privacy: .public) bytes, dropped")
             return .missing(.networkFailure)
         case .status(404, let bytes):
-            logger.info("online terrain tile \(tile, privacy: .private): status 404, \(bytes, privacy: .public) bytes")
+            logger.debug("online terrain tile \(tile, privacy: .private): status 404, \(bytes, privacy: .public) bytes")
             return .missing(.noData)
         case .status(429, let bytes):
-            logger.error("online terrain tile \(tile, privacy: .private): status 429, \(bytes, privacy: .public) bytes")
+            logger.debug("online terrain tile \(tile, privacy: .private): status 429, \(bytes, privacy: .public) bytes")
             startCoolDown()
             return .missing(.rateLimited)
         case .status(let status, let bytes):
-            logger.error("online terrain tile \(tile, privacy: .private): status \(status, privacy: .public), \(bytes, privacy: .public) bytes")
+            logger.debug("online terrain tile \(tile, privacy: .private): status \(status, privacy: .public), \(bytes, privacy: .public) bytes")
             return .missing(.networkFailure)
         case .transportFailure(let code):
-            logger.error("online terrain tile \(tile, privacy: .private): transport error \(code ?? 0, privacy: .public)")
+            logger.debug("online terrain tile \(tile, privacy: .private): transport error \(code ?? 0, privacy: .public)")
+            noteTransportFailure(code: code)
             return .missing(.networkFailure)
         }
+    }
+
+    /// Persists the first transport error since an answer arrived; offline, one call would otherwise persist a line for
+    /// each of its 128 tiles.
+    private func noteTransportFailure(code: Int?) {
+        guard !transportFailureLogged else { return }
+        transportFailureLogged = true
+        logger.error("online terrain requests failing: transport error \(code ?? 0, privacy: .public); further ones are logged at debug until an answer arrives")
+        logSink?(.transportFailing(code: code))
     }
 
     private func startCoolDown() {
@@ -263,6 +289,7 @@ actor OnlineTileProvider: TileProvider {
         coolDownRunning = true
         let seconds = coolDown.end.map { ($0 - instant).components.seconds } ?? 0
         logger.notice("online terrain cool-down started: no requests for \(seconds, privacy: .public) s")
+        logSink?(.coolDownStarted(seconds: seconds))
     }
 
     /// Whether a cool-down is running; logs the end of one the first time it is seen over.
@@ -271,6 +298,7 @@ actor OnlineTileProvider: TileProvider {
         if !active && coolDownRunning {
             coolDownRunning = false
             logger.notice("online terrain cool-down ended")
+            logSink?(.coolDownEnded)
         }
         return active
     }

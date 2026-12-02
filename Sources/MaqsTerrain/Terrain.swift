@@ -23,12 +23,15 @@ public actor Terrain {
     let memoryCacheBytes: Int
     /// Bumped by `setArchives`; a load that started under an older value does not cache its tiles, whose provider indexes are stale.
     private var generation = 0
+    /// Told of every archive that fails to open in `setArchives`; nil unless a test passes one.
+    private let logSink: (@Sendable (TerrainLogEvent) -> Void)?
 
     /// Local providers come first, the one with the highest zoom first; online providers last.
-    init(providers: [any TileProvider], memoryCacheBytes: Int) {
+    init(providers: [any TileProvider], memoryCacheBytes: Int, logSink: (@Sendable (TerrainLogEvent) -> Void)? = nil) {
         self.providers = Self.ordered(providers)
         self.cache = TileCache(byteLimit: memoryCacheBytes)
         self.memoryCacheBytes = memoryCacheBytes
+        self.logSink = logSink
     }
 
     /// Opens every archive and, when `online` is set, prepares the online source.
@@ -38,25 +41,35 @@ public actor Terrain {
     ///   ``TerrainError/notTerrain(_:)`` for an archive that holds something other than terrarium tiles, and
     ///   ``PMTilesError`` for one that cannot be read.
     public init(configuration: TerrainConfiguration) throws {
-        var providers: [any TileProvider] = try Self.localProviders(configuration.archives)
+        try self.init(configuration: configuration, logSink: nil)
+    }
+
+    /// As ``init(configuration:)``, with `logSink` told of the archives that fail to open and of the online source's
+    /// changes of state; tests pass one.
+    init(configuration: TerrainConfiguration, logSink: (@Sendable (TerrainLogEvent) -> Void)?) throws {
+        var providers: [any TileProvider] = try Self.localProviders(configuration.archives, logSink: logSink)
         if let source = configuration.online {
             guard !configuration.userAgent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw TerrainError.invalidConfiguration("an online source needs an app User-Agent")
             }
             providers.append(OnlineTileProvider(
                 source: source, userAgent: configuration.fullUserAgent, sessionConfiguration: configuration.urlSessionConfiguration,
-                cacheDirectory: configuration.cacheDirectory, diskCacheBytes: configuration.diskCacheBytes, now: configuration.now))
+                cacheDirectory: configuration.cacheDirectory, diskCacheBytes: configuration.diskCacheBytes, now: configuration.now,
+                logSink: logSink))
         }
-        self.init(providers: providers, memoryCacheBytes: configuration.memoryCacheBytes)
+        self.init(providers: providers, memoryCacheBytes: configuration.memoryCacheBytes, logSink: logSink)
     }
 
-    /// Opens every archive. One that fails is logged with its file name and the error case, and the error is thrown.
-    private static func localProviders(_ urls: [URL]) throws -> [any TileProvider] {
+    /// Opens every archive. One that fails is logged with its file name and the error case, reported to `logSink`, and
+    /// the error is thrown.
+    private static func localProviders(_ urls: [URL], logSink: (@Sendable (TerrainLogEvent) -> Void)?) throws -> [any TileProvider] {
         try urls.map { url throws -> any TileProvider in
             do {
                 return try LocalTileProvider(url: url)
             } catch {
-                logger.error("terrain archive \(url.lastPathComponent, privacy: .public) did not open: \(Self.errorCase(error), privacy: .public)")
+                let (file, errorCase) = (url.lastPathComponent, Self.errorCase(error))
+                logger.error("terrain archive \(file, privacy: .public) did not open: \(errorCase, privacy: .public)")
+                logSink?(.archiveUnopened(file: file, error: errorCase))
                 throw error
             }
         }
@@ -83,7 +96,7 @@ public actor Terrain {
     /// Nothing changes when an archive fails to open.
     /// - Throws: the same errors as ``init(configuration:)`` for archives.
     public func setArchives(_ urls: [URL]) throws {
-        let local = try Self.localProviders(urls)
+        let local = try Self.localProviders(urls, logSink: logSink)
         providers = Self.ordered(local + providers.filter(\.isOnline))
         generation += 1
         cache.removeAll()
