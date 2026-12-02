@@ -123,8 +123,11 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// `TransferError`.
     ///
     /// Resumes from the key's resume data when it is usable. `progress` receives the bytes the current transfer has
-    /// written; a caller that joins a running transfer gets one call at once with the bytes written so far. When the
-    /// calling task is cancelled the transfer is cancelled, for every caller waiting on it.
+    /// written; a caller that joins a running transfer gets one call at once with the bytes written so far.
+    ///
+    /// Cancellation is checked once, after the transfer is registered: a caller already cancelled then cancels the
+    /// transfer, for every caller waiting on it. To stop a transfer that is running, the caller wraps this call in
+    /// `withTaskCancellationHandler` with a handler that calls ``cancel(key:)``, as `Installer.fetch` does.
     func download(_ request: Request, progress: @escaping @Sendable (Int64) -> Void) async throws {
         let running = await urlSession.allTasks
             .compactMap { $0 as? URLSessionDownloadTask }
@@ -291,8 +294,9 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     ///
     /// The resume file is read and deleted before URLSession sees it: `downloadTask(withResumeData:)` raises an
     /// uncaught Objective-C exception on bytes it cannot parse (seen with non-plist bytes and with a wrongly typed
-    /// value), so only a property-list dictionary is handed over, and only once it is deleted. A blob that still
-    /// crashes it does so once, not on every launch; one that cannot be deleted is not used.
+    /// value; ADR 0014, the "Resume data" row; pinned by `DownloadSessionTests.unusableResumeData`), so only a
+    /// property-list dictionary is handed over, and only once it is deleted. A blob that still crashes it does so
+    /// once, not on every launch; one that cannot be deleted is not used.
     ///
     /// Either task carries `request.expectedBytes` as its byte estimate before the caller resumes it.
     private func makeTask(for request: Request) -> (task: URLSessionDownloadTask, resumed: Bool) {

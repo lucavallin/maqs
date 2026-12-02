@@ -4,7 +4,7 @@ import Testing
 @testable import MaqsData
 
 extension OpeningTests {
-    // MARK: errors
+    // MARK: Errors
 
     /// A rejected file under nested folders, as an app's container holds it.
     enum Rejection: String, CaseIterable, Sendable {

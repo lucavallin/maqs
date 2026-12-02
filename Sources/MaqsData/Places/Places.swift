@@ -42,8 +42,13 @@ public actor Places {
     /// - Parameters:
     ///   - cone: Where to look.
     ///   - kinds: Only these kinds; nil for all, an empty set finds nothing.
-    ///   - limit: At least 1; nil for no limit.
-    /// - Throws: ``QueryError/invalidInput(_:)`` for a limit under 1, before any file is read; otherwise a file error.
+    ///   - limit: At least 1; nil returns every place within the cone's `maxDistance` (at most 500 km), which for a
+    ///     full circle can be every place in the open files.
+    /// - Returns: The places in the cone with their distance, bearing and offset from the cone's bearing, nearest
+    ///   first.
+    /// - Throws: ``QueryError/invalidInput(_:)`` for a limit under 1, before any file is read;
+    ///   ``QueryError/unreadable(file:)`` when SQLite cannot read a file and ``QueryError/corruptData(file:detail:)``
+    ///   when it finds one damaged.
     public func places(in cone: BearingCone, kinds: Set<PlaceKind>? = nil, limit: Int? = nil) throws(QueryError) -> [PlaceInCone] {
         if let limit, limit < 1 { throw .invalidInput("limit must be at least 1") }
         if kinds?.isEmpty == true { return [] }
@@ -101,7 +106,10 @@ public actor Places {
     ///   - area: The box to look in.
     ///   - kinds: Only these kinds; nil for all, an empty set finds nothing.
     ///   - limit: 1...5000.
-    /// - Throws: ``QueryError/invalidInput(_:)`` for a limit out of range, before any file is read; otherwise a file error.
+    /// - Returns: At most `limit` places, highest `rank_score` first.
+    /// - Throws: ``QueryError/invalidInput(_:)`` for a limit out of range, before any file is read;
+    ///   ``QueryError/unreadable(file:)`` when SQLite cannot read a file and ``QueryError/corruptData(file:detail:)``
+    ///   when it finds one damaged.
     public func places(in area: QueryArea, kinds: Set<PlaceKind>? = nil, limit: Int = 500) throws(QueryError) -> [Place] {
         guard (1...5000).contains(limit) else { throw .invalidInput("limit must be within 1...5000") }
         if kinds?.isEmpty == true { return [] }
@@ -132,8 +140,10 @@ public actor Places {
     ///   - text: What the user typed; blank text finds nothing.
     ///   - kinds: Only these kinds; nil for all, an empty set finds nothing.
     ///   - limit: 1...500.
+    /// - Returns: At most `limit` places, highest `rank_score` first; empty for blank text.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a limit out of range, before any file is read, and for a `text`
-    ///   longer than 16 MiB once quoted for full-text search; otherwise a file error.
+    ///   longer than 16 MiB once quoted for full-text search; ``QueryError/unreadable(file:)`` when SQLite cannot
+    ///   read a file and ``QueryError/corruptData(file:detail:)`` when it finds one damaged.
     public func search(_ text: String, kinds: Set<PlaceKind>? = nil, limit: Int = 50) throws(QueryError) -> [Place] {
         guard (1...500).contains(limit) else { throw .invalidInput("limit must be within 1...500") }
         let words = FullText.words(text)
@@ -165,7 +175,9 @@ public actor Places {
 
     /// The place with the stable key `id`, from the first file that holds it; nil when none does.
     ///
-    /// - Throws: ``QueryError/invalidInput(_:)`` for an `osmType` longer than 16 MiB; otherwise a file error.
+    /// - Throws: ``QueryError/invalidInput(_:)`` for an `osmType` longer than 16 MiB;
+    ///   ``QueryError/unreadable(file:)`` when SQLite cannot read a file and ``QueryError/corruptData(file:detail:)``
+    ///   when it finds one damaged.
     public func place(_ id: PlaceID) throws(QueryError) -> Place? {
         for file in files {
             let statement = try file.connection.prepare("\(Self.select) WHERE p.osm_type = ?1 AND p.osm_id = ?2")
@@ -180,7 +192,8 @@ public actor Places {
     /// The place with row id `featureID` in the file of `region`; nil when the region is not installed or has no
     /// such row.
     ///
-    /// - Throws: A file error.
+    /// - Throws: ``QueryError/unreadable(file:)`` when SQLite cannot read the region's file and
+    ///   ``QueryError/corruptData(file:detail:)`` when it finds the file damaged.
     public func place(region: String, featureID: Int64) throws(QueryError) -> Place? {
         guard let file = files.first(where: { $0.region == region }) else { return nil }
         let statement = try file.connection.prepare("\(Self.select) WHERE p.id = ?1")

@@ -4,6 +4,8 @@ internal import SQLite3
 /// Why a reader could not open its files or answer a query.
 ///
 /// A file is always named by its last path component, never its full path, which holds the app's container.
+///
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
 public enum QueryError: Error, Equatable, LocalizedError {
     /// SQLite could not open the file: it is missing, or the URL is not a local file.
     case cannotOpen(file: String)

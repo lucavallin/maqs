@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-/// The three search tiers of ``Trails/search(_:near:difficulty:limit:)`` (`docs/superpowers/specs`, Trails).
+/// The three search tiers of ``Trails/search(_:near:difficulty:limit:)`` (ADR 0016, decision 4).
 enum TrailSearch {
     /// A trail that matched in a scan, with what ordering needs; the summary is loaded for the winners only.
     struct Candidate {
@@ -14,9 +14,9 @@ enum TrailSearch {
         let area: QueryArea?
     }
 
-    /// Parameter 1 of the full-text SQL is the `MATCH` expression.
     private static let scanColumns = "t.id, t.source, t.source_id, t.ref, t.ref_rei, t.name, t.difficulty, t.min_lon, t.min_lat, t.max_lon, t.max_lat"
     private static let plainSQL = "SELECT \(scanColumns) FROM trails t WHERE t.secondary_of IS NULL ORDER BY t.id"
+    /// Parameter 1 is the `MATCH` expression.
     private static let fullTextSQL = """
         SELECT \(scanColumns) FROM trails_fts JOIN trails t ON t.id = trails_fts.rowid \
         WHERE trails_fts MATCH ?1 AND t.secondary_of IS NULL ORDER BY t.id

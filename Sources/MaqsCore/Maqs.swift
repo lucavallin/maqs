@@ -454,6 +454,11 @@ public actor Maqs {
                 if index == 0 { turn.resume() } else { line[index].turn = turn }
             }
         } onCancel: {
+            // `onCancel` is synchronous and nonisolated (it runs on the thread that cancels), so a task is the only way
+            // back onto the actor; it needs no owner, because it only takes the waiter out of `line`. The order is
+            // safe: when the task was cancelled before the wait, this hop queues behind the continuation body above,
+            // which runs on the actor without suspending, so `cancelWaiting` finds the parked `turn`. A waiter that
+            // reached the front first is left to the caller's `Task.checkCancellation()`.
             Task { await self.cancelWaiting(ticket) }
         }
     }

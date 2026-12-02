@@ -383,6 +383,7 @@ MaqsCore/
 ├── Logging.swift                  # the module's os.Logger, and the signposts of an install's verify and move
 ├── Duration+Seconds.swift         # a Duration as a TimeInterval, for the cache-age checks
 ├── DecodingError+FieldDescription.swift # a decoding failure as its field path and reason, never the content
+├── MaqsCore.docc/MaqsCore.md      # the DocC landing page: what the module does, and its public types by topic
 ├── Catalog/CatalogBuilder.swift   # derives the catalog from the manifest, the layers and the installed packs
 ├── Install/
 │   ├── Installer.swift            # one pack: download every file (two at once), verify size and SHA-256, move

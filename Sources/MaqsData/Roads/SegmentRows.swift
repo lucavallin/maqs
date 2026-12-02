@@ -42,7 +42,8 @@ enum SegmentRows {
     /// The stored segment a caller's `segment` stands for, found through the R*Tree on the bounds of its geometry and
     /// filtered by way id, which beats the full scan of ``lookUp(_:in:)`` on a large file (`osm_way_id` has no index
     /// and the files are immutable). The first file with a hit wins. When no file answers the probe, for example
-    /// because the caller built the segment with a geometry the files do not hold, it falls back to the scan.
+    /// for a segment read before `Roads.setFiles(_:)` replaced its file with one that draws the way elsewhere, it
+    /// falls back to the scan.
     static func start(of segment: RoadSegment, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
         if let first = segment.geometry.first {
             var minLon = first.longitude, maxLon = first.longitude

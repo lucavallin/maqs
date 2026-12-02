@@ -1,10 +1,11 @@
 /// How completely a trail's geometry could be assembled.
 public enum GeometryStatus: Sendable, Equatable {
-    /// The legs run in order from one end to the other.
+    /// One continuous leg that uses every member way.
     case ordered
-    /// The legs are ordered but have gaps between some of them.
+    /// Several legs, separated by gaps; no member way is missing.
     case gaps
-    /// The geometry could not be ordered or is missing.
+    /// Any number of legs: a member way is missing from the source data (or has fewer than two located nodes), or
+    /// the trail has no geometry at all.
     case incomplete
     /// A status written by a newer data release, as the file states it.
     case other(String)

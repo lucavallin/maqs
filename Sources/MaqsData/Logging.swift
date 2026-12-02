@@ -1,8 +1,8 @@
 import os
 
 /// The one logger of `MaqsData`. A file is named by its last path component, never its full path, which holds the
-/// app's container. Query points, cone origins and road positions are logged only with `privacy: .private`, and
-/// queries are not logged at info: a lookahead runs every second.
+/// app's container. Queries are not logged (a lookahead runs every second), and neither are positions; a new log line
+/// that carries a query point, cone origin or road position logs it with `privacy: .private`.
 let logger = Logger(subsystem: "com.lucavallin.maqs", category: "data")
 
 /// Intervals for Instruments' os_signpost instrument, on the logger's subsystem and category: `open` (a reader's

@@ -4,7 +4,7 @@ import Testing
 @testable import MaqsData
 
 extension OpeningTests {
-    // MARK: damaged and missing files
+    // MARK: Damaged and missing files
 
     @Test("random bytes are corrupt")
     func randomBytes() throws {
@@ -89,7 +89,7 @@ extension OpeningTests {
         #expect(try listing(directory.url) == names)
     }
 
-    // MARK: several files
+    // MARK: Several files
 
     @Test("duplicate regions are rejected")
     func duplicateRegions() throws {

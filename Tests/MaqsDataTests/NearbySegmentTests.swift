@@ -105,7 +105,7 @@ import Testing
         _ = try await roads.segments(near: Self.origin, within: 500, limit: 100)
     }
 
-    // MARK: Review focus 1
+    // MARK: Invalid positions
 
     @Test("a position with no fix, NaN or infinity is invalidInput before any SQL runs",
           arguments: [
@@ -121,7 +121,7 @@ import Testing
         }
     }
 
-    // MARK: Review focus 2
+    // MARK: Two files and the search box
 
     @Test("the same file installed under two region names gives each way once")
     func sameFileTwice() async throws {

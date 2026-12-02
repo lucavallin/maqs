@@ -46,9 +46,12 @@ public actor Roads {
     ///   - position: A real position; the no-fix value and non-finite values are rejected.
     ///   - within: 1...500 metres.
     ///   - limit: 1...100.
+    /// - Returns: At most `limit` segments, nearest first, each with its distance, the distance along it and the
+    ///   heading at the nearest point.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a position or a bound out of range, before any file is read;
-    ///   ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline or a stored value
-    ///   longer than 16 MiB; otherwise a file error.
+    ///   ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline, a stored value
+    ///   longer than 16 MiB or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read
+    ///   a file.
     public func segments(near position: CLLocationCoordinate2D, within: Double = 50, limit: Int = 20) throws(QueryError) -> [NearbySegment] {
         guard Geodesy.isValid(position) else { throw .invalidInput("position must be a real coordinate") }
         guard (1...500).contains(within) else { throw .invalidInput("within must be within 1...500 metres") }
@@ -92,8 +95,9 @@ public actor Roads {
 
     /// The segment of the OSM way `id`, from the first file that holds it; nil when none does.
     ///
-    /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline or a
-    ///   stored value longer than 16 MiB; otherwise a file error.
+    /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline, a
+    ///   stored value longer than 16 MiB or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite
+    ///   cannot read a file.
     public func segment(_ id: RoadSegment.ID) throws(QueryError) -> RoadSegment? {
         try SegmentRows.lookUp(id, in: files)?.segment
     }
@@ -127,10 +131,12 @@ public actor Roads {
     ///   - position: The matched position. Its segment is read again from the open files by its id; `along` is
     ///     clamped to 0...length, and at the very end it continues from the node, at distance 0.
     ///   - distance: Above 0 and at most 10,000 metres.
+    /// - Returns: The corners ahead, nearest first, with the path the walk took, the forks where it guessed and why
+    ///   it stopped.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a distance out of range or an `along` that is not finite, before
     ///   any file is read; ``QueryError/unknownSegment(_:)`` when no open file holds the segment;
-    ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB;
-    ///   otherwise a file error.
+    ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB,
+    ///   or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file.
     public func cornersAhead(from position: RoadPosition, distance: Double = 1_000) throws(QueryError) -> Lookahead {
         guard distance > 0, distance <= 10_000 else {
             throw .invalidInput("distance must be above 0 and at most 10000 metres")

@@ -90,7 +90,7 @@ extension Layer {
         }
     }
 
-    // MARK: layers and versions
+    // MARK: Layers and versions
 
     @Test("each fixture opens as its layer and is rejected as the other two", arguments: layers)
     func fixtureLayers(layer: Layer) throws {
@@ -119,7 +119,7 @@ extension Layer {
         }
     }
 
-    // MARK: tables and columns
+    // MARK: Tables and columns
 
     @Test("a missing metadata table is incompatible", arguments: layers)
     func missingMetadata(layer: Layer) throws {
