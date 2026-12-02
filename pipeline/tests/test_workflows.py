@@ -1,12 +1,15 @@
-"""Shape assertions on the workflows: pinned actions, least privilege, no cancellation."""
+"""Shape assertions on the workflows: pinned actions, least privilege, no cancellation, locked uv
+syncs; and on what CI installs beside them: the gate tools' pins and Dependabot's updates."""
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+REPO = Path(__file__).resolve().parents[2]
+WORKFLOWS = REPO / ".github" / "workflows"
 # Every workflow on disk, so one added later is checked without editing a list. An empty glob would
 # turn each test parametrized over it into a skip, so it fails collection instead.
 ALL_WORKFLOWS = sorted(p.name for p in WORKFLOWS.glob("*.y*ml"))
@@ -256,6 +259,25 @@ def test_run_bodies_take_no_expressions(name):
         assert "${{" not in step.get("run", ""), step.get("name") or step["run"]
 
 
+# build-maps.yml still runs `uv sync --frozen`; moving the release workflow to UV_LOCKED is a change
+# of its own. A stale lock fails pipeline.yml first, which runs on every change under pipeline/.
+STALE_LOCK_EXCEPTIONS = {"build-maps.yml"}
+
+
+@pytest.mark.parametrize("name", [n for n in ALL_WORKFLOWS if n not in STALE_LOCK_EXCEPTIONS])
+def test_uv_syncs_fail_on_a_stale_lock(name):
+    """`--frozen` installs uv.lock without checking that it matches pyproject.toml, and the plain
+    `uv run` after it relocks on the runner, so CI would test versions the repository does not hold.
+    UV_LOCKED in the workflow's env (which uv refuses beside `--frozen`), or `--locked` on each
+    sync, makes uv fail instead."""
+    doc = load(name)
+    runs = [s["run"] for s in steps(doc) if "run" in s]
+    assert not [run for run in runs if "--frozen" in run]
+    if str(doc.get("env", {}).get("UV_LOCKED")) != "1":
+        syncs = [line for run in runs for line in run.splitlines() if "uv sync" in line]
+        assert [line for line in syncs if "--locked" not in line] == []
+
+
 @pytest.mark.parametrize("event", EVENTS)
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_pipeline_workflow_runs_when_any_workflow_changes(name, event):
@@ -317,7 +339,7 @@ def test_claude_config_workflow_runs_when_those_files_change(event):
 def test_claude_config_workflow_runs_only_the_config_tests():
     doc = load("claude-config.yml")
     assert [s["run"] for job in doc["jobs"].values() for s in job["steps"] if "run" in s] == [
-        "uv sync --frozen",
+        "uv sync",
         "uv run pytest -q tests/test_claude_config.py tests/test_claude_hooks.py",
     ]
 
@@ -429,7 +451,7 @@ def test_swift_guards_run_the_pipeline_golden_tests_with_pipeline_yml_setup():
     assert [s["uses"] for s in setup] == [pinned["uses"]]
     sync = guards_step("Install the pipeline's dependencies")
     golden = guards_step("The pipeline's golden tests pass against the committed fixtures")
-    assert sync["run"] == "cd pipeline && uv sync --frozen"
+    assert sync["run"] == "cd pipeline && uv sync --locked"
     assert golden["run"] == (
         "cd pipeline && uv run pytest -q tests/test_terrain_golden.py tests/test_data_golden.py"
     )
@@ -496,3 +518,30 @@ def test_swift_workflow_runs_when_a_script_that_writes_what_it_checks_changes(ev
         "scripts/update-data-golden.sh",
         "scripts/update-map-assets.sh",
     } <= set(paths)
+
+
+def test_gate_tools_are_pinned_exactly():
+    """pytest and ruff decide whether CI passes, so `uv lock --upgrade` must not move them: each is
+    raised in its own commit (ruff promotes rules in minor releases)."""
+    pyproject = tomllib.loads((REPO / "pipeline" / "pyproject.toml").read_text(encoding="utf-8"))
+    dev = pyproject["dependency-groups"]["dev"]
+    assert {re.split(r"[=<>!~ ]", spec)[0] for spec in dev} >= {"pytest", "ruff"}
+    assert [spec for spec in dev if not re.fullmatch(r"[\w.-]+==[\w.]+", spec)] == []
+
+
+def test_dependabot_proposes_monthly_updates_for_every_pinned_ecosystem():
+    """A SHA-pinned action gets no Dependabot alert, so version updates are the only signal for it.
+    Monthly, because a pull request that touches swift.yml or Package.resolved runs the macOS jobs;
+    one dependency per pull request (no groups). No workflow can merge them: only the release job,
+    which never runs on a pull request, gets more than `contents: read`
+    (test_token_is_read_only_unless_a_job_needs_more)."""
+    doc = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert doc["version"] == 2
+    updates = {(u["package-ecosystem"], u["directory"]): u for u in doc["updates"]}
+    assert len(updates) == len(doc["updates"])
+    assert set(updates) == {("swift", "/"), ("uv", "/pipeline"), ("github-actions", "/")}
+    for update in updates.values():
+        assert update["schedule"] == {"interval": "monthly"}
+        assert "groups" not in update
+    for event in EVENTS:
+        assert ".github/dependabot.yml" in triggers(load("pipeline.yml"))[event]["paths"]

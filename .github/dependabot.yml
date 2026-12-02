@@ -1,0 +1,30 @@
+# Dependabot version updates for every pinned ecosystem (ADR 0013, amendment 2026-12-02). Dependabot only opens
+# pull requests, one dependency each; nothing merges them automatically, and each one passes the same CI gates and
+# review as any other change. Monthly, because a pull request that touches swift.yml or Package.resolved runs the
+# slow, queued macOS jobs. Security updates are a repository setting and stay on.
+version: 2
+updates:
+  # Package.swift and the root Package.resolved (MapLibre Native). Dependabot does not touch the demo's
+  # Package.resolved: delete it and resolve again in the same pull request, or swift.yml's guard fails:
+  # rm Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  # xcodebuild -resolvePackageDependencies -project Examples/MaqsDemo/MaqsDemo.xcodeproj
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: monthly
+
+  # pipeline/pyproject.toml and pipeline/uv.lock. pytest and ruff are pinned exactly: raise one in its own pull
+  # request that also fixes what the new version reports.
+  - package-ecosystem: uv
+    directory: /pipeline
+    schedule:
+      interval: monthly
+
+  # The actions in .github/workflows. A SHA-pinned action gets no Dependabot alert, so these pull requests are the
+  # only signal for it; each moves the SHA and its version comment together. Before merging a new major of
+  # astral-sh/setup-uv, read its release notes for the inputs the workflows rely on (enable-cache, and github-token,
+  # which defaults to the job's token).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

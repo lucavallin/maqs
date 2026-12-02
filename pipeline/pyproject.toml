@@ -9,7 +9,9 @@ dependencies = ["click>=8.1", "pyyaml>=6.0", "osmium>=4.3", "pillow>=12.0", "jso
 maqs = "maqs.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff>=0.6"]
+# The gate tools are pinned exactly, so `uv lock --upgrade` cannot move them: raise one in its own
+# commit, which also fixes what the new version reports (ruff's minor releases promote rules).
+dev = ["pytest==9.1.1", "ruff==0.17.0"]
 
 [build-system]
 requires = ["hatchling"]

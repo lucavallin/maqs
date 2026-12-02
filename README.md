@@ -360,6 +360,7 @@ maqs/
 ├── scripts/                 # fixture, golden and map-asset generators (below)
 ├── docs/                    # architecture, data format, decisions, specs and plans
 ├── .github/workflows/       # swift.yml, pipeline.yml, build-maps.yml (see Continuous integration)
+├── .github/dependabot.yml   # monthly update pull requests for the Swift package, the pipeline and the actions
 ├── .gitignore               # Xcode and Swift build output, .cache/, dist/, Python caches, machine-local tool state,
 │                            #   environment files, private keys, certificates and provisioning profiles
 ├── README.md                # this file
@@ -702,6 +703,9 @@ docs/
 ├── swift.yml                      # the package: guards, macOS, iOS Simulator and the demo build
 ├── pipeline.yml                   # the pipeline: unit tests and the test-region smoke build
 └── build-maps.yml                 # the monthly data release
+
+.github/dependabot.yml             # Dependabot's monthly version updates: Package.swift, the pipeline's
+                                   #   pyproject.toml and uv.lock, the workflows' actions
 ```
 
 ## Getting started
@@ -816,14 +820,28 @@ queue, so the Swift workflow runs only when Swift paths change.
   - `guards`: the checks above;
   - `macos`: `swift build` and `swift test` with warnings as errors;
   - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build.
-- **`pipeline.yml`** (pushes and pull requests touching `pipeline/`, `config/`
-  or the workflows): `unit` (pytest and ruff) and `smoke` (the test region and
-  the base packs built from cached tools and the cached extract, then a CI
-  manifest assembled and validated).
+- **`pipeline.yml`** (pushes and pull requests touching `pipeline/`, `config/`,
+  the workflows or `.github/dependabot.yml`): `unit` (pytest and ruff) and
+  `smoke` (the test region and the base packs built from cached tools and the
+  cached extract, then a CI manifest assembled and validated).
 - **`build-maps.yml`** (the 1st of each month at 03:00 UTC, or by hand): the
   data release — `prepare` plans the run and downloads each extract once,
   `build` builds each region in a matrix, `release` assembles the manifest,
   checks every asset and publishes. See [Releasing](#releasing).
+
+The pipeline's dependencies come from `pipeline/uv.lock` as committed: the
+`uv sync` of `pipeline.yml` and `swift.yml` fails when the lock does not match
+`pipeline/pyproject.toml`, so run `uv lock` in `pipeline/` after editing it.
+pytest and ruff are pinned exactly and raised one at a time, each in a change
+that fixes what the new version reports.
+
+Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) checks once a
+month and opens a pull request for each outdated dependency of the Swift
+package, the pipeline and the workflows' actions; none is merged
+automatically. A Swift update changes only the root `Package.resolved`:
+resolve the demo's again in the same pull request
+([Building & testing](#building--testing)). Read the release notes of a new
+`astral-sh/setup-uv` major before merging it.
 
 ## Releasing
 
