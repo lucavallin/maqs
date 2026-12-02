@@ -346,12 +346,76 @@ def test_swift_guards_refuse_required_reason_apis():
         s.get("name"): s["run"] for s in load("swift.yml")["jobs"]["guards"]["steps"] if "run" in s
     }
     run = steps["No required-reason API in the package's sources"]
-    assert 'if grep -rnIE "$api_re" Sources; then' in run
+    assert 'hits=$(grep -rnIE "$api_re" Sources) || [ "$?" -eq 1 ]' in run
     pattern = re.search(r"^\s*api_re='([^']+)'$", run, re.MULTILINE)
     assert pattern
     api_re = re.compile(pattern.group(1))
     assert [line for line in REQUIRED_REASON_CALLS if not api_re.search(line)] == []
     assert [line for line in ALLOWED_CALLS if api_re.search(line)] == []
+
+
+def guards_step(name: str) -> dict:
+    steps = load("swift.yml")["jobs"]["guards"]["steps"]
+    return next(s for s in steps if s.get("name") == name)
+
+
+def test_swift_guards_never_read_a_grep_error_as_a_pass():
+    """grep's status 2 is an error; inside an `if`, or behind 2>/dev/null, it reads as "no match".
+    test_workflow_steps.py fails each grep of the grep guards in turn."""
+    for step in load("swift.yml")["jobs"]["guards"]["steps"]:
+        run = step.get("run", "")
+        assert "2>/dev/null" not in run, step.get("name")
+        assert not re.search(r"^\s*(el)?if\b.*\bgrep\b", run, re.MULTILINE), step.get("name")
+
+
+def test_swift_guards_compare_the_demo_maplibre_pin_with_the_root():
+    """R200: Xcode keeps the demo's pin while it fits the range, so a root bump needs this check."""
+    step = guards_step("The demo pins MapLibre to the root's version and revision")
+    run = step["run"]
+    assert step["shell"] == "bash"
+    assert (
+        'jq -er \'.pins[] | select(.identity == "maplibre-gl-native-distribution")'
+        ' | "\\(.state.version) \\(.state.revision)"\' "$1"'
+    ) in run
+    assert (
+        "demo=Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/"
+        "Package.resolved"
+    ) in run
+    assert "root_pin=$(pin Package.resolved)" in run and 'demo_pin=$(pin "$demo")' in run
+    assert 'if [ "$root_pin" != "$demo_pin" ]; then' in run
+    assert (
+        "xcodebuild -resolvePackageDependencies -project Examples/MaqsDemo/MaqsDemo.xcodeproj"
+        in run
+    )
+
+
+def test_swift_guards_lint_the_shell_scripts():
+    assert guards_step("Shell scripts pass shellcheck") == {
+        "name": "Shell scripts pass shellcheck",
+        "run": "shellcheck pipeline/bootstrap.sh scripts/*.sh",
+    }
+
+
+def test_swift_guards_run_the_pipeline_golden_tests_with_pipeline_yml_setup():
+    """pipeline.yml does not run on Tests/**, so a fixture-only change runs the golden tests here.
+    The run lines carry their own cd: no working-directory, defaults or env, so a replay of the run
+    bodies from the repository root runs them as CI does."""
+    guards = load("swift.yml")["jobs"]["guards"]
+    steps = guards["steps"]
+    setup = [s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@")]
+    unit = load("pipeline.yml")["jobs"]["unit"]["steps"]
+    pinned = next(s for s in unit if s.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert [s["uses"] for s in setup] == [pinned["uses"]]
+    sync = guards_step("Install the pipeline's dependencies")
+    golden = guards_step("The pipeline's golden tests pass against the committed fixtures")
+    assert sync["run"] == "cd pipeline && uv sync --frozen"
+    assert golden["run"] == (
+        "cd pipeline && uv run pytest -q tests/test_terrain_golden.py tests/test_data_golden.py"
+    )
+    assert steps.index(setup[0]) < steps.index(sync) < steps.index(golden)
+    assert "defaults" not in guards and "env" not in guards
+    assert not any("working-directory" in s or "env" in s for s in steps)
+    assert guards["timeout-minutes"] == 5
 
 
 def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
@@ -399,3 +463,15 @@ def test_swift_workflow_is_path_filtered(event):
     paths = triggers(load("swift.yml"))[event]["paths"]
     assert "Package.swift" in paths and "Sources/**" in paths and "Tests/**" in paths
     assert not any(p.startswith("pipeline") or p.startswith("docs") for p in paths)
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_swift_workflow_runs_when_a_script_that_writes_what_it_checks_changes(event):
+    # Each rewrites files the Swift tests or the guards read; the guards also shellcheck them.
+    paths = triggers(load("swift.yml"))[event]["paths"]
+    assert {
+        "scripts/update-fixtures.sh",
+        "scripts/update-terrain-golden.sh",
+        "scripts/update-data-golden.sh",
+        "scripts/update-map-assets.sh",
+    } <= set(paths)

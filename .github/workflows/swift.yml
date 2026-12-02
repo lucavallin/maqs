@@ -9,6 +9,8 @@ on:
       - "Sources/**"
       - "Tests/**"
       - scripts/update-fixtures.sh
+      - scripts/update-terrain-golden.sh
+      - scripts/update-data-golden.sh
       - scripts/update-map-assets.sh
       - "Examples/**"
       - config/sources.json
@@ -20,6 +22,8 @@ on:
       - "Sources/**"
       - "Tests/**"
       - scripts/update-fixtures.sh
+      - scripts/update-terrain-golden.sh
+      - scripts/update-data-golden.sh
       - scripts/update-map-assets.sh
       - "Examples/**"
       - config/sources.json
@@ -40,6 +44,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
+      # The grep guards take grep's status 0 (a match) or 1 (none) as an answer and fail on any other: 2 is an
+      # error, such as a bad pattern or an unreadable file, and must not read as a clean tree. Each pipeline is
+      # printf into one grep, so pipefail's status is that grep's; git ls-files runs on its own for the same
+      # reason. The offending files or lines are printed before the message.
       - name: MapLibre is imported only by MaqsUI's map layer and its test target
         shell: bash
         run: |
@@ -48,24 +56,31 @@ jobs:
           # map view layer under Map/ imports it, and no public declaration names an MLN type (ADR 0017).
           # .claude/hooks/guard-edit.py checks edits with the same patterns; test_claude_hooks.py keeps them equal.
           import_re='^\s*(@\w+\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+(\w+\s+)?MapLibre\b'
-          if grep -rlE --include='*.swift' "$import_re" Sources Tests Examples 2>/dev/null | grep -v -E '^(Sources/MaqsUI|Tests/MaqsUITests)/'; then
-            echo 'import MapLibre outside Sources/MaqsUI and Tests/MaqsUITests' >&2; exit 1
+          files=$(grep -rlE --include='*.swift' "$import_re" Sources Tests Examples) || [ "$?" -eq 1 ]
+          outside=$(printf '%s\n' "$files" | grep -v -E '^(Sources/MaqsUI|Tests/MaqsUITests)/') || [ "$?" -eq 1 ]
+          if [ -n "$outside" ]; then
+            printf '%s\n' "$outside"; echo 'import MapLibre outside Sources/MaqsUI and Tests/MaqsUITests' >&2; exit 1
           fi
-          if grep -rlE --include='*.swift' "$import_re" Sources/MaqsUI | grep -E '^Sources/MaqsUI/((Style|Content|Gateway|Attribution|Public)/|Map/(MaqsMap|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)'; then
-            echo 'inside MaqsUI only the map view layer under Map/ imports MapLibre' >&2; exit 1
+          inside=$(printf '%s\n' "$files" | grep -E '^Sources/MaqsUI/((Style|Content|Gateway|Attribution|Public)/|Map/(MaqsMap|MapInputs|Connectivity\+Monitor)\.swift$|[^/]+\.swift$)') || [ "$?" -eq 1 ]
+          if [ -n "$inside" ]; then
+            printf '%s\n' "$inside"; echo 'inside MaqsUI only the map view layer under Map/ imports MapLibre' >&2; exit 1
           fi
-          if grep -rnE --include='*.swift' '^\s*public\b.*\bMLN[A-Z]' Sources/MaqsUI; then
-            echo 'a public MaqsUI declaration names a MapLibre type' >&2; exit 1
+          public=$(grep -rnE --include='*.swift' '^\s*public\b.*\bMLN[A-Z]' Sources/MaqsUI) || [ "$?" -eq 1 ]
+          if [ -n "$public" ]; then
+            printf '%s\n' "$public"; echo 'a public MaqsUI declaration names a MapLibre type' >&2; exit 1
           fi
       - name: SwiftUI code is MV, with no ViewModels or Combine-era observation
         shell: bash
         run: |
           # Views read @Observable models through @State, @Environment, @Bindable or a plain property (CLAUDE.md).
-          if grep -rnE --include='*.swift' '\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject)\b|@Published\b|\.environmentObject\(|\b[A-Za-z]*(ViewModel|VM)\b' Sources Tests Examples; then
-            echo 'a ViewModel or Combine-era observation' >&2; exit 1
+          hits=$(grep -rnE --include='*.swift' '\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject)\b|@Published\b|\.environmentObject\(|\b[A-Za-z]*(ViewModel|VM)\b' Sources Tests Examples) || [ "$?" -eq 1 ]
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits"; echo 'a ViewModel or Combine-era observation' >&2; exit 1
           fi
-          if git ls-files | grep -E '(ViewModel|VM)\.swift$'; then
-            echo 'a Swift file named like a ViewModel' >&2; exit 1
+          files=$(git ls-files)
+          named=$(printf '%s\n' "$files" | grep -E '(ViewModel|VM)\.swift$') || [ "$?" -eq 1 ]
+          if [ -n "$named" ]; then
+            printf '%s\n' "$named"; echo 'a Swift file named like a ViewModel' >&2; exit 1
           fi
       - name: No required-reason API in the package's sources
         shell: bash
@@ -74,7 +89,9 @@ jobs:
           # it, or App Store Connect refuses the app that links it; no Maqs target ships one. MaqsPMTiles reads the
           # archive size with lseek for that reason. -I skips the bundled glyphs; no --include, so C sources count too.
           api_re='\b(fstat|fstatat|lstat|stat|getattrlist|getattrlistbulk|fgetattrlist|getattrlistat|statfs|statvfs|fstatfs|fstatvfs)\(|\.(creationDate|modificationDate|contentModificationDateKey|creationDateKey|volumeAvailableCapacity\w*Key|volumeTotalCapacityKey|systemFreeSize|systemSize|systemUptime)\b|mach_absolute_time|UserDefaults|activeInputModes'
-          if grep -rnIE "$api_re" Sources; then
+          hits=$(grep -rnIE "$api_re" Sources) || [ "$?" -eq 1 ]
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits"
             echo 'a required-reason API in Sources: avoid it, or give that target a PrivacyInfo.xcprivacy and narrow this check' >&2; exit 1
           fi
       # The PreToolUse edit guard sees only Claude's file-tool edits; this scan holds Bash and human edits to
@@ -99,16 +116,49 @@ jobs:
         run: |
           size_kb=$(du -sk Tests/MaqsTestSupport/Fixtures | cut -f1)
           echo "fixtures: ${size_kb} KB"
-          test "$size_kb" -le 8192
+          if [ "$size_kb" -gt 8192 ]; then
+            echo "fixtures are ${size_kb} KB, over the 8192 KB cap (ADR 0014): shrink the test region and rerun scripts/update-fixtures.sh" >&2
+            exit 1
+          fi
       - name: No binary data outside the fixtures and the bundled glyphs
         shell: bash
         run: |
           # The bundled glyphs are the one generated asset committed outside the fixtures, .pbf files only, written by
           # scripts/update-map-assets.sh (ADR 0017). A .pmtiles or .sqlite file is refused there too.
-          if git ls-files | grep -E '\.(pmtiles|sqlite|pbf)$' | grep -v '^Tests/MaqsTestSupport/Fixtures/' \
-            | grep -v -E '^Sources/MaqsUI/MapAssets/glyphs/.*\.pbf$'; then
-            echo 'generated data outside Tests/MaqsTestSupport/Fixtures and the bundled glyphs' >&2; exit 1
+          files=$(git ls-files)
+          data=$(printf '%s\n' "$files" | grep -E '\.(pmtiles|sqlite|pbf)$') || [ "$?" -eq 1 ]
+          stray=$(printf '%s\n' "$data" | grep -v -E '^(Tests/MaqsTestSupport/Fixtures/|Sources/MaqsUI/MapAssets/glyphs/.*\.pbf$)') || [ "$?" -eq 1 ]
+          if [ -n "$stray" ]; then
+            printf '%s\n' "$stray"; echo 'generated data outside Tests/MaqsTestSupport/Fixtures and the bundled glyphs' >&2; exit 1
           fi
+      - name: The demo pins MapLibre to the root's version and revision
+        shell: bash
+        run: |
+          # Xcode resolves the demo's packages on its own and keeps any pin that still fits the range, so a root bump
+          # leaves the demo on the old MapLibre unless its Package.resolved is resolved again. jq -e fails a file
+          # with no MapLibre pin.
+          demo=Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          pin() { jq -er '.pins[] | select(.identity == "maplibre-gl-native-distribution") | "\(.state.version) \(.state.revision)"' "$1" \
+            || { echo "$1 has no maplibre-gl-native-distribution pin" >&2; return 1; }; }
+          root_pin=$(pin Package.resolved)
+          demo_pin=$(pin "$demo")
+          if [ "$root_pin" != "$demo_pin" ]; then
+            echo "MapLibre is $root_pin in Package.resolved but $demo_pin in the demo's: run rm $demo, then xcodebuild -resolvePackageDependencies -project Examples/MaqsDemo/MaqsDemo.xcodeproj (skill /resolve-demo-packages), and commit the result" >&2
+            exit 1
+          fi
+          echo "MapLibre: $root_pin"
+      # pipeline/bootstrap.sh is outside this workflow's paths, which keep pipeline-only changes off the macOS
+      # runners, so a change to it alone is linted on this workflow's next run.
+      - name: Shell scripts pass shellcheck
+        run: shellcheck pipeline/bootstrap.sh scripts/*.sh
+      # The pipeline's golden tests tie the committed goldens to its decoder and sampler. pipeline.yml does not run
+      # on Tests/**, so a change to the fixtures alone is checked here, on Ubuntu, with no provider request.
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with: { enable-cache: true }
+      - name: Install the pipeline's dependencies
+        run: cd pipeline && uv sync --frozen
+      - name: The pipeline's golden tests pass against the committed fixtures
+        run: cd pipeline && uv run pytest -q tests/test_terrain_golden.py tests/test_data_golden.py
 
   macos:
     runs-on: macos-latest

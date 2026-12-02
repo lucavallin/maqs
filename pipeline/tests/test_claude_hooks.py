@@ -256,6 +256,31 @@ def test_guard_finds_nothing_in_the_repository():
     assert result.returncode == 0, result.stdout
 
 
+@pytest.mark.parametrize(
+    "rel", ["Sources/MaqsCore/Releases.swift", "Examples/MaqsDemo/ReleasesScreen.swift"]
+)
+def test_scan_refuses_the_github_rest_api_in_client_code(tmp_path, rel):
+    """Clients reach GitHub only through releases/latest/download/ and raw main (R202): the REST
+    API allows 60 unauthenticated requests an hour per IP. swift.yml's scan step is the CI guard."""
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        'let url = URL(string: "https://api.github.com/repos/o/r/releases/latest")\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, str(HOOKS / "guard-edit.py"), "--scan", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        f"{rel}: S10 clients never call the GitHub REST API (60 requests/hour); "
+        "use releases/latest/download/"
+    ]
+
+
 def test_guard_and_swift_workflow_share_their_patterns():
     """swift.yml's guards job checks the same patterns in CI, which also sees edits made in Bash."""
     spec = importlib.util.spec_from_file_location("guard_edit", HOOKS / "guard-edit.py")

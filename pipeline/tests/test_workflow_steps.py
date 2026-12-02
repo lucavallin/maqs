@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -212,19 +213,54 @@ SOURCES_JSON = "Bundled sources.json matches config/sources.json"
 VERSION = "MaqsTerrain and MaqsCore carry the same version"
 FIXTURES = "Fixtures stay under the cap"
 BINARY = "No binary data outside the fixtures and the bundled glyphs"
+MAPLIBRE_PIN = "The demo pins MapLibre to the root's version and revision"
+SHELLCHECK = "Shell scripts pass shellcheck"
+# These two run the pipeline's golden tests on the real tree, as pipeline.yml's unit job does, so
+# they are not run over the throwaway tree; test_workflows.py pins their run lines.
+PIPELINE_STEPS = {
+    "Install the pipeline's dependencies",
+    "The pipeline's golden tests pass against the committed fixtures",
+}
+assert GUARDS.keys() >= PIPELINE_STEPS, sorted(PIPELINE_STEPS - GUARDS.keys())
+DEMO_RESOLVED = (
+    "Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+)
+MAPLIBRE_REVISION = "13e41ab3d77ff5113e7e5d4ee87803b1f81f5683"
 
 
 def version_file(name: str, version: str) -> str:
     return f'enum {name} {{\n    static let string = "{version}"\n}}\n'
 
 
+def resolved_file(*pins: tuple[str, str, str]) -> str:
+    """A Package.resolved holding `pins`, each an (identity, version, revision)."""
+    entries = [
+        {
+            "identity": identity,
+            "kind": "remoteSourceControl",
+            "location": f"https://github.com/maplibre/{identity}",
+            "state": {"revision": revision, "version": version},
+        }
+        for identity, version, revision in pins
+    ]
+    return json.dumps({"originHash": "0" * 64, "pins": entries, "version": 3}, indent=2) + "\n"
+
+
+MAPLIBRE_PINNED = resolved_file(("maplibre-gl-native-distribution", "6.31.0", MAPLIBRE_REVISION))
+
+
 # Passes every guard: MapLibre only in MaqsUI's map layer and MaqsUITests, @Observable models,
-# equal versions and sources.json copies, a small fixture and a binary glyph whose bytes spell a
-# required-reason call (the grep's -I skips it).
+# equal versions and sources.json copies, a small fixture, a binary glyph whose bytes spell a
+# required-reason call (the grep's -I skips it), one MapLibre pin in both Package.resolved files
+# and shell scripts shellcheck passes.
 CLEAN_TREE: dict[str, str | bytes] = {
     ".claude/hooks/guard-edit.py": (REPO / ".claude" / "hooks" / "guard-edit.py").read_text(
         encoding="utf-8"
     ),
+    "Package.resolved": MAPLIBRE_PINNED,
+    DEMO_RESOLVED: MAPLIBRE_PINNED,
+    "pipeline/bootstrap.sh": '#!/usr/bin/env bash\nset -euo pipefail\necho "tools: $#"\n',
+    "scripts/update-fixtures.sh": '#!/usr/bin/env bash\nset -euo pipefail\ncd "$(dirname "$0")"\n',
     "config/sources.json": '{"version": 1}\n',
     "Sources/MaqsCore/Resources/sources.json": '{"version": 1}\n',
     "Sources/MaqsCore/MaqsVersion.swift": version_file("MaqsVersion", "0.1.0"),
@@ -264,7 +300,9 @@ def tree(tmp_path: Path, changes: dict[str, str | bytes]) -> Path:
     return root
 
 
-@pytest.mark.parametrize("name", [name for name, step in GUARDS.items() if "run" in step])
+@pytest.mark.parametrize(
+    "name", [name for name, step in GUARDS.items() if "run" in step and name not in PIPELINE_STEPS]
+)
 def test_every_guard_passes_on_a_clean_tree(tmp_path, name):
     result = run_step(GUARDS[name], tree(tmp_path, {}), environment(tmp_path), tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -405,6 +443,13 @@ def test_every_guard_passes_on_a_clean_tree(tmp_path, name):
             id="fixtures-over-8-mib",
         ),
         pytest.param(
+            FIXTURES,
+            {"Tests/MaqsTestSupport/Fixtures/test/big.pmtiles": OVER_THE_CAP},
+            "over the 8192 KB cap (ADR 0014): shrink the test region and rerun "
+            "scripts/update-fixtures.sh",
+            id="fixtures-over-8-mib-say-what-to-do",
+        ),
+        pytest.param(
             BINARY,
             {"Examples/MaqsDemo/Resources/veneto.pmtiles": b"PMTiles\x03\x00"},
             GENERATED,
@@ -416,9 +461,70 @@ def test_every_guard_passes_on_a_clean_tree(tmp_path, name):
             GENERATED,
             id="a-pbf-outside-the-glyphs",
         ),
+        pytest.param(
+            MAPLIBRE_PIN,
+            {DEMO_RESOLVED: resolved_file(("maplibre-gl-native-distribution", "6.31.0", "0" * 40))},
+            f"MapLibre is 6.31.0 {MAPLIBRE_REVISION} in Package.resolved but 6.31.0 {'0' * 40}",
+            id="the-demo-pins-another-revision",
+        ),
+        pytest.param(
+            MAPLIBRE_PIN,
+            {"Package.resolved": resolved_file(("other-package", "1.0.0", MAPLIBRE_REVISION))},
+            "Package.resolved has no maplibre-gl-native-distribution pin",
+            id="the-root-has-no-maplibre-pin",
+        ),
+        pytest.param(
+            SHELLCHECK,
+            {"scripts/update-data-golden.sh": "#!/usr/bin/env bash\ncd $1\n"},
+            "SC2086",
+            id="an-unquoted-expansion-in-a-script",
+        ),
     ],
 )
 def test_a_guard_fails_on_its_violation(tmp_path, name, changes, message):
     result = run_step(GUARDS[name], tree(tmp_path, changes), environment(tmp_path), tmp_path)
     assert result.returncode != 0
     assert message in result.stdout + result.stderr
+
+
+def failing_grep(tmp_path: Path) -> None:
+    """A `grep` ahead of the real one that counts its calls in tmp_path/calls and exits 2, as grep
+    does on an error, on call number $FAIL_AT; every other call runs the real grep."""
+    real = shutil.which("grep")
+    assert real
+    path = tmp_path / "stubs" / "grep"
+    path.parent.mkdir(exist_ok=True)
+    calls = shlex.quote(str(tmp_path / "calls"))
+    path.write_text(
+        f'#!/bin/sh\nn=$(( $(cat {calls} 2>/dev/null || echo 0) + 1 ))\necho "$n" > {calls}\n'
+        f'[ "$n" -eq "$FAIL_AT" ] && {{ echo "grep: error on call $n" >&2; exit 2; }}\n'
+        f'exec {shlex.quote(real)} "$@"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize("name", [MAPLIBRE, MV, REQUIRED_REASON, BINARY])
+def test_a_grep_guard_fails_when_any_of_its_greps_fails(tmp_path, name):
+    """grep exits 2 on an error such as a bad pattern; a guard that read that as "no match" would
+    pass while checking nothing. The clean run counts the step's greps, then each fails in turn."""
+    root = tree(tmp_path, {})
+    failing_grep(tmp_path)
+    clean = run_step(GUARDS[name], root, environment(tmp_path, FAIL_AT="0"), tmp_path)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    greps = int((tmp_path / "calls").read_text(encoding="utf-8"))
+    assert greps >= 1
+    for call in range(1, greps + 1):
+        (tmp_path / "calls").unlink()
+        result = run_step(GUARDS[name], root, environment(tmp_path, FAIL_AT=str(call)), tmp_path)
+        assert result.returncode != 0, f"grep call {call} of {greps} failed and the step passed"
+        assert f"grep: error on call {call}" in result.stderr
+
+
+@pytest.mark.parametrize("name", [MV, BINARY])
+def test_a_guard_fails_when_git_cannot_list_the_files(tmp_path, name):
+    root = tree(tmp_path, {})
+    stub(tmp_path, "git", "ls-files", 'echo "fatal: not a git repository" >&2; exit 128')
+    result = run_step(GUARDS[name], root, environment(tmp_path), tmp_path)
+    assert result.returncode != 0
+    assert "fatal: not a git repository" in result.stderr

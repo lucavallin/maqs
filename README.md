@@ -760,9 +760,10 @@ uv run maqs manifest --release data-ci --regions test  # a CI manifest from the 
   downloads pinned VersaTiles releases, checks each one's SHA-256, and rewrites
   `Sources/MaqsUI/MapAssets/`.
 - **The demo pins MapLibre as the root does.** After the root
-  `Package.resolved` changes, delete the demo's and resolve again, then check
-  the two revisions match: `rm Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`,
+  `Package.resolved` changes, delete the demo's and resolve again:
+  `rm Examples/MaqsDemo/MaqsDemo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`,
   then `xcodebuild -resolvePackageDependencies -project Examples/MaqsDemo/MaqsDemo.xcodeproj`.
+  CI fails while the two name a different MapLibre version or revision.
 - **Swift Testing prints a fake XCTest summary** ("Executed 0 tests"): read the
   `Test run with N tests` line.
 
@@ -794,7 +795,13 @@ Outputs go to `dist/<region>/` at the repository root, even when you run from `p
   - the bundled `sources.json` is a byte copy of `config/sources.json`;
   - `MaqsTerrain` and `MaqsCore` carry the same version;
   - the fixtures stay under their size cap;
-  - no binary data outside the fixtures and the bundled glyphs.
+  - no binary data outside the fixtures and the bundled glyphs;
+  - the demo's `Package.resolved` pins the same MapLibre version and revision
+    as the root's;
+  - `pipeline/bootstrap.sh` and `scripts/*.sh` pass `shellcheck`;
+  - the pipeline's golden tests pass against the committed fixtures, so a
+    change to the fixtures alone is checked against the pipeline's decoder and
+    sampler.
 
 ## Continuous integration
 
@@ -802,7 +809,8 @@ Public repository, so Actions minutes are free; macOS runners are slow and
 queue, so the Swift workflow runs only when Swift paths change.
 
 - **`swift.yml`** (pushes and pull requests touching the package, the tests,
-  the fixtures scripts, the examples or `config/sources.json`):
+  the fixture, golden and map-asset scripts, the examples or
+  `config/sources.json`):
   - `guards`: the checks above;
   - `macos`: `swift build` and `swift test` with warnings as errors;
   - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build.
