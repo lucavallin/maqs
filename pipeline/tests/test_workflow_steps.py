@@ -1,0 +1,424 @@
+"""The workflow steps that decide what a CI run does, run the way a runner runs them.
+
+Each `run:` body is written to a file and run under the step's shell, with stub commands first on
+PATH and GITHUB_OUTPUT in tmp_path, so nothing reaches the network or gh. test_workflows.py pins
+what the workflows must say (actions, permissions, the order of the release steps); these tests
+pin what the bodies do, so an edit that keeps the text and changes the outcome fails here.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+WORKFLOWS = REPO / ".github" / "workflows"
+# GitHub's Linux runners run `shell: bash` as `bash --noprofile --norc -eo pipefail {0}` and a step
+# without a shell as `bash -e {0}`; no step here uses another shell.
+SHELLS = {"bash": ["bash", "--noprofile", "--norc", "-eo", "pipefail"], None: ["bash", "-e"]}
+
+
+def job_steps(workflow: str, job: str) -> dict[str, dict]:
+    doc = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+    return {step["name"]: step for step in doc["jobs"][job]["steps"] if "name" in step}
+
+
+def environment(tmp_path: Path, **values: str) -> dict[str, str]:
+    """The whole environment of a step: the stubs ahead of the host's PATH, a HOME and a git
+    without the user's or the system's configuration, then `values`."""
+    return {
+        "PATH": f"{tmp_path / 'stubs'}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        **values,
+    }
+
+
+def stub(tmp_path: Path, name: str, accepts: str, prints: str) -> None:
+    """A command on PATH that accepts only the arguments `accepts` and then runs `prints`."""
+    path = tmp_path / "stubs" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        f'#!/bin/sh\n[ "$*" = {shlex.quote(accepts)} ] || '
+        f'{{ echo "unexpected call: {name} $*" >&2; exit 2; }}\n{prints}\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+def run_step(
+    step: dict, root: Path, env: dict[str, str], tmp_path: Path
+) -> subprocess.CompletedProcess[str]:
+    """Runs one step's body from `root`, or its working-directory under it. `env` is the whole
+    environment and must give every variable the step's own `env:` sets."""
+    missing = set(step.get("env", {})) - set(env)
+    assert not missing, f"no value for the step's {sorted(missing)}"
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    return subprocess.run(
+        [*SHELLS[step.get("shell")], str(script)],
+        cwd=root / step.get("working-directory", "."),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def outputs(written: str) -> dict[str, str]:
+    """GITHUB_OUTPUT's `name=value` lines; a name written twice is an injected line."""
+    pairs = [line.split("=", 1) for line in written.splitlines()]
+    names = [name for name, _ in pairs]
+    assert len(names) == len(set(names)), f"an output written twice: {names}"
+    return dict(pairs)
+
+
+# build-maps.yml's plan. The stub `uv` prints the fields of `maqs regions --json` the plan reads
+# (test_cli.py pins the whole document) and the stub `date` a fixed month.
+
+PLAN = job_steps("build-maps.yml", "prepare")["Plan the run"]
+REGIONS = {
+    "regions": [
+        {"id": "test", "fixture": True},
+        {"id": "alpha", "fixture": False},
+        {"id": "beta-gamma", "fixture": False},
+    ],
+    "geofabrik_extracts": ["europe/italy/nord-est", "europe/austria"],
+}
+EVERY_REGION = ["alpha", "beta-gamma"]
+
+
+def run_plan(
+    tmp_path: Path, *, ref: str = "refs/heads/main", region: str = "", layers: str = ""
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Runs the plan step as a run on `ref` with the dispatch inputs `region` and `layers` (both
+    empty on the cron) and returns the result and what it wrote to GITHUB_OUTPUT."""
+    regions = tmp_path / "regions.json"
+    regions.write_text(json.dumps(REGIONS), encoding="utf-8")
+    stub(tmp_path, "uv", "run maqs regions --json", f"cat {shlex.quote(str(regions))}")
+    stub(tmp_path, "date", "-u +%Y-%m", "echo 2026-12")
+    root = tmp_path / "repo"
+    (root / "pipeline").mkdir(parents=True)
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = environment(
+        tmp_path, GITHUB_REF=ref, GITHUB_OUTPUT=str(github_output), REGION=region, LAYERS=layers
+    )
+    result = run_step(PLAN, root, env, tmp_path)
+    return result, github_output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("ref", "region", "layers", "targets", "full"),
+    [
+        pytest.param(
+            "refs/heads/main", "", "", [*EVERY_REGION, "base"], "true", id="cron-on-main-publishes"
+        ),
+        pytest.param(
+            "refs/heads/feature", "", "", [*EVERY_REGION, "base"], "false", id="another-branch"
+        ),
+        pytest.param(
+            "refs/heads/main-next", "", "", [*EVERY_REGION, "base"], "false", id="a-main-prefix"
+        ),
+        pytest.param("refs/tags/v1.0.0", "", "", [*EVERY_REGION, "base"], "false", id="a-tag"),
+        pytest.param("refs/heads/main", "alpha", "", ["alpha"], "false", id="one-region"),
+        pytest.param("refs/heads/main", "test", "", ["test"], "false", id="the-fixture-region"),
+        pytest.param("refs/heads/main", "base", "", ["base"], "false", id="the-base-packs"),
+        pytest.param(
+            "refs/heads/main", "", "basemap,terrain-hd", EVERY_REGION, "false", id="layers"
+        ),
+        pytest.param("refs/heads/main", "alpha", "trails", ["alpha"], "false", id="region-layers"),
+    ],
+)
+def test_the_plan_decides_the_targets_and_whether_the_run_publishes(
+    tmp_path, ref, region, layers, targets, full
+):
+    """Only a run on main with no inputs is full; any other builds its targets and stops."""
+    result, written = run_plan(tmp_path, ref=ref, region=region, layers=layers)
+    assert result.returncode == 0, result.stderr
+    planned = outputs(written)
+    assert (json.loads(planned["targets"]), planned["full"]) == (targets, full)
+
+
+def test_the_plan_names_the_month_and_passes_the_layers_and_extracts_on(tmp_path):
+    result, written = run_plan(tmp_path, layers="basemap,terrain")
+    assert result.returncode == 0, result.stderr
+    planned = outputs(written)
+    assert planned["release"] == "data-2026-12"
+    assert planned["layers"] == "basemap,terrain"
+    assert json.loads(planned["extracts"]) == REGIONS["geofabrik_extracts"]
+
+
+def test_the_plan_writes_every_output_the_workflow_reads(tmp_path):
+    text = (WORKFLOWS / "build-maps.yml").read_text(encoding="utf-8")
+    read = set(re.findall(r"steps\.plan\.outputs\.([\w-]+)", text))
+    result, written = run_plan(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert read and read <= set(outputs(written))
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [
+        pytest.param("basemap;terrain", id="a-semicolon"),
+        pytest.param("Basemap", id="a-capital"),
+        pytest.param(",basemap", id="a-leading-comma"),
+        pytest.param("basemap,", id="a-trailing-comma"),
+        pytest.param("basemap,,terrain", id="a-doubled-comma"),
+        pytest.param("basemap terrain", id="a-space"),
+        pytest.param("basemap\nfull=true", id="a-newline-carrying-an-output"),
+    ],
+)
+def test_the_plan_refuses_malformed_layers_and_writes_nothing(tmp_path, layers):
+    result, written = run_plan(tmp_path, layers=layers)
+    assert result.returncode != 0
+    assert written == ""
+    assert "layers must be comma-separated layer names" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "region",
+    [
+        pytest.param("nowhere", id="unknown"),
+        pytest.param("alph", id="a-prefix-of-a-region"),
+        pytest.param("alp.a", id="a-pattern-matching-a-region"),
+    ],
+)
+def test_the_plan_refuses_an_unknown_region_and_writes_nothing(tmp_path, region):
+    result, written = run_plan(tmp_path, region=region)
+    assert result.returncode != 0
+    assert written == ""
+    assert f"unknown region '{region}'" in result.stderr
+
+
+# swift.yml's guards, over a throwaway git tree of the package's shape. The patterns the MapLibre
+# and MV guards share with .claude/hooks/guard-edit.py are compared in test_claude_hooks.py. The
+# spellings they miss (`@_spi(X) import`, `@MainActor public`, `open class`) are
+# BUILD-CI-CONFIG-G2-01 and have no case here.
+
+GUARDS = job_steps("swift.yml", "guards")
+MAPLIBRE = "MapLibre is imported only by MaqsUI's map layer and its test target"
+MV = "SwiftUI code is MV, with no ViewModels or Combine-era observation"
+REQUIRED_REASON = "No required-reason API in the package's sources"
+SCAN = "The edit guard's checks hold for the whole tree"
+SOURCES_JSON = "Bundled sources.json matches config/sources.json"
+VERSION = "MaqsTerrain and MaqsCore carry the same version"
+FIXTURES = "Fixtures stay under the cap"
+BINARY = "No binary data outside the fixtures and the bundled glyphs"
+
+
+def version_file(name: str, version: str) -> str:
+    return f'enum {name} {{\n    static let string = "{version}"\n}}\n'
+
+
+# Passes every guard: MapLibre only in MaqsUI's map layer and MaqsUITests, @Observable models,
+# equal versions and sources.json copies, a small fixture and a binary glyph whose bytes spell a
+# required-reason call (the grep's -I skips it).
+CLEAN_TREE: dict[str, str | bytes] = {
+    ".claude/hooks/guard-edit.py": (REPO / ".claude" / "hooks" / "guard-edit.py").read_text(
+        encoding="utf-8"
+    ),
+    "config/sources.json": '{"version": 1}\n',
+    "Sources/MaqsCore/Resources/sources.json": '{"version": 1}\n',
+    "Sources/MaqsCore/MaqsVersion.swift": version_file("MaqsVersion", "0.1.0"),
+    "Sources/MaqsTerrain/TerrainVersion.swift": version_file("TerrainVersion", "0.1.0"),
+    "Sources/MaqsPMTiles/Reader.swift": "let end = lseek(descriptor, 0, SEEK_END)\n",
+    "Sources/MaqsUI/MaqsState.swift": "import SwiftUI\n\n@Observable final class MaqsState {}\n",
+    "Sources/MaqsUI/Map/MaqsMapView.swift": (
+        "import MapLibre\nimport SwiftUI\n\nstruct MaqsMapView {\n    let view: MLNMapView\n}\n"
+    ),
+    "Sources/MaqsUI/MapAssets/glyphs/noto_sans_regular/0-255.pbf": b"\x0a\x04stat(\x00\x1a",
+    "Tests/MaqsUITests/MapLoadingTests.swift": "import MapLibre\nimport Testing\n",
+    "Tests/MaqsTestSupport/Fixtures/test/test-basemap.v1.pmtiles": b"PMTiles\x03\x00",
+    "Examples/MaqsDemo/DemoModel.swift": "@Observable final class DemoModel {}\n",
+}
+OUTSIDE_UI = "import MapLibre outside Sources/MaqsUI and Tests/MaqsUITests"
+INSIDE_UI = "inside MaqsUI only the map view layer under Map/ imports MapLibre"
+NOT_MV = "a ViewModel or Combine-era observation"
+REQUIRED = "a required-reason API in Sources"
+GENERATED = "generated data outside Tests/MaqsTestSupport/Fixtures and the bundled glyphs"
+OVER_THE_CAP = b"\xff" * (8 * 1024 * 1024 + 64 * 1024)  # du -sk reports more than 8192
+
+
+def tree(tmp_path: Path, changes: dict[str, str | bytes]) -> Path:
+    """The clean tree with `changes` on top, every file added to a new git index."""
+    root = tmp_path / "repo"
+    for rel, content in {**CLEAN_TREE, **changes}.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content, encoding="utf-8")
+    for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
+        subprocess.run(
+            argv, cwd=root, env=environment(tmp_path), capture_output=True, check=True, timeout=60
+        )
+    return root
+
+
+@pytest.mark.parametrize("name", [name for name, step in GUARDS.items() if "run" in step])
+def test_every_guard_passes_on_a_clean_tree(tmp_path, name):
+    result = run_step(GUARDS[name], tree(tmp_path, {}), environment(tmp_path), tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("name", "changes", "message"),
+    [
+        pytest.param(
+            MAPLIBRE,
+            {"Sources/MaqsCore/Leak.swift": "import MapLibre\n"},
+            OUTSIDE_UI,
+            id="maplibre-in-a-library",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {"Tests/MaqsCoreTests/LeakTests.swift": "@preconcurrency import MapLibre\n"},
+            OUTSIDE_UI,
+            id="maplibre-in-another-test-target",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {"Examples/MaqsDemo/MapScreen.swift": "public import MapLibre\n"},
+            OUTSIDE_UI,
+            id="maplibre-in-the-demo",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {"Sources/MaqsTerrain/Leak.swift": "import class MapLibre.MLNMapView\n"},
+            OUTSIDE_UI,
+            id="maplibre-by-import-kind",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {"Sources/MaqsUI/Style/StyleBuilder.swift": "import MapLibre\n"},
+            INSIDE_UI,
+            id="maplibre-in-maqsui-style",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {"Sources/MaqsUI/Map/MaqsMap.swift": "import MapLibre\n"},
+            INSIDE_UI,
+            id="maplibre-in-the-map-model",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {"Sources/MaqsUI/MaqsState.swift": "internal import MapLibre\n"},
+            INSIDE_UI,
+            id="maplibre-at-maqsui-top-level",
+        ),
+        pytest.param(
+            MAPLIBRE,
+            {
+                "Sources/MaqsUI/Map/MaqsMapView.swift": (
+                    "import MapLibre\n\npublic struct MaqsMapView {\n"
+                    "    public let view: MLNMapView\n}\n"
+                )
+            },
+            "a public MaqsUI declaration names a MapLibre type",
+            id="a-public-maplibre-type",
+        ),
+        pytest.param(
+            MV,
+            {"Sources/MaqsUI/Model.swift": "final class Model: ObservableObject {}\n"},
+            NOT_MV,
+            id="observable-object-in-sources",
+        ),
+        pytest.param(
+            MV,
+            {"Tests/MaqsUITests/StateTests.swift": "@Published var count = 0\n"},
+            NOT_MV,
+            id="published-in-tests",
+        ),
+        pytest.param(
+            MV,
+            {"Examples/MaqsDemo/Root.swift": "let root = Root().environmentObject(model)\n"},
+            NOT_MV,
+            id="environment-object-in-the-demo",
+        ),
+        pytest.param(
+            MV,
+            {"Sources/MaqsCore/Catalog.swift": "struct CatalogViewModel {}\n"},
+            NOT_MV,
+            id="a-viewmodel-type",
+        ),
+        pytest.param(
+            MV,
+            {"Examples/MaqsDemo/MapVM.swift": "struct MapScreen {}\n"},
+            "a Swift file named like a ViewModel",
+            id="a-file-named-like-a-viewmodel",
+        ),
+        pytest.param(
+            REQUIRED_REASON,
+            {"Sources/MaqsPMTiles/Size.swift": "guard fstat(descriptor, &status) == 0 else {}\n"},
+            REQUIRED,
+            id="fstat-in-swift",
+        ),
+        pytest.param(
+            REQUIRED_REASON,
+            {"Sources/CShim/shim.c": "int found = stat(path, &info);\n"},
+            REQUIRED,
+            id="stat-in-c",
+        ),
+        pytest.param(
+            REQUIRED_REASON,
+            {"Sources/MaqsCore/Settings.swift": "let on = UserDefaults.standard.bool(forKey: k)\n"},
+            REQUIRED,
+            id="user-defaults",
+        ),
+        pytest.param(
+            SCAN,
+            {"Sources/MaqsCore/Load.swift": "let data = try! Data(contentsOf: url)\n"},
+            "Sources/MaqsCore/Load.swift: S07",
+            id="the-scan-finds-a-blocked-pattern",
+        ),
+        pytest.param(
+            SOURCES_JSON,
+            {"Sources/MaqsCore/Resources/sources.json": '{"version": 2}\n'},
+            "differ",
+            id="the-sources-json-copies-differ",
+        ),
+        pytest.param(
+            VERSION,
+            {"Sources/MaqsTerrain/TerrainVersion.swift": version_file("TerrainVersion", "0.2.0")},
+            "MaqsVersion.string is '0.1.0' and TerrainVersion.string is '0.2.0'",
+            id="the-versions-differ",
+        ),
+        pytest.param(
+            VERSION,
+            {"Sources/MaqsCore/MaqsVersion.swift": "enum MaqsVersion {}\n"},
+            "MaqsVersion.string is '' and TerrainVersion.string is '0.1.0'",
+            id="a-version-is-missing",
+        ),
+        pytest.param(
+            FIXTURES,
+            {"Tests/MaqsTestSupport/Fixtures/test/big.pmtiles": OVER_THE_CAP},
+            "fixtures: ",
+            id="fixtures-over-8-mib",
+        ),
+        pytest.param(
+            BINARY,
+            {"Examples/MaqsDemo/Resources/veneto.pmtiles": b"PMTiles\x03\x00"},
+            GENERATED,
+            id="a-pmtiles-outside-the-fixtures",
+        ),
+        pytest.param(
+            BINARY,
+            {"Sources/MaqsUI/MapAssets/tiles/0.pbf": b"\x1a\x00"},
+            GENERATED,
+            id="a-pbf-outside-the-glyphs",
+        ),
+    ],
+)
+def test_a_guard_fails_on_its_violation(tmp_path, name, changes, message):
+    result = run_step(GUARDS[name], tree(tmp_path, changes), environment(tmp_path), tmp_path)
+    assert result.returncode != 0
+    assert message in result.stdout + result.stderr

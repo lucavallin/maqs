@@ -649,7 +649,8 @@ pipeline/
 │   ├── map_style.py               # the package's default styles from VersaTiles' styles
 │   └── terrain_golden.py · data_golden.py # the values the Swift tests compare against
 └── tests/                         # pytest, no network unless --run-network: one test file per module and
-                                   #   step, the workflows' shape (pinned actions, least privilege), the
+                                   #   step, the workflows' shape (pinned actions, least privilege), their
+                                   #   plan and guard steps run against stubs and throwaway trees, the
                                    #   bootstrap's digest and commit checks, its tool pins equal to tools.py's
                                    #   and the workflows' cache keys, the golden comparisons, and a live
                                    #   test-region build; helpers build tiny PMTiles and OSM files so no binary

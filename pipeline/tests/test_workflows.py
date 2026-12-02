@@ -225,15 +225,8 @@ def prepare_step(name: str) -> dict:
     return next(s for s in steps if s.get("name") == name)
 
 
-def test_only_a_run_on_main_is_full_and_publishes():
-    plan = prepare_step("Plan the run")["run"]
-    gate = (
-        'if [[ "$GITHUB_REF" != refs/heads/main ]];'
-        ' then echo "not on main: build only"; full=false; fi'
-    )
-    assert gate in plan
-    assert plan.index("then full=true; else full=false; fi") < plan.index(gate)
-    assert plan.index(gate) < plan.index('echo "full=$full" >> "$GITHUB_OUTPUT"')
+def test_release_runs_only_for_a_full_run_on_main():
+    # test_workflow_steps.py runs the plan that sets `full`; the release job checks the ref again.
     release_if = load("build-maps.yml")["jobs"]["release"]["if"]
     assert release_if == "needs.prepare.outputs.full == 'true' && github.ref == 'refs/heads/main'"
 
@@ -249,13 +242,6 @@ def test_disk_space_is_checked_on_each_build_leg_before_the_build():
     disk = jobs["build"]["steps"][names.index("Disk space")]
     assert "df -BG --output=avail /" in disk["run"] and '[[ "$avail" -ge 9 ]]' in disk["run"]
     assert names.index("Disk space") < names.index("Build ${{ matrix.target }}")
-
-
-def test_prepare_rejects_a_malformed_layers_input():
-    plan = prepare_step("Plan the run")["run"]
-    check = 'if [[ -n "$LAYERS" && ! "$LAYERS" =~ ^[a-z-]+(,[a-z-]+)*$ ]]; then'
-    assert check in plan
-    assert plan.index(check) < plan.index('echo "layers=$LAYERS" >> "$GITHUB_OUTPUT"')
 
 
 def test_gh_release_create_is_off_latest_and_targets_the_built_commit():
@@ -322,23 +308,6 @@ def test_swift_guards_run_the_edit_guard_scan():
         "name": "The edit guard's checks hold for the whole tree",
         "run": "python3 .claude/hooks/guard-edit.py --scan",
     } in steps
-
-
-def test_swift_guards_check_maplibre_imports_and_mv():
-    # The patterns themselves are compared with .claude/hooks/guard-edit.py in test_claude_hooks.py.
-    steps = {
-        s.get("name"): s["run"] for s in load("swift.yml")["jobs"]["guards"]["steps"] if "run" in s
-    }
-    maplibre = steps["MapLibre is imported only by MaqsUI's map layer and its test target"]
-    assert (
-        "Sources Tests Examples" in maplibre
-        and "Sources/MaqsUI |" in maplibre
-        and "MLN[A-Z]" in maplibre
-    )
-    mv = steps["SwiftUI code is MV, with no ViewModels or Combine-era observation"]
-    assert (
-        "Sources Tests Examples" in mv and "git ls-files | grep -E '(ViewModel|VM)\\.swift$'" in mv
-    )
 
 
 REQUIRED_REASON_CALLS = [
