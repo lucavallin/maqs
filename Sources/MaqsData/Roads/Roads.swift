@@ -11,7 +11,7 @@ public actor Roads {
 
     /// The region and segment ``cornersAhead(from:distance:)`` starts from for `segment`; for tests of the lookup.
     func startForTesting(of segment: RoadSegment) throws(QueryError) -> (region: String, segment: RoadSegment)? {
-        try Self.start(of: segment, in: files).map { ($0.file.region, $0.segment) }
+        try SegmentRows.start(of: segment, in: files).map { ($0.file.region, $0.segment) }
     }
 
     /// Opens every file or none.
@@ -59,17 +59,17 @@ public actor Roads {
         var found: [Candidate] = []
         var seen: Set<Int64> = []
         for (index, file) in files.enumerated() {
-            let statement = try file.connection.prepare("\(Self.select(file)) JOIN segments_rtree r ON r.id = s.id "
-                + "WHERE \(QueryArea.rtreeCondition) ORDER BY s.id")
+            let statement = try file.connection.prepare("\(SegmentRows.select(file)) JOIN segments_rtree r "
+                + "ON r.id = s.id WHERE \(QueryArea.rtreeCondition) ORDER BY s.id")
             defer { statement.reset() }
             try box.bind(to: statement)
             var thisFile: [Int64] = []
             while try statement.step() {
-                let row = Self.row(statement)
+                let row = SegmentRows.row(statement)
                 // The first file to hold a way answers for it, even when its copy is out of range.
                 thisFile.append(row.wayID)
                 if seen.contains(row.wayID) { continue }
-                let geometry = try Self.decode(row, in: file)
+                let geometry = try SegmentRows.decode(row, in: file)
                 guard let hit = Geodesy.nearestPoint(on: geometry, to: Self.position(position, beside: geometry)),
                       hit.distance <= within else { continue }
                 found.append(Candidate(row: row, geometry: geometry, file: file, fileIndex: index, hit: hit))
@@ -83,7 +83,7 @@ public actor Roads {
         }
         var results: [NearbySegment] = []
         for candidate in found.prefix(limit) {
-            let segment = try Self.segment(candidate.row, geometry: candidate.geometry, in: candidate.file)
+            let segment = try SegmentRows.segment(candidate.row, geometry: candidate.geometry, in: candidate.file)
             results.append(NearbySegment(segment: segment, distance: candidate.hit.distance,
                                          along: candidate.hit.along, heading: candidate.hit.heading))
         }
@@ -95,7 +95,7 @@ public actor Roads {
     /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline or a
     ///   stored value longer than 16 MiB; otherwise a file error.
     public func segment(_ id: RoadSegment.ID) throws(QueryError) -> RoadSegment? {
-        try Self.stored(id, in: files)?.segment
+        try SegmentRows.lookUp(id, in: files)?.segment
     }
 
     /// The corners coming up within `distance` metres of a rider the app has matched to a road.
@@ -145,7 +145,7 @@ public actor Roads {
             signposter.endInterval(
                 "lookahead", interval, "\(steps, privacy: .public) steps, \(corners, privacy: .public) corners")
         }
-        guard let start = try Self.start(of: position.segment, in: files) else {
+        guard let start = try SegmentRows.start(of: position.segment, in: files) else {
             throw .unknownSegment(position.segment.id)
         }
         var walk = LookaheadWalk(files: files, distance: distance)
@@ -166,151 +166,12 @@ public actor Roads {
             latitude: position.latitude, longitude: position.longitude - (difference > 0 ? 360 : -360))
     }
 
-    // MARK: Rows
-
-    /// One `segments` row before its corners are read.
-    struct Row {
-        var rowID: Int64
-        var wayID: Int64
-        var name: String?
-        var ref: String?
-        var highway: String
-        var surface: String?
-        var junction: String?
-        var maxspeed: String?
-        var oneway: OneWay
-        var length: Double
-        var score: Double
-        var startNode: Int64
-        var endNode: Int64
-        var encodedGeometry: String
-    }
-
     /// A row in range of the position, with its decoded geometry and where the position lies on it.
     private struct Candidate {
-        var row: Row
+        var row: SegmentRows.Row
         var geometry: [CLLocationCoordinate2D]
         var file: LayerFile
         var fileIndex: Int
         var hit: (distance: Double, along: Double, heading: Double)
-    }
-
-    /// A segment with the file and row it was read from, so the lookahead can read the row's other tables.
-    struct StoredSegment {
-        let segment: RoadSegment
-        let rowID: Int64
-        let file: LayerFile
-    }
-
-    /// The segment of way `id` from the first file that holds it, with where it is stored; nil when none does.
-    static func stored(_ id: RoadSegment.ID, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
-        for file in files {
-            let statement = try file.connection.prepare("\(select(file)) WHERE s.osm_way_id = ?1 ORDER BY s.id LIMIT 1")
-            defer { statement.reset() }
-            try statement.bind(id, at: 1)
-            guard try statement.step() else { continue }
-            return try stored(row(statement), in: file)
-        }
-        return nil
-    }
-
-    /// The stored segment a caller's `segment` stands for, found through the R*Tree on the bounds of its geometry and
-    /// filtered by way id, which beats the full scan of ``stored(_:in:)`` on a large file (`osm_way_id` has no index
-    /// and the files are immutable). The first file with a hit wins. When no file answers the probe, for example
-    /// because the caller built the segment with a geometry the files do not hold, it falls back to the scan.
-    static func start(of segment: RoadSegment, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
-        if let first = segment.geometry.first {
-            var minLon = first.longitude, maxLon = first.longitude
-            var minLat = first.latitude, maxLat = first.latitude
-            for point in segment.geometry {
-                minLon = min(minLon, point.longitude)
-                maxLon = max(maxLon, point.longitude)
-                minLat = min(minLat, point.latitude)
-                maxLat = max(maxLat, point.latitude)
-            }
-            let margin = QueryArea.rtreeMargin
-            let box = QueryArea(stored: minLon - margin, minLat - margin, maxLon + margin, maxLat + margin)
-            for file in files {
-                let statement = try file.connection.prepare("\(select(file)) JOIN segments_rtree r ON r.id = s.id "
-                    + "WHERE \(QueryArea.rtreeCondition) AND s.osm_way_id = ?5 ORDER BY s.id LIMIT 1")
-                defer { statement.reset() }
-                try box.bind(to: statement)
-                try statement.bind(segment.id, at: 5)
-                guard try statement.step() else { continue }
-                return try stored(row(statement), in: file)
-            }
-        }
-        return try stored(segment.id, in: files)
-    }
-
-    /// `row` with its geometry decoded and its corners read.
-    static func stored(_ row: Row, in file: LayerFile) throws(QueryError) -> StoredSegment {
-        StoredSegment(segment: try segment(row, geometry: decode(row, in: file), in: file), rowID: row.rowID, file: file)
-    }
-
-    /// The columns of ``Row``, from `segments s`, then `extra` as column 14 when given; `junction` is NULL in a file
-    /// without the column.
-    static func select(_ file: LayerFile, adding extra: String? = nil) -> String {
-        let junction = file.hasJunctionColumn ? "s.junction" : "NULL"
-        let tail = extra.map { ", \($0)" } ?? ""
-        return "SELECT s.id, s.osm_way_id, s.name, s.ref, s.highway, s.surface, \(junction), s.maxspeed, s.oneway, "
-            + "s.length_m, s.score, s.start_node, s.end_node, s.geometry\(tail) FROM segments s"
-    }
-
-    static func row(_ statement: Statement) -> Row {
-        let highway = statement.text(at: 4) ?? ""
-        let junction = statement.text(at: 6)
-        return Row(
-            rowID: statement.int64(at: 0), wayID: statement.int64(at: 1), name: statement.text(at: 2),
-            ref: statement.text(at: 3), highway: highway, surface: statement.text(at: 5), junction: junction,
-            maxspeed: statement.text(at: 7),
-            oneway: effectiveOneWay(column: statement.int64(at: 8), junction: junction, highway: highway),
-            length: statement.double(at: 9), score: statement.double(at: 10),
-            startNode: statement.int64(at: 11), endNode: statement.int64(at: 12),
-            encodedGeometry: statement.text(at: 13) ?? "")
-    }
-
-    /// The `oneway` column when it is set (1 forward, -1 backward), otherwise forward for roundabouts and motorways.
-    static func effectiveOneWay(column: Int64, junction: String?, highway: String) -> OneWay {
-        if column == 1 { return .forward }
-        if column == -1 { return .backward }
-        return junction == "roundabout" || highway == "motorway" ? .forward : .none
-    }
-
-    private static func decode(_ row: Row, in file: LayerFile) throws(QueryError) -> [CLLocationCoordinate2D] {
-        do throws(PolylineError) {
-            return try Polyline6.decode(row.encodedGeometry[...])
-        } catch {
-            throw .corruptData(file: file.fileName, detail: "the geometry of segment \(row.rowID) is not a valid polyline")
-        }
-    }
-
-    /// The public segment of `row`, with its corners read by `segment_id` in ordinal order.
-    private static func segment(_ row: Row, geometry: [CLLocationCoordinate2D], in file: LayerFile) throws(QueryError) -> RoadSegment {
-        RoadSegment(
-            id: row.wayID, name: row.name, ref: row.ref, highway: row.highway, surface: row.surface,
-            junction: row.junction, maxspeed: row.maxspeed, oneway: row.oneway, length: row.length, score: row.score,
-            startNode: row.startNode, endNode: row.endNode, geometry: geometry,
-            corners: try corners(ofRow: row.rowID, in: file))
-    }
-
-    private static func corners(ofRow rowID: Int64, in file: LayerFile) throws(QueryError) -> [Corner] {
-        let statement = try file.connection.prepare(
-            "SELECT ordinal, apex_lon, apex_lat, min_radius_m, direction, entry_m, apex_m, exit_m "
-                + "FROM corners WHERE segment_id = ?1 ORDER BY ordinal")
-        defer { statement.reset() }
-        try statement.bind(rowID, at: 1)
-        var corners: [Corner] = []
-        while try statement.step() {
-            guard let direction = statement.text(at: 4), let turn = Turn(rawValue: direction) else {
-                throw .corruptData(file: file.fileName, detail: "a corner of segment \(rowID) has no left or right direction")
-            }
-            corners.append(Corner(
-                ordinal: Int(clamping: statement.int64(at: 0)),
-                apex: CLLocationCoordinate2D(latitude: statement.double(at: 2), longitude: statement.double(at: 1)),
-                minRadius: statement.double(at: 3), turn: turn,
-                entry: statement.double(at: 5), apexDistance: statement.double(at: 6), exit: statement.double(at: 7)))
-        }
-        return corners
     }
 }

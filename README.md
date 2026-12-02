@@ -476,7 +476,10 @@ MaqsData/
 ├── Places/Places.swift            # places in a bearing cone, in an area, by name (FTS5), by id
 ├── Roads/
 │   ├── Roads.swift                # segments near a position, by way id, and the corners ahead
-│   └── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
+│   ├── SegmentRows.swift          # the segments SQL and row decoding
+│   ├── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
+│   ├── LookaheadWalk+Branches.swift # the junction points on a segment and the branches found at each
+│   └── LookaheadWalk+ForkRule.swift # the likeliest branch: same ref, name or highway, then the smallest turn
 ├── Curvature/Curvature.swift      # the pipeline's corner formula, for a recorded track
 ├── Geometry/
 │   ├── Geodesy.swift              # great-circle geometry on the pipeline's sphere
@@ -584,7 +587,8 @@ Tests/
 │   │                               #   kinds, roads and the lookahead, curvature, polylines, geodesy, files
 │   │                               #   removed under an open reader, errors, the synthetic files' schema
 │   │                               #   against the fixtures; QueryMeasurement prints timings
-│   └── Support/                    # LayerFileWriter, RoadNetwork, Polyline6Encoder, DataGolden
+│   └── Support/                    # LayerFileWriter (+Database) and LayerFileRows, RoadNetwork, the
+│                                   #   lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, bundled assets, credits, lines and markers, marker

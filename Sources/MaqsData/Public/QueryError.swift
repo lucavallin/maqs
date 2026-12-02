@@ -26,7 +26,7 @@ public enum QueryError: Error, Equatable, LocalizedError {
     /// A query argument is out of range or not a usable number; the payload says which.
     case invalidInput(String)
     /// The road segment (an OSM way id) is in none of the open curvature files.
-    case unknownSegment(Int64)
+    case unknownSegment(RoadSegment.ID)
 
     /// A message for the user that says what to do.
     public var errorDescription: String? {
