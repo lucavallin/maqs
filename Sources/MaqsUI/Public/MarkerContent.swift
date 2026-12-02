@@ -8,7 +8,9 @@ public enum MarkerContent: Sendable {
     case dot
     /// A number.
     case count(Int)
-    /// A picture, clipped to a circle.
+    /// A picture, scaled to fill a circle and clipped to it. The map draws it at marker size and decodes it on the main
+    /// actor the first time it shows each `UIImage` instance, so a picture already scaled down costs less than a
+    /// full-size photo.
     case image(UIImage)
     /// An image drawn on a fill colour.
     case symbol(UIImage, fill: Color)

@@ -3,32 +3,39 @@ internal import CryptoKit
 import Foundation
 import UIKit
 
-/// The content digest of each picture an app hands the map as marker content, one per `UIImage` instance.
+/// The content digest of each picture an app hands the map as marker content, one per `UIImage` instance and
+/// placement.
 ///
-/// A digest encodes the picture as PNG and hashes it, which costs milliseconds per picture, and the map names its
-/// markers again on every change of `markers` and of the selection. So each instance is encoded once and its digest
-/// kept for as long as the instance lives: the table holds its pictures weakly and compares them by identity.
-/// A picture with no PNG data gets a token of its own instead, so two such pictures never share a name.
+/// A digest hashes the picture as its marker shows it, drawn on a marker-sized square
+/// (``MarkerImages/digestPixels(of:placement:)``), so the cost does not grow with the picture beyond the one decode
+/// that drawing the marker needs anyway; hashing a camera photo's PNG data instead held the main actor for about a
+/// second. The map names its markers again on every change of `markers` and of the selection, so each instance is
+/// drawn once per placement and its digest kept for as long as the instance lives: the tables hold their pictures
+/// weakly and compare them by identity. A picture with no size gets a token of its own instead, so two such pictures
+/// never share a name.
 @MainActor final class ImageDigests {
     /// The table the map uses.
     static let shared = ImageDigests()
 
-    private let digests = NSMapTable<UIImage, NSString>(
+    private let filled = NSMapTable<UIImage, NSString>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
-    private let encode: (UIImage) -> Data?
+    private let fitted = NSMapTable<UIImage, NSString>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+    private let pixels: (UIImage, MarkerImages.Placement) -> Data?
 
-    /// `encode` turns a picture into the bytes its digest hashes; tests count its calls.
-    init(encode: @escaping (UIImage) -> Data? = { $0.pngData() }) {
-        self.encode = encode
+    /// `pixels` turns a picture into the bytes its digest hashes; tests count its calls.
+    init(pixels: @escaping (UIImage, MarkerImages.Placement) -> Data? = MarkerImages.digestPixels(of:placement:)) {
+        self.pixels = pixels
     }
 
-    /// The hex SHA-256 prefix of the picture's PNG data, or `unencodable-<UUID>` for a picture with none.
-    func digest(of image: UIImage) -> String {
+    /// The hex SHA-256 prefix of the picture as its marker places it, or `empty-<UUID>` for a picture with no size.
+    func digest(of image: UIImage, placement: MarkerImages.Placement) -> String {
+        let digests = placement == .fill ? filled : fitted
         if let known = digests.object(forKey: image) { return known as String }
-        let digest = if let data = encode(image) {
+        let digest = if let data = pixels(image, placement) {
             SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
         } else {
-            "unencodable-" + UUID().uuidString
+            "empty-" + UUID().uuidString
         }
         digests.setObject(digest as NSString, forKey: image)
         return digest

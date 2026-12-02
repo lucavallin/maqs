@@ -147,12 +147,14 @@ import UIKit
         #expect(green != red)
     }
 
-    /// A picture with no PNG data has no content to hash, so each instance gets a name of its own: two such pictures
-    /// never share one name, where the second would draw the first's pixels.
+    /// A picture with no size, such as `UIImage()`, which has no PNG data either, draws nothing to hash, so each
+    /// instance gets a name of its own: two such pictures never share one name, where the second would draw the first's
+    /// pixels.
     @Test func picturesWithNoPNGDataGetANameOfTheirOwn() throws {
         let first = UIImage(), second = UIImage()
         try #require(first !== second)
         try #require(first.pngData() == nil && second.pngData() == nil)
+        try #require(first.size == .zero && second.size == .zero)
         func name(_ content: MarkerContent) -> String {
             MarkerImages.name(for: content, hidden: false, selected: false, accent: Self.accent, dark: false)
         }
@@ -161,27 +163,72 @@ import UIKit
         #expect(name(.image(first)) == name(.image(first)))
     }
 
-    /// Encoding a picture as PNG costs milliseconds, and the map names its markers on every change of `markers` and of
-    /// the selection: each instance is encoded once, and the table holds it weakly.
+    /// A digest draws the picture, which decodes it, and the map names its markers on every change of `markers` and of
+    /// the selection: each instance is drawn once per placement, and the tables hold it weakly.
     @Test func eachPictureIsEncodedOncePerInstance() {
-        var encoded = 0
-        let digests = ImageDigests { image in
-            encoded += 1
-            return image.pngData()
+        var drawn = 0
+        let digests = ImageDigests { image, placement in
+            drawn += 1
+            return MarkerImages.digestPixels(of: image, placement: placement)
         }
         let green = swatch(.green), alsoGreen = swatch(.green)
-        let first = digests.digest(of: green)
-        #expect(digests.digest(of: green) == first)
-        #expect(encoded == 1)
-        #expect(digests.digest(of: alsoGreen) == first)
-        #expect(encoded == 2)
+        let first = digests.digest(of: green, placement: .fill)
+        #expect(digests.digest(of: green, placement: .fill) == first)
+        #expect(drawn == 1)
+        #expect(digests.digest(of: alsoGreen, placement: .fill) == first)
+        #expect(drawn == 2)
+        let fitted = digests.digest(of: green, placement: .fit)
+        #expect(digests.digest(of: green, placement: .fit) == fitted)
+        #expect(drawn == 3)
         weak var gone: UIImage?
         autoreleasepool {
             let red = swatch(.red)
             gone = red
-            _ = digests.digest(of: red)
+            _ = digests.digest(of: red, placement: .fill)
+            _ = digests.digest(of: red, placement: .fit)
         }
         #expect(gone == nil)
+    }
+
+    /// A camera photo's PNG data held the main actor for about a second: a digest hashes the picture drawn on a
+    /// marker-sized square instead, so its bytes do not grow with the picture.
+    @Test(arguments: [MarkerImages.Placement.fill, .fit])
+    func digestPixelsAreMarkerSizedWhateverThePicture(placement: MarkerImages.Placement) throws {
+        let side = Int((MarkerImages.canvasSide * UIGraphicsImageRendererFormat.preferred().scale).rounded(.up))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        for size in [CGSize(width: 8, height: 8), CGSize(width: 1200, height: 800)] {
+            let picture = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor.green.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            let pixels = try #require(MarkerImages.digestPixels(of: picture, placement: placement))
+            #expect(pixels.count == side * side * 4, "\(size)")
+        }
+    }
+
+    /// A photo fills its disc and loses what overflows it, where a symbol shows whole: two wide pictures that differ
+    /// only at their ends draw the same photo marker and share its name, but never a symbol's, whose second marker would
+    /// show the first's ends.
+    @Test func photosCountByWhatTheMarkerShowsAndSymbolsByTheWhole() {
+        func banner(ends: UIColor) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: CGSize(width: 400, height: 100), format: format).image { context in
+                ends.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 400, height: 100))
+                UIColor.green.setFill()
+                context.fill(CGRect(x: 100, y: 0, width: 200, height: 100))
+            }
+        }
+        let red = banner(ends: .red), blue = banner(ends: .blue)
+        func name(_ content: MarkerContent) -> String {
+            MarkerImages.name(for: content, hidden: false, selected: false, accent: Self.accent, dark: false)
+        }
+        #expect(render(.image(red)).pngData() == render(.image(blue)).pngData())
+        #expect(name(.image(red)) == name(.image(blue)))
+        #expect(render(.symbol(red, fill: .orange)).pngData() != render(.symbol(blue, fill: .orange)).pngData())
+        #expect(name(.symbol(red, fill: .orange)) != name(.symbol(blue, fill: .orange)))
     }
 
     @Test func placeKindsHaveImagesAndUnknownKindsFallBack() {
