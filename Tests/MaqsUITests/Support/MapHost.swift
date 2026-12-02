@@ -12,6 +12,8 @@ import UIKit
     let map: MaqsMap
     let coordinator: MaqsMapView.Coordinator
     private let window: UIWindow
+    /// Sets the hosting controller's root view to a `MaqsMapView` of the given map, keeping the root view's type.
+    private let setRootMap: @MainActor (MaqsMap) -> Void
 
     var mapView: MLNMapView { coordinator.mapView }
 
@@ -37,6 +39,7 @@ import UIKit
         window.overrideUserInterfaceStyle = .light
         let controller = UIHostingController(
             rootView: MaqsMapView(map: map).environment(\.layoutDirection, layoutDirection))
+        setRootMap = { controller.rootView = MaqsMapView(map: $0).environment(\.layoutDirection, layoutDirection) }
         window.rootViewController = controller
         window.makeKeyAndVisible()
         controller.view.layoutIfNeeded()
@@ -46,6 +49,13 @@ import UIKit
     func close() {
         window.isHidden = true
         window.rootViewController = nil
+    }
+
+    /// Hands the shown `MaqsMapView` another map in the same place, as an app does that replaces its model, and lays
+    /// it out at once. ``map``, ``coordinator`` and ``mapView`` stay those of the first map.
+    func replaceMap(with other: MaqsMap) {
+        setRootMap(other)
+        window.rootViewController?.view.layoutIfNeeded()
     }
 
     /// Gives the window, and with it the map view, a new size and lays it out at once.

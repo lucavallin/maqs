@@ -169,6 +169,44 @@ extension SharedGatewaySuite {
             #expect(map.routingTable.regions.map(\.id) == ["test"])
         }
 
+        /// SwiftUI makes a representable's coordinator once per view identity, so a `MaqsMapView` handed another map in
+        /// the same place needs a new map view for it: the shown view then serves the new map, and the first lets go.
+        @Test func aMapViewHandedAnotherMapServesTheNewMap() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let first = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let second = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            var firstTaps = 0
+            var secondTaps = 0
+            first.onTap = { _ in firstTaps += 1 }
+            second.onTap = { _ in secondTaps += 1 }
+            let host = try await MapHost.show(first)
+            defer { host.close() }
+            try await host.waitUntilDrawn()
+
+            host.replaceMap(with: second)
+
+            let coordinator = try #require(second.coordinator, "no map view serves the new map")
+            #expect(first.coordinator == nil)
+            #expect(coordinator.mapView.window != nil, "the new map's view is not the one shown")
+            #expect(host.mapView.window == nil, "the first map's view is still shown")
+            try await waitUntil { coordinator.styleLoads > 0 }
+            let mapView = coordinator.mapView
+            coordinator.tap(at: CGPoint(x: mapView.bounds.midX, y: mapView.bounds.midY))
+            #expect(secondTaps == 1 && firstTaps == 0)
+
+            let target = CLLocationCoordinate2D(latitude: TestRegion.center.latitude + 0.01,
+                                                longitude: TestRegion.center.longitude + 0.01)
+            second.show(target, zoom: 14)
+
+            try await waitUntil {
+                abs(second.camera.center.latitude - target.latitude) < 1e-6
+                    && abs(second.camera.center.longitude - target.longitude) < 1e-6
+            }
+            #expect(abs(mapView.centerCoordinate.latitude - target.latitude) < 1e-6)
+            #expect(abs(mapView.centerCoordinate.longitude - target.longitude) < 1e-6)
+            #expect(abs(mapView.zoomLevel - 14) < 0.01, "zoom \(mapView.zoomLevel)")
+        }
+
         @Test func removingAPackDropsItsOverlayAndItsTiles() async throws {
             let maqs = try await TestRegion.install(on: server, layers: [.basemap, .trails, .places], in: directory)
             let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())

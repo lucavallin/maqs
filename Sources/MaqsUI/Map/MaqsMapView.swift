@@ -7,7 +7,8 @@ import UIKit
 
 /// Shows a ``MaqsMap``. The view follows the colour scheme of its environment: the light style in light mode, the dark
 /// one in dark mode. It draws no controls, no compass, logo or scale; the app places its own chrome, and
-/// ``MaqsMap`` reports what it needs.
+/// ``MaqsMap`` reports what it needs. Handed another map in the same place, the view replaces its map view, so
+/// everything from then on goes to the new map.
 public struct MaqsMapView: View {
     private let map: MaqsMap
     @Environment(\.colorScheme) private var colorScheme
@@ -19,7 +20,9 @@ public struct MaqsMapView: View {
 
     public var body: some View {
         let dark = colorScheme == .dark
+        // makeCoordinator runs once per identity, so another map needs a new map view.
         Representable(map: map, style: map.styles?.json(dark: dark), dark: dark)
+            .id(ObjectIdentifier(map))
     }
 }
 
