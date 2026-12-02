@@ -40,10 +40,10 @@ public actor Terrain {
     /// Online tile fetches allowed per call.
     static let fetchCap = 128
 
-    private(set) var providers: [any TileProvider]
+    private var providers: [any TileProvider]
     private let cache: TileCache
     /// The cache bound; every call sizes its batches of tiles by it.
-    let memoryCacheBytes: Int
+    private let memoryCacheBytes: Int
     /// Bumped by `setArchives`; a load that started under an older value does not cache its tiles, whose provider indexes are stale.
     private var generation = 0
     /// Told of every archive that fails to open in `setArchives`; nil unless a test passes one.
@@ -286,6 +286,38 @@ public actor Terrain {
 }
 
 extension Terrain {
+    /// Whether `coordinate` is a finite latitude within 90 degrees and a finite longitude.
+    static func isCoordinate(_ coordinate: CLLocationCoordinate2D) -> Bool {
+        coordinate.latitude.isFinite && coordinate.longitude.isFinite && abs(coordinate.latitude) <= 90
+    }
+
+    /// The observer's coordinate, or `invalidInput` when it is not one.
+    static func origin(of observer: Observer) throws -> CLLocationCoordinate2D {
+        guard isCoordinate(observer.coordinate) else {
+            throw TerrainError.invalidInput("the observer must be a finite latitude within 90 degrees and a finite longitude")
+        }
+        return observer.coordinate
+    }
+
+    /// The elevation of the observer's eye: an `.absolute` height as given, an `.aboveGround` one added to the ground at
+    /// the observer, read at the zoom `bands` gives for distance 0 (an online fetch takes one from `budget`). Missing
+    /// when that ground is.
+    func eyeElevation(of observer: Observer, bands: ZoomBands, budget: inout Int) async throws -> ElevationSample {
+        switch observer.height {
+        case .absolute(let metres):
+            return .elevation(metres)
+        case .aboveGround(let metres):
+            let point = try locate(observer.coordinate, zoomLimit: bands.zoom(atDistance: 0))
+            let loaded = try await load(Set([point.tile].compactMap { $0 }), budget: &budget)
+            switch Self.resolve(point, loaded) {
+            case .elevation(let ground): return .elevation(ground + metres)
+            case .missing(let reason): return .missing(reason)
+            }
+        }
+    }
+}
+
+extension Terrain {
     /// Grid sizes are bounded so one call cannot ask for an unbounded number of samples.
     private static let gridSides = 1...1024
     private static let metresPerDegree = 2 * Double.pi * 6_378_137 / 360
@@ -350,8 +382,7 @@ extension Terrain {
     /// - Throws: ``TerrainError/invalidInput(_:)`` for a non-finite endpoint, a `step` under 1 m, an ``EarthModel`` whose radius is not above 0
     ///   or whose refraction is not finite, or a profile of more than 100,000 points, otherwise as ``elevation(at:)``.
     public func profile(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D, options: ProfileOptions = ProfileOptions()) async throws -> ElevationProfile {
-        guard [from.latitude, from.longitude, to.latitude, to.longitude].allSatisfy(\.isFinite),
-              abs(from.latitude) <= 90, abs(to.latitude) <= 90 else {
+        guard Self.isCoordinate(from), Self.isCoordinate(to) else {
             throw TerrainError.invalidInput("profile endpoints must be finite latitudes within 90 degrees")
         }
         if let step = options.step, !(step >= 1) {

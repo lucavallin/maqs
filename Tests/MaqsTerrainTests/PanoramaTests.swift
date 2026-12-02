@@ -132,6 +132,33 @@ import Testing
         guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(error)"); return }
     }
 
+    /// A fan whose samples at a 1 m step pass the 2,000,000 cap.
+    struct OversizedFan: Sendable, CustomTestStringConvertible {
+        let label: String
+        let halfWidth: Double
+        let reach: Double
+        var testDescription: String { label }
+    }
+
+    static let oversizedFans: [OversizedFan] = [
+        OversizedFan(label: "one bearing one sample over the cap", halfWidth: 0, reach: 2_000_001),
+        OversizedFan(label: "two bearings over the cap together", halfWidth: 1, reach: 1_000_001),
+    ]
+
+    /// The observer stands on the ground, so even the eye's tile would be read if the cap were checked late.
+    @Test(arguments: oversizedFans)
+    func morePanoramaSamplesThanTheCapAreInvalidInputBeforeAnyTileIsRead(_ fan: OversizedFan) async throws {
+        let provider = SyntheticTerrain(tileSize: 512, zoomRange: 0...12, elevation: Self.elevation)
+        let terrain = Terrain(providers: [provider], memoryCacheBytes: 64 << 20)
+        let bearings = try bearings(0, fan.halfWidth, 2)
+        let error = await #expect(throws: TerrainError.self) {
+            try await terrain.panorama(
+                from: Observer(coordinate: Self.origin), bearings: bearings, bands: [0, fan.reach], options: ProfileOptions(step: 1))
+        }
+        guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(String(describing: error))"); return }
+        #expect(provider.loads.isEmpty)
+    }
+
     @Test func aCancelledPanoramaThrowsCancellation() async throws {
         let terrain = terrain()
         let task = Task {

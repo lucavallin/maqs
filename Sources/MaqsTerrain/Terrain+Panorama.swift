@@ -16,9 +16,12 @@ private struct PreparedColumn {
 extension Terrain {
     /// A panorama is bounded so one call cannot ask for an unbounded number of samples.
     private static let maxPanoramaSamples = 2_000_000
+    /// What a panorama over `maxPanoramaSamples` throws, whether one bearing passes the cap or the whole fan does.
+    private static let tooManyPanoramaSamples = TerrainError.invalidInput(
+        "a panorama has at most \(maxPanoramaSamples) samples; use a larger step or fewer bearings")
     /// At most this many located samples are held at once: about 16 bearings of a 200 km fan, a few MB, and the actor
     /// serves other calls between chunks.
-    static let panoramaChunkSamples = 50_000
+    private static let panoramaChunkSamples = 50_000
 
     /// The highest ground in each distance band, for every bearing of a fan: the ridges an observer sees one behind
     /// another, as elevation angles from the eye.
@@ -46,10 +49,7 @@ extension Terrain {
         from observer: Observer, bearings: PanoramaBearings, bands: [Double], options: ProfileOptions, chunkSamples: Int
     ) async throws -> Panorama {
         try Task.checkCancellation()
-        let origin = observer.coordinate
-        guard origin.latitude.isFinite, origin.longitude.isFinite, abs(origin.latitude) <= 90 else {
-            throw TerrainError.invalidInput("the observer must be a finite latitude within 90 degrees and a finite longitude")
-        }
+        let origin = try Self.origin(of: observer)
         guard let reach = bands.last, bands.count >= 2, bands[0] >= 0, bands.allSatisfy(\.isFinite),
               zip(bands, bands.dropFirst()).allSatisfy({ $0 < $1 }) else {
             throw TerrainError.invalidInput("a panorama's bands are at least two ascending, finite edges from 0 metres")
@@ -59,25 +59,14 @@ extension Terrain {
         }
         try options.earth.validate()
         let headings = bearings.all
-        let ladder = Self.panoramaLadder(upTo: reach, latitude: origin.latitude, options: options)
-        guard headings.count * ladder.count <= Self.maxPanoramaSamples else {
-            throw TerrainError.invalidInput("a panorama has at most \(Self.maxPanoramaSamples) samples; use a larger step or fewer bearings")
-        }
+        let ladder = try Self.panoramaLadder(upTo: reach, latitude: origin.latitude, options: options)
+        guard headings.count * ladder.count <= Self.maxPanoramaSamples else { throw Self.tooManyPanoramaSamples }
         let empty = [BandRidge?](repeating: nil, count: bands.count - 1)
         var columns = headings.map { PanoramaColumn(bearing: $0, ridges: empty) }
 
         var budget = Self.fetchCap
-        let eye: Double
-        switch observer.height {
-        case .absolute(let metres):
-            eye = metres
-        case .aboveGround(let metres):
-            let point = try locate(origin, zoomLimit: options.bands.zoom(atDistance: 0))
-            let loaded = try await load(Set([point.tile].compactMap { $0 }), budget: &budget)
-            guard case .elevation(let ground) = Self.resolve(point, loaded) else {
-                return Panorama(bands: bands, columns: columns)
-            }
-            eye = ground + metres
+        guard case .elevation(let eye) = try await eyeElevation(of: observer, bands: options.bands, budget: &budget) else {
+            return Panorama(bands: bands, columns: columns)
         }
         guard eye.isFinite else { throw TerrainError.invalidInput("a panorama needs a finite eye height") }
 
@@ -102,13 +91,15 @@ extension Terrain {
         return Panorama(bands: bands, columns: columns)
     }
 
-    /// Distances from the observer out to `reach`, starting one step out: the profile's spacing.
-    private static func panoramaLadder(upTo reach: Double, latitude: Double, options: ProfileOptions) -> [Double] {
+    /// Distances from the observer out to `reach`, starting one step out: the profile's spacing. Throws as soon as one
+    /// bearing alone would pass the panorama's sample cap, rather than return a ladder cut short of `reach`.
+    private static func panoramaLadder(upTo reach: Double, latitude: Double, options: ProfileOptions) throws -> [Double] {
         var distances: [Double] = []
         var distance = 0.0
         while true {
             distance += options.step ?? WebMercator.pixelSize(zoom: options.bands.zoom(atDistance: distance), tileSize: 512, latitude: latitude)
-            guard distance <= reach, distances.count < maxPanoramaSamples else { return distances }
+            guard distance <= reach else { return distances }
+            guard distances.count < maxPanoramaSamples else { throw tooManyPanoramaSamples }
             distances.append(distance)
         }
     }

@@ -42,10 +42,7 @@ extension Terrain {
         guard targets.count <= Self.maxVisibilityTargets else {
             throw TerrainError.invalidInput("a visibility look has at most \(Self.maxVisibilityTargets) targets, not \(targets.count)")
         }
-        let origin = observer.coordinate
-        guard Self.isCoordinate(origin) else {
-            throw TerrainError.invalidInput("the observer must be a finite latitude within 90 degrees and a finite longitude")
-        }
+        let origin = try Self.origin(of: observer)
         let eye: Double
         switch observer.height {
         case .aboveGround(let metres), .absolute(let metres): eye = metres
@@ -57,38 +54,17 @@ extension Terrain {
         try options.earth.validate()
 
         var results = [Visibility?](repeating: nil, count: targets.count)
-        var lines: [(index: Int, distance: Double, bearing: Double)] = []
-        for (index, target) in targets.enumerated() {
-            guard Self.isCoordinate(target.coordinate) else {
-                results[index] = .unknown(at: .target, reason: .noData, distance: 0)
-                continue
-            }
-            let distance = Geodesy.distance(origin, target.coordinate)
-            if distance > options.maxDistance {
-                results[index] = .outOfRange(distance: distance)
-            } else if distance < 1 {
-                results[index] = .visible(distance: distance, bearing: 0, elevationAngle: 0)
-            } else {
-                lines.append((index, distance, Geodesy.initialBearing(from: origin, to: target.coordinate)))
-            }
-        }
+        let lines = Self.sightLines(to: targets, from: origin, maxDistance: options.maxDistance, answering: &results)
         guard let farthest = lines.map(\.distance).max() else { return results.compactMap { $0 } }
 
         var budget = Self.fetchCap
         let eyeHeight: Double
-        switch observer.height {
-        case .absolute(let metres):
-            eyeHeight = metres
-        case .aboveGround(let metres):
-            let point = try locate(origin, zoomLimit: options.bands.zoom(atDistance: 0))
-            let loaded = try await load(Set([point.tile].compactMap { $0 }), budget: &budget)
-            switch Self.resolve(point, loaded) {
-            case .elevation(let ground):
-                eyeHeight = ground + metres
-            case .missing(let reason):
-                for line in lines { results[line.index] = .unknown(at: .observer, reason: reason, distance: line.distance) }
-                return results.compactMap { $0 }
-            }
+        switch try await eyeElevation(of: observer, bands: options.bands, budget: &budget) {
+        case .elevation(let elevation):
+            eyeHeight = elevation
+        case .missing(let reason):
+            for line in lines { results[line.index] = .unknown(at: .observer, reason: reason, distance: line.distance) }
+            return results.compactMap { $0 }
         }
 
         let ladder = try Self.ladder(upTo: farthest - options.targetClearance, latitude: origin.latitude, bands: options.bands)
@@ -113,6 +89,30 @@ extension Terrain {
         }
         try await settle(chunk, tiles: chunkTiles, into: &results, budget: &budget, origin: origin, eyeHeight: eyeHeight, ladder: ladder, options: options)
         return results.compactMap { $0 }
+    }
+
+    /// The sight lines the targets need: each target's index, distance and bearing. A target that needs none is answered
+    /// in `results` instead: unknown at the target when it is not a coordinate, out of range beyond `maxDistance`,
+    /// visible within a metre.
+    private static func sightLines(
+        to targets: [SightTarget], from origin: CLLocationCoordinate2D, maxDistance: Double, answering results: inout [Visibility?]
+    ) -> [(index: Int, distance: Double, bearing: Double)] {
+        var lines: [(index: Int, distance: Double, bearing: Double)] = []
+        for (index, target) in targets.enumerated() {
+            guard isCoordinate(target.coordinate) else {
+                results[index] = .unknown(at: .target, reason: .noData, distance: 0)
+                continue
+            }
+            let distance = Geodesy.distance(origin, target.coordinate)
+            if distance > maxDistance {
+                results[index] = .outOfRange(distance: distance)
+            } else if distance < 1 {
+                results[index] = .visible(distance: distance, bearing: 0, elevationAngle: 0)
+            } else {
+                lines.append((index, distance, Geodesy.initialBearing(from: origin, to: target.coordinate)))
+            }
+        }
+        return lines
     }
 
     /// Locates the points of one sight line under the current providers.
@@ -143,10 +143,6 @@ extension Terrain {
         for line in chunk {
             results[line.index] = Self.decide(line, origin: origin, eyeHeight: eyeHeight, ladder: ladder, loaded: loaded, options: options)
         }
-    }
-
-    private static func isCoordinate(_ coordinate: CLLocationCoordinate2D) -> Bool {
-        coordinate.latitude.isFinite && coordinate.longitude.isFinite && abs(coordinate.latitude) <= 90
     }
 
     /// Distances from the observer, one tile pixel apart at the zoom of the band they lie in, starting one step out: the profile's spacing.
