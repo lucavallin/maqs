@@ -133,7 +133,8 @@ extension Terrain {
             columns[column.index] = PanoramaColumn(
                 bearing: column.bearing, ridges: Self.ridges(column.path, ladder: ladder, bands: bands, eye: eye, earth: earth, loaded: loaded))
         }
-        // A caller that gave up while the tiles loaded gets no answer.
+        // `load` throws for a caller that gave up while the tiles loaded; this catches one that gave up while the ridges
+        // of a chunk, perhaps the last, were found.
         try Task.checkCancellation()
     }
 

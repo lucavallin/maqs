@@ -2,7 +2,7 @@ import CoreLocation
 import Testing
 @testable import MaqsTerrain
 
-@Suite struct ProfileTests {
+@Suite(.timeLimit(.minutes(1))) struct ProfileTests {
     private func point(_ latitude: Double, _ longitude: Double) -> CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
@@ -103,5 +103,17 @@ import Testing
         await #expect(throws: TerrainError.self) {
             try await terrain.profile(from: start, to: north(of: start, metres: 150_000), options: ProfileOptions(step: 1))
         }
+    }
+
+    @Test func aProfileCancelledWhileItsTilesLoadThrowsCancellation() async throws {
+        let gate = LoadGate()
+        let terrain = Terrain(providers: [GatedTerrain(gate: gate)], memoryCacheBytes: 64 << 20)
+        let start = point(46, 12)
+        let end = north(of: start, metres: 1_000)
+        let call = Task { try await terrain.profile(from: start, to: end, options: ProfileOptions(step: 100)) }
+        try await gate.waitUntilBlocked()
+        call.cancel()
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await call.value }
     }
 }

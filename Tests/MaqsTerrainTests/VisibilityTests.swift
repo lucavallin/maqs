@@ -204,6 +204,33 @@ import Testing
         guard case .visible = result[0] else { Issue.record("\(result[0])"); return }
     }
 
+    /// A z12 pixel is about 13.3 m at 46° N, so a sight line of 1,500 km has some 113,000 samples. The eye is
+    /// `.absolute`: with `.aboveGround` its ground tile would load before the line is measured.
+    @Test func aSightLineOfMoreThan100000SamplesIsInvalidInputBeforeAnyTileIsRead() async throws {
+        let provider = SyntheticTerrain(tileSize: 512, zoomRange: 0...12, elevation: { _, _ in 0 })
+        let terrain = Terrain(providers: [provider], memoryCacheBytes: 64 << 20)
+        let options = VisibilityOptions(
+            maxDistance: 2_000_000, earth: .none, bands: try ZoomBands([ZoomBand(upTo: .infinity, zoom: 12)]))
+        let error = await #expect(throws: TerrainError.self) {
+            try await terrain.visibility(of: [east(1_500_000, elevation: 1000)], from: observer, options: options)
+        }
+        guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(String(describing: error))"); return }
+        #expect(provider.loads.isEmpty)
+    }
+
+    @Test func aLookCancelledWhileItsTilesLoadThrowsCancellation() async throws {
+        let gate = LoadGate()
+        let terrain = Terrain(providers: [GatedTerrain(gate: gate)], memoryCacheBytes: 64 << 20)
+        let targets = [east(20_000, elevation: 1000)]
+        let observer = observer
+        let options = flat
+        let look = Task { try await terrain.visibility(of: targets, from: observer, options: options) }
+        try await gate.waitUntilBlocked()
+        look.cancel()
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await look.value }
+    }
+
     // MARK: Several chunks
 
     private func ring(_ bearings: [Double], distance: Double, elevation: Double? = 1200) -> [SightTarget] {
@@ -251,5 +278,19 @@ import Testing
         await gate.open()
         let results = try await look.value
         #expect(results.count == targets.count)
+    }
+
+    /// 70 targets make two chunks; the look is cancelled while the first one's tiles load.
+    @Test func aLookCancelledDuringAnEarlierChunkThrowsCancellation() async throws {
+        let gate = LoadGate()
+        let terrain = Terrain(providers: [GatedTerrain(gate: gate)], memoryCacheBytes: 64 << 20)
+        let targets = ring((0..<70).map { 80 + Double($0) * 0.2 }, distance: 20_000, elevation: 1000)
+        let observer = observer
+        let options = flat
+        let look = Task { try await terrain.visibility(of: targets, from: observer, options: options) }
+        try await gate.waitUntilBlocked()
+        look.cancel()
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await look.value }
     }
 }

@@ -4,7 +4,7 @@ import MaqsTestSupport
 import Testing
 @testable import MaqsTerrain
 
-@Suite struct GridTests {
+@Suite(.timeLimit(.minutes(1))) struct GridTests {
     private static let fixture = "test/test-terrain.v1.pmtiles"
 
     private func coordinate(_ latitude: Double, _ longitude: Double) -> CLLocationCoordinate2D {
@@ -80,5 +80,16 @@ import Testing
         }
         guard case .invalidInput = error else { Issue.record("expected invalidInput, got \(error)"); return }
         #expect(provider.loads.isEmpty)
+    }
+
+    @Test func aGridCancelledWhileItsTilesLoadThrowsCancellation() async throws {
+        let gate = LoadGate()
+        let terrain = Terrain(providers: [GatedTerrain(gate: gate)], memoryCacheBytes: 64 << 20)
+        let area = try TerrainArea(southWest: coordinate(46, 12), northEast: coordinate(46.01, 12.01))
+        let call = Task { try await terrain.grid(area, columns: 4, rows: 4) }
+        try await gate.waitUntilBlocked()
+        call.cancel()
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await call.value }
     }
 }

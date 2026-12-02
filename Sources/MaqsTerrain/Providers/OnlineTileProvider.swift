@@ -201,7 +201,9 @@ actor OnlineTileProvider: TileProvider {
 
     /// Sends one request and reads its body up to `maxTileBytes`; a longer body is dropped, its download cancelled, and
     /// never decoded. A 2xx read this way is still stored in and served from the session's `URLCache`.
-    private static func perform(_ request: URLRequest, on session: URLSession, tileSize: Int) async -> Response {
+    /// `@concurrent`, so the decode never runs on the limiter's actor, which would make the four slots decode one at a
+    /// time.
+    @concurrent private static func perform(_ request: URLRequest, on session: URLSession, tileSize: Int) async -> Response {
         let body: URLSession.AsyncBytes
         let response: URLResponse
         let received: Data?

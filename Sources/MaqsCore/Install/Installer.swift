@@ -69,7 +69,10 @@ struct Installer: Sendable {
     /// `progress` gets the bytes received over every file, from several threads, and once more with the final count
     /// when every download has finished.
     /// `onVerifying` is called once, when every download has finished and hashing starts.
-    func run(_ plan: Plan, progress: @escaping @Sendable (DownloadProgress) -> Void,
+    ///
+    /// `@concurrent`, so the hashing and moving never hold the caller's actor (`Maqs`), which keeps answering other
+    /// calls while they run.
+    @concurrent func run(_ plan: Plan, progress: @escaping @Sendable (DownloadProgress) -> Void,
              onVerifying: @escaping @Sendable () -> Void) async throws {
         let total = plan.totalBytes
         let received = Mutex<[String: Int64]>([:])

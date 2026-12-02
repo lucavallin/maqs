@@ -8,9 +8,9 @@ actor LoadGate {
     private var watchers: [UInt64: CheckedContinuation<Void, any Error>] = [:]
     private var nextID: UInt64 = 0
 
-    /// Holds a load until `open()`. It ignores cancellation on purpose: it stands in for a load that finishes after its
-    /// caller gave up, and `aPanoramaCancelledWhileItsTilesLoadThrowsCancellation` needs that to reach the panorama's
-    /// own cancellation check. A cancellable wait would let that test pass with the check deleted.
+    /// Holds a load until `open()`. It ignores cancellation on purpose: it stands in for a local load that finishes after
+    /// its caller gave up, and the tests of a call cancelled while its tiles load need that to reach the check in
+    /// `Terrain.load` after the load. A cancellable wait would let them pass with the check deleted.
     func pass() async {
         guard !isOpen else { return }
         blocked = true

@@ -46,7 +46,8 @@ final class LocalTileProvider: TileProvider {
         }
     }
 
-    func load(_ key: TileKey) async throws -> TileLoad {
+    /// Reads and decodes one tile; `@concurrent`, so neither runs on a caller's actor.
+    @concurrent func load(_ key: TileKey) async throws -> TileLoad {
         let tile: Data?
         do throws(PMTilesReadError) {
             tile = try archive.tile(z: key.z, x: key.x, y: key.y)

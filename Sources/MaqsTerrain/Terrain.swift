@@ -129,7 +129,9 @@ public actor Terrain {
     }
 
     /// Loads each tile from the cache or its provider. An online fetch takes one from `budget`; at zero the tile is `.missing(.requestCap)`.
-    /// Local read errors propagate; a cancelled caller throws `CancellationError`, here or from a provider it waits on.
+    /// Local read errors propagate. A cancelled caller throws `CancellationError`: before anything loads, from an online
+    /// provider it waits on, or once the tiles have loaded, after they are cached, so a call cancelled during its last
+    /// load returns no answer and the next call still finds the tiles.
     func load(_ tiles: Set<SourceTile>, budget: inout Int) async throws -> [SourceTile: TileLoad] {
         try Task.checkCancellation()
         let startedUnder = generation
@@ -163,6 +165,8 @@ public actor Terrain {
             if case .tile(let tile) = result, generation == startedUnder { cache.insert(tile, for: source) }
             loaded[source] = result
         }
+        // Neither the cache nor a local provider checks for cancellation.
+        try Task.checkCancellation()
         return loaded
     }
 

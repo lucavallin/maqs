@@ -7,7 +7,7 @@ import Testing
 import UniformTypeIdentifiers
 @testable import MaqsTerrain
 
-@Suite struct SamplingTests {
+@Suite(.timeLimit(.minutes(1))) struct SamplingTests {
     private static let fixture = "test/test-terrain.v1.pmtiles"
 
     private func coordinate(_ point: Golden.Point) -> CLLocationCoordinate2D {
@@ -149,6 +149,19 @@ import UniformTypeIdentifiers
         }
         await #expect(throws: CancellationError.self) { try await call.value }
         #expect(provider.loads.isEmpty)
+    }
+
+    @Test func elevationsCancelledWhileTheirTilesLoadThrowCancellationAndKeepTheTiles() async throws {
+        let gate = LoadGate()
+        let terrain = Terrain(providers: [GatedTerrain(gate: gate)], memoryCacheBytes: 64 << 20)
+        let point = CLLocationCoordinate2D(latitude: 46.1, longitude: 12.2)
+        let call = Task { try await terrain.elevations(at: [point]) }
+        try await gate.waitUntilBlocked()
+        call.cancel()
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await call.value }
+        // The tile the cancelled call read is cached for the next call.
+        #expect(await terrain.cachedBytes > 0)
     }
 
     @Test func theOnlineBudgetStopsAt128() async throws {
