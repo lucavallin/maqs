@@ -127,7 +127,7 @@ struct Installer: Sendable {
             progress(job.entry.bytes)
             return
         }
-        let request = DownloadSession.Request(url: job.entry.url, key: job.key)
+        let request = DownloadSession.Request(url: job.entry.url, key: job.key, expectedBytes: job.entry.bytes)
         do {
             // The session checks for cancellation once the transfer is registered, so a cancellation that arrives
             // before then, when this handler finds nothing to cancel, still stops it.

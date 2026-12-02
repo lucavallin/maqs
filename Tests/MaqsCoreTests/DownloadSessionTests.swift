@@ -20,7 +20,7 @@ import MaqsTestSupport
     }
 
     func request(_ key: String) -> DownloadSession.Request {
-        DownloadSession.Request(url: URL(string: "https://github.com/dl/\(key)")!, key: key)
+        DownloadSession.Request(url: URL(string: "https://github.com/dl/\(key)")!, key: key, expectedBytes: 50_000)
     }
 
     func downloadExists(_ key: String) -> Bool {
@@ -29,6 +29,16 @@ import MaqsTestSupport
 
     func downloaded(_ key: String) throws -> String {
         try String(contentsOf: layout.downloadURL(fileName: key), encoding: .utf8)
+    }
+
+    /// Writes resume data for `key`'s URL and returns it. Real resume data is a keyed archive that also names the
+    /// partial file; URLSession takes this smaller dictionary as resume data for the URL (seen on macOS 27 and the
+    /// iOS 27 Simulator).
+    func writeResumeData(for key: String) throws -> Data {
+        let blob = try PropertyListSerialization.data(
+            fromPropertyList: ["NSURLSessionDownloadURL": request(key).url.absoluteString], format: .binary, options: 0)
+        try blob.write(to: layout.resumeDataURL(fileName: key))
+        return blob
     }
 
     /// Routes `key` to `body` and returns a stream that yields each time a request for it reaches the stub. `gate`
@@ -125,6 +135,44 @@ import MaqsTestSupport
         #expect(try downloaded("r.bin") == "fresh")
         #expect(server.requests.count == 1)
         #expect(!FileManager.default.fileExists(atPath: layout.resumeDataURL(fileName: "r.bin").path(percentEncoded: false)))
+    }
+
+    @Test("every download task carries the file's size as its byte estimate, fresh or resumed from resume data",
+          arguments: [false, true])
+    func byteEstimate(resumed: Bool) async throws {
+        if resumed { _ = try writeResumeData(for: "e.bin") }
+        let gate = StubGate()
+        defer { gate.release() }
+        let (reached, reachedContinuation) = AsyncStream<Void>.makeStream()
+        // Only a task resumed from resume data accepts a 206, so the resumed case also shows that the blob was used.
+        server.route(request("e.bin").url) { _ in
+            reachedContinuation.yield()
+            return StubResponse(status: resumed ? 206 : 200, body: Data("estimate".utf8), gate: gate)
+        }
+        let session = session()
+        let download = Task { try await session.download(self.request("e.bin")) { _ in } }
+        var reachedIterator = reached.makeAsyncIterator()
+        _ = await reachedIterator.next()
+        let task = await session.urlSession.allTasks.first { $0.taskDescription == "e.bin" }
+        #expect(task?.countOfBytesClientExpectsToReceive == request("e.bin").expectedBytes)
+        gate.release()
+        try await download.value
+        #expect(try downloaded("e.bin") == "estimate")
+        #expect(!FileManager.default.fileExists(atPath: layout.resumeDataURL(fileName: "e.bin").path(percentEncoded: false)))
+    }
+
+    @Test("resume data that cannot be deleted is not used: the download starts fresh and the blob stays")
+    func undeletableResumeData() async throws {
+        let blob = try writeResumeData(for: "u.bin")
+        // A read-only directory refuses the delete. The answer is a 206, which only a task resumed from resume data
+        // accepts, so a blob used anyway fails past the status check instead of with http(206).
+        let downloads = layout.downloadsDirectory.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: downloads)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: downloads) }
+        server.route(request("u.bin").url, status: 206, body: Data("part".utf8))
+        await #expect(throws: TransferError.http(206)) { try await session().download(request("u.bin")) { _ in } }
+        #expect(server.requests.count == 1)
+        #expect(try Data(contentsOf: layout.resumeDataURL(fileName: "u.bin")) == blob)
     }
 
     // MARK: Cancellation
@@ -294,7 +342,7 @@ import MaqsTestSupport
     @Test("a request with a key that is not one path component stops the program")
     func invalidKeyTraps() async {
         await #expect(processExitsWith: .failure) {
-            _ = DownloadSession.Request(url: URL(string: "https://github.com/dl/x")!, key: "../x")
+            _ = DownloadSession.Request(url: URL(string: "https://github.com/dl/x")!, key: "../x", expectedBytes: 1)
         }
     }
     #endif

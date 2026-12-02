@@ -15,15 +15,19 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     struct Request: Sendable {
         let url: URL
         let key: String
+        /// The file's size as the manifest lists it, given to the system as the task's byte estimate so it can
+        /// schedule the transfer (`countOfBytesClientExpectsToReceive`).
+        let expectedBytes: Int64
 
         /// `key` must be one path component (non-empty, no `/`, not `.` or `..`) that does not end in `.resume`;
         /// anything else is a programming error.
-        init(url: URL, key: String) {
+        init(url: URL, key: String, expectedBytes: Int64) {
             guard Self.validKey(key) != nil else {
                 preconditionFailure("DownloadSession.Request key is not one path component")
             }
             self.url = url
             self.key = key
+            self.expectedBytes = expectedBytes
         }
 
         /// `candidate` when it can name a file directly under `downloads/` without being another key's resume file,
@@ -284,17 +288,28 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     ///
     /// The resume file is read and deleted before URLSession sees it: `downloadTask(withResumeData:)` raises an
     /// uncaught Objective-C exception on bytes it cannot parse (seen with non-plist bytes and with a wrongly typed
-    /// value), so only a property-list dictionary is handed over, and a blob that still crashes it does so once,
-    /// not on every launch.
+    /// value), so only a property-list dictionary is handed over, and only once it is deleted. A blob that still
+    /// crashes it does so once, not on every launch; one that cannot be deleted is not used.
+    ///
+    /// Either task carries `request.expectedBytes` as its byte estimate before the caller resumes it.
     private func makeTask(for request: Request) -> (task: URLSessionDownloadTask, resumed: Bool) {
         let resumeURL = layout.resumeDataURL(fileName: request.key)
-        let resumeData = try? Data(contentsOf: resumeURL)
-        try? FileManager.default.removeItem(at: resumeURL)
+        var resumeData = try? Data(contentsOf: resumeURL)
+        do {
+            try FileManager.default.removeItem(at: resumeURL)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // No resume data for this key: the usual case.
+        } catch {
+            let nsError = error as NSError
+            logger.error("did not use resume data of \(request.key, privacy: .public) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code)")
+            resumeData = nil
+        }
         if let resumeData {
             if Self.isPropertyListDictionary(resumeData) {
                 let task = urlSession.downloadTask(withResumeData: resumeData)
                 if task.originalRequest?.url?.absoluteString == request.url.absoluteString {
                     task.taskDescription = request.key
+                    task.countOfBytesClientExpectsToReceive = request.expectedBytes
                     return (task, true)
                 }
                 // Never started and has no key: it completes as cancelled and is ignored.
@@ -306,6 +321,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let task = urlSession.downloadTask(with: urlRequest)
         task.taskDescription = request.key
+        task.countOfBytesClientExpectsToReceive = request.expectedBytes
         return (task, false)
     }
 
