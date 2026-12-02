@@ -13,7 +13,9 @@ public struct TerrainConfiguration: Sendable {
     /// The most bytes of decoded tiles kept in memory. Defaults to 64 MiB.
     ///
     /// A call reads its tiles in batches of about this size and samples each batch before reading the next, so while it
-    /// runs it holds the cache and one batch: about twice this value at most.
+    /// runs it holds the cache and one batch: about twice this value at most. That bound counts tiles only; a call's
+    /// cost per position is in ``Terrain/elevations(at:)`` and ``Terrain/grid(_:columns:rows:)``. The cache is emptied
+    /// when the system reports memory pressure, and the next calls read their tiles again.
     public var memoryCacheBytes: Int = 64 << 20
     /// The size of the on-disk HTTP cache for online tiles. Defaults to 64 MiB.
     ///

@@ -3,6 +3,10 @@ import os
 /// The one logger of `MaqsTerrain`. Coordinates, tile coordinates and tile URLs are logged only with `privacy: .private`; never tile contents.
 let logger = Logger(subsystem: "com.lucavallin.maqs", category: "terrain")
 
+/// Intervals for Instruments' os_signpost instrument, on the logger's subsystem and category: `terrain batch`, one
+/// batch of tiles a call loads (`Terrain.load`). Its messages carry counts only, never a coordinate, a tile id or a URL.
+let signposter = OSSignposter(logger: logger)
+
 /// A line `MaqsTerrain` persists (`notice` or `error`) about an archive or the online source's state, reported next to
 /// the `os.Logger` call to the internal sink a test passes to `Terrain` or `OnlineTileProvider`, so tests check what is
 /// logged without reading the log store, which lags on the simulator.

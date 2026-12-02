@@ -8,6 +8,29 @@ struct SamplePoint: Sendable {
     let pixelY: Double
 }
 
+/// Empties a terrain's tile cache when the system reports memory pressure, for as long as the terrain lives.
+///
+/// The decoded tiles are the largest memory the package can re-create, up to `memoryCacheBytes` between calls, and a
+/// `Terrain` usually lives as long as the app. A plain class owns the dispatch source so that its own deinit cancels
+/// it: an actor's deinit cannot touch a property whose type is not `Sendable`, and not every SDK the package builds
+/// with marks the dispatch source types `Sendable`.
+private final class MemoryPressureWatch {
+    /// Created by `start`, so a watch that is never started holds no inactive source: releasing one crashes.
+    private var source: (any DispatchSourceMemoryPressure)?
+
+    /// Creates the source, sets `handler` and activates it; called once.
+    func start(_ handler: @escaping @Sendable () -> Void) {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        source.setEventHandler(handler: handler)
+        source.activate()
+        self.source = source
+    }
+
+    deinit {
+        source?.cancel()
+    }
+}
+
 /// Elevation lookups over installed archives and, where they have nothing, an online source.
 ///
 /// Create one `Terrain` and share it across the app. The provider etiquette belongs to an instance: each has its own
@@ -25,6 +48,8 @@ public actor Terrain {
     private var generation = 0
     /// Told of every archive that fails to open in `setArchives`; nil unless a test passes one.
     private let logSink: (@Sendable (TerrainLogEvent) -> Void)?
+    /// Runs `dropCachedTiles()` on the system's memory-pressure events while this terrain lives.
+    private let memoryPressure: MemoryPressureWatch
 
     /// Local providers come first, the one with the highest zoom first; online providers last.
     init(providers: [any TileProvider], memoryCacheBytes: Int, logSink: (@Sendable (TerrainLogEvent) -> Void)? = nil) {
@@ -32,6 +57,11 @@ public actor Terrain {
         self.cache = TileCache(byteLimit: memoryCacheBytes)
         self.memoryCacheBytes = memoryCacheBytes
         self.logSink = logSink
+        // Stored before the handler captures `self`: after that capture the init may not touch a stored property.
+        let memoryPressure = MemoryPressureWatch()
+        self.memoryPressure = memoryPressure
+        // Weak, so the source does not keep alive a terrain the app has let go.
+        memoryPressure.start { [weak self] in Task { [weak self] in await self?.dropCachedTiles() } }
     }
 
     /// Opens every archive and, when `online` is set, prepares the online source.
@@ -137,6 +167,9 @@ public actor Terrain {
         let startedUnder = generation
         var loaded: [SourceTile: TileLoad] = [:]
         var pending: [SourceTile] = []
+        let interval = signposter.beginInterval(
+            "terrain batch", id: signposter.makeSignpostID(), "\(tiles.count, privacy: .public) tiles")
+        defer { signposter.endInterval("terrain batch", interval, "\(pending.count, privacy: .public) from providers") }
         let ordered = tiles.sorted { ($0.provider, $0.key.z, $0.key.x, $0.key.y) < ($1.provider, $1.key.z, $1.key.x, $1.key.y) }
         for source in ordered {
             if let tile = cache.tile(for: source) {
@@ -182,23 +215,30 @@ public actor Terrain {
     /// The points are grouped by tile and the tiles loaded in batches of `tilesPerBatch`, in the order the input first
     /// needs them, so neighbouring points of a route share a batch and each distinct tile is loaded once. Every batch
     /// draws on the one online budget of the call.
+    ///
+    /// Per point the call keeps its pixel position in two arrays sized once and its index in its tile's list, 24 bytes,
+    /// and builds the `SamplePoint` again when it samples the point; a stored `SamplePoint` and index would take 64.
     func samples(at coordinates: [CLLocationCoordinate2D], zoomLimits: [Int]) async throws -> [ElevationSample] {
         guard coordinates.count == zoomLimits.count else {
             throw TerrainError.invalidInput("\(coordinates.count) coordinates with \(zoomLimits.count) zoom limits")
         }
         var results = [ElevationSample](repeating: .missing(.noData), count: coordinates.count)
+        var pixelX = [Double](repeating: 0, count: coordinates.count)
+        var pixelY = [Double](repeating: 0, count: coordinates.count)
         var budget = Self.fetchCap
         var unsampled = Array(coordinates.indices)
         while !unsampled.isEmpty {
             let locatedUnder = generation
             var tiles: [SourceTile] = []
-            var pointsByTile: [SourceTile: [(index: Int, point: SamplePoint)]] = [:]
+            var indexesByTile: [SourceTile: [Int]] = [:]
             for index in unsampled {
                 let point = try locate(coordinates[index], zoomLimit: zoomLimits[index])
                 // A point no provider covers keeps its `.noData`.
                 guard let tile = point.tile else { continue }
-                if pointsByTile[tile] == nil { tiles.append(tile) }
-                pointsByTile[tile, default: []].append((index, point))
+                pixelX[index] = point.pixelX
+                pixelY[index] = point.pixelY
+                if indexesByTile[tile] == nil { tiles.append(tile) }
+                indexesByTile[tile, default: []].append(index)
             }
             unsampled = []
             let batchSize = tilesPerBatch
@@ -207,13 +247,16 @@ public actor Terrain {
                 let batch = tiles[next..<min(next + batchSize, tiles.count)]
                 let loaded = try await load(Set(batch), budget: &budget)
                 for tile in batch {
-                    for (index, point) in pointsByTile[tile] ?? [] { results[index] = Self.resolve(point, loaded) }
+                    for index in indexesByTile[tile] ?? [] {
+                        let point = SamplePoint(tile: tile, pixelX: pixelX[index], pixelY: pixelY[index])
+                        results[index] = Self.resolve(point, loaded)
+                    }
                 }
                 next = batch.endIndex
                 // setArchives may have run while the batch loaded; the points still to sample were located with the old
                 // providers, whose indexes are stale, so they are located again.
                 if generation != locatedUnder, next < tiles.count {
-                    unsampled = tiles[next...].flatMap { pointsByTile[$0]?.map(\.index) ?? [] }.sorted()
+                    unsampled = tiles[next...].flatMap { indexesByTile[$0] ?? [] }.sorted()
                     break
                 }
             }
@@ -228,6 +271,14 @@ public actor Terrain {
         case .tile(let tile): return .elevation(tile.elevation(pixelX: point.pixelX, pixelY: point.pixelY))
         case .missing(let reason): return .missing(reason)
         }
+    }
+
+    /// Empties the tile cache, whose tiles the providers can load again: what a memory-pressure event runs. A call that
+    /// is running keeps the batch it holds and loads its later batches as usual.
+    func dropCachedTiles() {
+        let bytes = cache.byteCount
+        cache.removeAll()
+        logger.debug("tile cache emptied on memory pressure, \(bytes, privacy: .public) bytes")
     }
 
     /// Bytes held by the tile cache, for tests.
@@ -251,7 +302,9 @@ extension Terrain {
     /// and positions beyond that come back as ``MissingReason/requestCap``.
     ///
     /// Tiles are decoded in batches that fit ``TerrainConfiguration/memoryCacheBytes``, and each batch is sampled before the
-    /// next is read, so a long list of scattered positions holds at most one batch of tiles beyond the cache.
+    /// next is read, so a long list of scattered positions holds at most one batch of tiles beyond the cache. Besides
+    /// the tiles and the input, a call holds about 64 bytes per position while it runs (the result, a zoom limit, the
+    /// pixel position and the index lists), so a million positions take about 64 MB more; their number is not capped.
     /// - Throws: as ``elevation(at:)``.
     public func elevations(at coordinates: [CLLocationCoordinate2D]) async throws -> [ElevationSample] {
         try await samples(at: coordinates, zoomLimits: coordinates.map { _ in Int.max })
@@ -259,7 +312,9 @@ extension Terrain {
 
     /// Samples the centres of a `columns` by `rows` grid over `area`.
     ///
-    /// The zoom is the coarsest whose pixel is at most half a cell, so a large area costs few tiles.
+    /// The zoom is the coarsest whose pixel is at most half a cell, so a large area costs few tiles. Besides the tiles,
+    /// the call holds about 80 bytes per cell while it runs (the cell's centre and the bookkeeping of
+    /// ``elevations(at:)``), so the largest grid, 1,024 by 1,024 cells, takes about 85 MB.
     /// - Throws: ``TerrainError/invalidInput(_:)`` when `columns` or `rows` is outside 1...1024, otherwise as ``elevation(at:)``.
     public func grid(_ area: TerrainArea, columns: Int, rows: Int) async throws -> ElevationGrid {
         guard Self.gridSides.contains(columns), Self.gridSides.contains(rows) else {

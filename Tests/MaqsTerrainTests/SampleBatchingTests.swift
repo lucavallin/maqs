@@ -83,6 +83,33 @@ private final class CountingTiles: TileProvider {
         #expect(Set(whole.map { "\($0)" }).count == 80)
     }
 
+    /// Each point keeps its own pixel position across batches: two points per tile, at mirrored pixel centres that differ
+    /// from tile to tile, far apart in the input, over ground that slopes both ways, so a position read from another
+    /// point or with x and y swapped shows. At a pixel centre the sample is that pixel's value, which `SyntheticTerrain`
+    /// draws from `slope`.
+    @Test func batchedSamplesReadEachPointsOwnPixel() async throws {
+        let slope: @Sendable (Double, Double) -> Double = { longitude, latitude in longitude * 10 + latitude * 100 }
+        let centres = [false, true].flatMap { mirrored in
+            (0..<40).map { index in
+                let (near, far) = (40 + index, 200 - index)
+                return SyntheticTerrain.lonLat(key: TileKey(z: 12, x: 100 + 2 * index, y: 1457), pixelX: mirrored ? far : near,
+                                               pixelY: mirrored ? near : far, tileSize: 256)
+            }
+        }
+        // Four tiles per batch, so the 40 tiles take ten.
+        let terrain = Terrain(providers: [SyntheticTerrain(tileSize: 256, zoomRange: 0...12, elevation: slope)],
+                              memoryCacheBytes: 4 * CountingTiles.tileBytes)
+        let samples = try await terrain.elevations(at: centres.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
+        #expect(samples.count == centres.count)
+        for (centre, sample) in zip(centres, samples) {
+            guard case .elevation(let value) = sample else {
+                Issue.record("expected an elevation, got \(sample)")
+                continue
+            }
+            #expect(abs(value - Double(Float(slope(centre.lon, centre.lat)))) < 1e-6)
+        }
+    }
+
     @Test func theOnlineCapHoldsAcrossBatches() async throws {
         let provider = CountingTiles(isOnline: true)
         let terrain = Terrain(providers: [provider], memoryCacheBytes: 4 * CountingTiles.tileBytes)
