@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import osmium
 
@@ -28,20 +29,6 @@ PLACE_FILTERS: tuple[str, ...] = (
     "n/tourism=alpine_hut,wilderness_hut",
     "n/amenity=shelter",
     "n/place=city,town,village,hamlet,isolated_dwelling",
-)
-KINDS: tuple[str, ...] = (
-    "peak",
-    "volcano",
-    "saddle",
-    "pass",
-    "alpine_hut",
-    "wilderness_hut",
-    "shelter",
-    "city",
-    "town",
-    "village",
-    "hamlet",
-    "isolated_dwelling",
 )
 PLACES_MIN_ZOOM = 8
 PLACES_MAX_ZOOM = 14
@@ -112,14 +99,14 @@ def read_places(pbf: Path) -> list[PlaceRecord]:
     decides, and a node whose newest version is no place is left out."""
     newest: dict[int, tuple[int, PlaceRecord | None]] = {}
     for node in osmium.FileProcessor(str(pbf), osmium.osm.NODE):
-        known = newest.get(node.id)
-        if known is not None and known[0] >= node.version:
-            continue
-        newest[node.id] = (node.version, _record(node))
+        if isinstance(node, osmium.osm.Node):  # only nodes are read; narrows the type
+            known = newest.get(node.id)
+            if known is None or known[0] < node.version:
+                newest[node.id] = (node.version, _record(node))
     return [record for _, (_, record) in sorted(newest.items()) if record is not None]
 
 
-def _record(node) -> PlaceRecord | None:
+def _record(node: osmium.osm.Node) -> PlaceRecord | None:
     tags = dict(node.tags)
     kind = place_kind(tags)
     if kind is None or not node.location.valid():
@@ -144,7 +131,7 @@ def _record(node) -> PlaceRecord | None:
     )
 
 
-def place_feature(record: PlaceRecord, place_id: int) -> dict:
+def place_feature(record: PlaceRecord, place_id: int) -> dict[str, Any]:
     properties = {
         "id": place_id,
         "kind": record.kind,

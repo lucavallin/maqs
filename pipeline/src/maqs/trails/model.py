@@ -7,8 +7,6 @@ from dataclasses import dataclass, field
 from maqs.geometry import Coord, bbox_of, line_length_m
 from maqs.steps.base import Anomaly
 
-GEOMETRY_STATUSES = ("ordered", "gaps", "incomplete")
-
 
 @dataclass
 class TrailRecord:

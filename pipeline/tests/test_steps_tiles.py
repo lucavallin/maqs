@@ -50,6 +50,7 @@ def test_format_bbox_is_plain_decimal():
 
 def test_basemap_argv_and_outputs(veneto, versatiles_bin):
     step = BasemapStep()
+    assert (step.name, step.layer) == ("basemap", "basemap")
     assert step.outputs(veneto) == [veneto.dist / "veneto" / "veneto-basemap.v1.pmtiles"]
     assert step.argv(veneto) == [
         "/usr/bin/versatiles",
@@ -82,7 +83,7 @@ def test_the_sources_are_versatiles_current_containers():
 
 def test_landcover_argv_and_outputs(veneto, versatiles_bin):
     step = LandcoverStep()
-    assert step.layer == "landcover"
+    assert (step.name, step.layer) == ("landcover", "landcover")
     assert step.outputs(veneto) == [veneto.dist / "veneto" / "veneto-landcover.v1.pmtiles"]
     assert step.argv(veneto) == [
         "/usr/bin/versatiles",
@@ -103,6 +104,7 @@ def test_landcover_argv_and_outputs(veneto, versatiles_bin):
 
 def test_terrain_argv_and_outputs(veneto, versatiles_bin):
     step = TerrainStep()
+    assert (step.name, step.layer) == ("terrain", "terrain")
     assert step.outputs(veneto) == [veneto.dist / "veneto" / "veneto-terrain.v1.pmtiles"]
     assert step.argv(veneto) == [
         "/usr/bin/versatiles",
@@ -148,7 +150,7 @@ def test_a_region_with_bbox_border_0_gets_no_border_flag(fixture_region, versati
 def test_base_pack_argv_outputs_and_cap(cfg, tmp_path, versatiles_bin):
     ctx = BuildContext(config=cfg, dist=tmp_path, cache=tmp_path, force=False)
     step = BasePackStep(next(p for p in cfg.base_packs if p.id == "triveneto"))
-    assert step.name == "base-triveneto"
+    assert (step.name, step.layer) == ("base-triveneto", "basemap")
     assert step.outputs(ctx) == [tmp_path / "base" / "base-triveneto-basemap.v1.pmtiles"]
     assert step.argv(ctx) == [
         "/usr/bin/versatiles",

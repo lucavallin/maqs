@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 import math
 import sqlite3
-from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 import osmium
@@ -32,6 +32,29 @@ from maqs.steps.data import metadata_for
 from maqs.validate import Expectation, SqliteExpectation
 
 log = logging.getLogger(__name__)
+
+# One row of the `segments` and of the `corners` table, in column order.
+SegmentRow = tuple[
+    int,
+    int,
+    str | None,
+    str | None,
+    str,
+    str | None,
+    int,
+    str | None,
+    float,
+    float,
+    int,
+    int,
+    float,
+    float,
+    float,
+    float,
+    str,
+    str | None,
+]
+CornerRow = tuple[int, int, int, float, float, float, str, float, float, float]
 
 
 def parse_oneway(value: str | None) -> int:
@@ -76,11 +99,15 @@ def read_roads(pbf: Path, config: CurvatureConfig) -> tuple[list[SegmentRecord],
     anomalies: list[Anomaly] = []
     highways = set(config.highways)
     excluded = set(config.exclude_surfaces)
-    for obj in osmium.FileProcessor(str(pbf)).with_locations():
-        if not obj.is_way():
-            continue
+    # Every node still goes through the location cache; only the ways reach Python.
+    ways_only = osmium.filter.EntityFilter(osmium.osm.WAY)
+    for obj in osmium.FileProcessor(str(pbf)).with_locations().with_filter(ways_only):
         tags = dict(obj.tags)
-        if tags.get("highway") not in highways or tags.get("surface") in excluded:
+        if (
+            not isinstance(obj, osmium.osm.Way)
+            or tags.get("highway") not in highways
+            or tags.get("surface") in excluded
+        ):
             continue
         located = [n for n in obj.nodes if n.location.valid()]
         if len(located) < 2:
@@ -114,7 +141,7 @@ def read_roads(pbf: Path, config: CurvatureConfig) -> tuple[list[SegmentRecord],
     return segments, anomalies
 
 
-def segment_row(s: SegmentRecord, segment_id: int, bbox: Bbox) -> tuple:
+def segment_row(s: SegmentRecord, segment_id: int, bbox: Bbox) -> SegmentRow:
     lon_min, lat_min, lon_max, lat_max = bbox
     return (
         segment_id,
@@ -142,7 +169,7 @@ def _along_nearest(stretch: Sequence[Coord], offsets: Sequence[float], point: Co
     """Distance along a polyline (vertex offsets given) to the point nearest `point`."""
     m_per_deg_lon = M_PER_DEG_LON_EQUATOR * math.cos(math.radians(point[1]))
     best_gap, best_along = math.inf, offsets[0]
-    for (p, q), start in zip(zip(stretch, stretch[1:], strict=False), offsets, strict=False):
+    for (p, q), start in zip(pairwise(stretch), offsets, strict=False):
         dx, dy = (q[0] - p[0]) * m_per_deg_lon, (q[1] - p[1]) * M_PER_DEG_LAT
         px, py = (point[0] - p[0]) * m_per_deg_lon, (point[1] - p[1]) * M_PER_DEG_LAT
         span = dx * dx + dy * dy
@@ -163,13 +190,18 @@ def junction_rows(segments: Sequence[SegmentRecord]) -> list[tuple[int, int, flo
     the stored geometry to the point nearest the node on the stretch between the kept vertices
     around it. The stored geometry is a subsequence of the located nodes, matched in order.
     """
-    owners: dict[int, set[int]] = defaultdict(set)
+    # Each node's first segment, and the nodes another segment lists too: enough for "two or
+    # more", at about a third of the memory of a set of owners per node. A way that lists a node
+    # twice (a closed way) does not share it with itself.
+    first: dict[int, int] = {}
+    shared: set[int] = set()
     for index, s in enumerate(segments):
         for node in s.nodes:
-            owners[node].add(index)
+            if first.setdefault(node, index) != index:
+                shared.add(node)
     rows: list[tuple[int, int, float]] = []
     for index, s in enumerate(segments):
-        interior = [i for i in range(1, len(s.nodes) - 1) if len(owners[s.nodes[i]]) > 1]
+        interior = [i for i in range(1, len(s.nodes) - 1) if s.nodes[i] in shared]
         if not interior:
             continue
         offsets = cumulative_m(s.coords)
@@ -198,7 +230,7 @@ def junction_rows(segments: Sequence[SegmentRecord]) -> list[tuple[int, int, flo
     return rows
 
 
-def corner_row(c: Corner, corner_id: int, segment_id: int, ordinal: int) -> tuple:
+def corner_row(c: Corner, corner_id: int, segment_id: int, ordinal: int) -> CornerRow:
     lon, lat = c.apex
     return (
         corner_id,
@@ -253,8 +285,10 @@ class CurvatureStep:
                 )
                 for ordinal, c in enumerate(s.corners):
                     corner_id += 1
-                    row = corner_row(c, corner_id, segment_id, ordinal)
-                    conn.execute(f"INSERT INTO corners VALUES ({','.join('?' * len(row))})", row)
+                    values = corner_row(c, corner_id, segment_id, ordinal)
+                    conn.execute(
+                        f"INSERT INTO corners VALUES ({','.join('?' * len(values))})", values
+                    )
                     lon, lat = c.apex
                     conn.execute(
                         "INSERT INTO corners_rtree VALUES (?, ?, ?, ?, ?)",

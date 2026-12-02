@@ -125,6 +125,27 @@ def test_tile_cache_evicts_the_least_recently_used_tile(tmp_path, monkeypatch):
     assert reads == [a, b, c, b]
 
 
+def test_the_default_tile_cache_keeps_256_tiles(tmp_path, monkeypatch):
+    # 256 decoded tiles of at most 1 MiB each: the 256 MiB the sampler's comment states. A 4 px
+    # tile at 1000 m keeps the 257 decodes fast.
+    small = io.BytesIO()
+    Image.new("RGB", (4, 4), (131, 232, 0)).save(small, "WEBP", lossless=True)
+    xs = range(2000, 2257)
+    sampler = TerrainSampler(tile_row_archive(tmp_path / "row.pmtiles", small.getvalue(), xs))
+    reads: list[int] = []
+    read_tile = sampler.archive.tile
+
+    def counting_read(z: int, x: int, y: int) -> bytes | None:
+        reads.append(x)
+        return read_tile(z, x, y)
+
+    monkeypatch.setattr(sampler.archive, "tile", counting_read)
+    for x in (*xs, xs[1], xs[0]):  # xs[1] is still cached after 257 tiles; xs[0] was evicted
+        centre_lon = (x + 0.5) / (1 << 12) * 360.0 - 180.0
+        assert sampler.elevation(centre_lon, 46.105) == pytest.approx(1000.0)
+    assert reads == [*xs, xs[0]]
+
+
 def test_undecodable_tile_is_a_typed_error(tmp_path):
     p = write_pmtiles(
         tmp_path / "bad.pmtiles",

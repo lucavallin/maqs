@@ -14,7 +14,7 @@ from maqs.config import BasePack, Bbox, Region
 from maqs.context import BuildContext
 from maqs.layers import output_name
 from maqs.steps.base import StepOutcome
-from maqs.validate import BASE_PACK_CAP, Expectation
+from maqs.validate import BASE_PACK_CAP, SIZE_CAP, Expectation
 
 OSM_SOURCE = "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
 LANDCOVER_SOURCE = "https://download.versatiles.org/landcover-vector/landcover-vector.versatiles"
@@ -34,18 +34,45 @@ def _border_args(region: Region) -> list[str]:
 
 
 class _VersatilesStep:
-    name = "tiles"
-    suffix = ""
+    """`versatiles convert` of one VersaTiles container over the region's box and border.
 
-    @property
-    def layer(self) -> str:
-        return self.suffix
+    The subclasses are data: the container, the zooms and tile types the output must have, whether
+    the zooms are capped (`--max-zoom`, for a container that goes deeper than the layer) and whether
+    the tiles are recompressed to gzip. A base pack replaces the box and the file name.
+    """
+
+    name: str
+    layer: str
+    source: str
+    max_zoom: int
+    tile_types: frozenset[str] = frozenset({"mvt"})
+    cap_zoom = False
+    recompress = True
+    size_cap = SIZE_CAP
+
+    def _file_label(self, ctx: BuildContext) -> str:
+        return ctx.label
+
+    def _extent(self, ctx: BuildContext) -> list[str]:
+        region = ctx.require_region()
+        return ["--bbox", format_bbox(region.bbox), *_border_args(region)]
 
     def outputs(self, ctx: BuildContext) -> list[Path]:
-        return [ctx.out_dir / output_name(ctx.label, self.suffix, "pmtiles")]
+        return [ctx.out_dir / output_name(self._file_label(ctx), self.layer, "pmtiles")]
 
     def argv(self, ctx: BuildContext) -> list[str]:
-        raise NotImplementedError
+        return [
+            str(tools.find_tool("versatiles")),
+            "convert",
+            *self._extent(ctx),
+            *(["--max-zoom", str(self.max_zoom)] if self.cap_zoom else []),
+            *(["--compress", "gzip"] if self.recompress else []),
+            self.source,
+            str(self.outputs(ctx)[0]),
+        ]
+
+    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
+        return Expectation(0, self.max_zoom, self.tile_types, self.size_cap, source=self.source)
 
     def build(self, ctx: BuildContext) -> StepOutcome:
         argv = self.argv(ctx)
@@ -54,105 +81,48 @@ class _VersatilesStep:
 
 
 class BasemapStep(_VersatilesStep):
-    name = "basemap"
-    suffix = "basemap"
-
-    def argv(self, ctx: BuildContext) -> list[str]:
-        region = ctx.require_region()
-        return [
-            str(tools.find_tool("versatiles")),
-            "convert",
-            "--bbox",
-            format_bbox(region.bbox),
-            *_border_args(region),
-            "--compress",
-            "gzip",
-            OSM_SOURCE,
-            str(self.outputs(ctx)[0]),
-        ]
-
-    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
-        return Expectation(0, BASEMAP_MAX_ZOOM, frozenset({"mvt"}), source=OSM_SOURCE)
+    name = layer = "basemap"
+    source = OSM_SOURCE
+    max_zoom = BASEMAP_MAX_ZOOM
 
 
 class LandcoverStep(_VersatilesStep):
     """ESA WorldCover with OSM's land use burned in, one `landcover` layer of Shortbread kinds,
     z0-10: the colour under OSM's own fills where OSM maps none (ADR 0021)."""
 
-    name = "landcover"
-    suffix = "landcover"
-
-    def argv(self, ctx: BuildContext) -> list[str]:
-        region = ctx.require_region()
-        return [
-            str(tools.find_tool("versatiles")),
-            "convert",
-            "--bbox",
-            format_bbox(region.bbox),
-            *_border_args(region),
-            "--compress",
-            "gzip",
-            LANDCOVER_SOURCE,
-            str(self.outputs(ctx)[0]),
-        ]
-
-    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
-        return Expectation(0, LANDCOVER_MAX_ZOOM, frozenset({"mvt"}), source=LANDCOVER_SOURCE)
+    name = layer = "landcover"
+    source = LANDCOVER_SOURCE
+    max_zoom = LANDCOVER_MAX_ZOOM
 
 
 class TerrainStep(_VersatilesStep):
-    name = "terrain"
-    suffix = "terrain"
-
-    def argv(self, ctx: BuildContext) -> list[str]:
-        region = ctx.require_region()
-        return [
-            str(tools.find_tool("versatiles")),
-            "convert",
-            "--bbox",
-            format_bbox(region.bbox),
-            *_border_args(region),
-            "--max-zoom",
-            str(TERRAIN_MAX_ZOOM),
-            ELEVATION_SOURCE,
-            str(self.outputs(ctx)[0]),
-        ]
-
-    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
-        return Expectation(0, TERRAIN_MAX_ZOOM, frozenset({"webp", "png"}), source=ELEVATION_SOURCE)
+    name = layer = "terrain"
+    source = ELEVATION_SOURCE
+    max_zoom = TERRAIN_MAX_ZOOM
+    tile_types = frozenset({"webp", "png"})
+    cap_zoom = True
+    recompress = False
 
 
 class BasePackStep(_VersatilesStep):
-    """One base pack; every configured pack is one step of the single `base` target."""
+    """One base pack; every configured pack is one step of the single `base` target. Its box is
+    the union of its regions' boxes, with no border, and its files are named after the pack."""
 
-    suffix = "basemap"
+    layer = "basemap"
+    source = OSM_SOURCE
+    cap_zoom = True
+    size_cap = BASE_PACK_CAP
 
     def __init__(self, pack: BasePack) -> None:
         self.pack = pack
         self.name = f"base-{pack.id}"
+        self.max_zoom = pack.max_zoom
 
-    def outputs(self, ctx: BuildContext) -> list[Path]:
-        return [ctx.out_dir / output_name(self.name, "basemap", "pmtiles")]
+    def _file_label(self, ctx: BuildContext) -> str:
+        return self.name
 
-    def argv(self, ctx: BuildContext) -> list[str]:
-        bbox = ctx.config.base_pack_bbox(self.pack)
-        return [
-            str(tools.find_tool("versatiles")),
-            "convert",
-            "--bbox",
-            format_bbox(bbox),
-            "--max-zoom",
-            str(self.pack.max_zoom),
-            "--compress",
-            "gzip",
-            OSM_SOURCE,
-            str(self.outputs(ctx)[0]),
-        ]
-
-    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
-        return Expectation(
-            0, self.pack.max_zoom, frozenset({"mvt"}), size_cap=BASE_PACK_CAP, source=OSM_SOURCE
-        )
+    def _extent(self, ctx: BuildContext) -> list[str]:
+        return ["--bbox", format_bbox(ctx.config.base_pack_bbox(self.pack))]
 
 
 TILE_STEPS: dict[str, type[_VersatilesStep]] = {

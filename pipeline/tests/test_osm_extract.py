@@ -1,6 +1,7 @@
 import dataclasses
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -75,6 +76,17 @@ def record_runs(monkeypatch):
 
     monkeypatch.setattr(tools, "run", fake_run)
     return calls
+
+
+def partial_file(argv, dst):
+    """The `-o` file of an osmium run into `dst`, checked to end the command as
+    `-o <it> --overwrite` and to be `<name>.<random>.tmp.osm.pbf` next to `dst`."""
+    assert argv[-3] == "-o" and argv[-1] == "--overwrite"
+    partial = Path(argv[-2])
+    stem = re.escape(dst.name.removesuffix(".osm.pbf"))
+    assert partial.parent == dst.parent
+    assert re.fullmatch(rf"{stem}\.[^./]+\.tmp\.osm\.pbf", partial.name), partial.name
+    return partial
 
 
 def test_an_extract_id_becomes_a_dashed_file_name():
@@ -160,9 +172,9 @@ def test_hiking_pbf_runs_tags_filter_once(veneto, osmium_bin, no_download, monke
     src = seed_geofabrik(veneto)
     out = extract.hiking_pbf(veneto)
     assert out == src.with_name(f"{NORD_EST}-hiking.osm.pbf")
-    tmp = src.with_name(f"{NORD_EST}-hiking.tmp.osm.pbf")
     expected = ["/usr/bin/osmium", "tags-filter", str(src), "r/route=hiking"]
-    assert calls == [[*expected, "-o", str(tmp), "--overwrite"]]
+    assert len(calls) == 1 and calls[0][:-3] == expected
+    tmp = partial_file(calls[0], out)
     assert out.exists()
     assert not tmp.exists()
     extract.hiking_pbf(veneto)
@@ -248,11 +260,11 @@ def test_region_pbf_uses_polygon_or_bbox(veneto, test_region, osmium_bin, no_dow
     assert out == veneto.cache / "veneto" / "region.osm.pbf"
     src = veneto.cache / "geofabrik" / f"{NORD_EST}-latest.osm.pbf"
     poly = veneto.cache / "veneto" / "clip.poly"
-    tmp = veneto.cache / "veneto" / "region.tmp.osm.pbf"
-    assert calls[-1] == [
+    assert calls[-1][:-3] == [
         *["/usr/bin/osmium", "extract", "--polygon", str(poly), "-s", "complete_ways"],
-        *[str(src), "-o", str(tmp), "--overwrite"],
+        str(src),
     ]
+    tmp = partial_file(calls[-1], out)
     assert out.exists()
     assert not tmp.exists()
     out2 = extract.region_pbf(test_region)
@@ -287,10 +299,8 @@ def test_filtered_region_pbf_filters_the_region_cut_once(
     region = test_region.cache / "test" / "region.osm.pbf"
     assert out == test_region.cache / "test" / "roads.osm.pbf"
     assert [c[1] for c in calls] == ["extract", "tags-filter"]
-    assert calls[-1] == [
-        *["/usr/bin/osmium", "tags-filter", str(region), *roads],
-        *["-o", str(test_region.cache / "test" / "roads.tmp.osm.pbf"), "--overwrite"],
-    ]
+    assert calls[-1][:-3] == ["/usr/bin/osmium", "tags-filter", str(region), *roads]
+    assert not partial_file(calls[-1], out).exists()
     assert extract.filtered_region_pbf(test_region, "roads", roads) == out
     assert len(calls) == 2  # reused
     test_region.force = True
@@ -337,6 +347,30 @@ def test_failed_tags_filter_leaves_no_file_and_a_retry_runs_again(
     assert len(calls) == 1
     assert out.read_bytes() == b"osm"
     assert sorted(p.name for p in src.parent.iterdir()) == sorted([src.name, out.name])
+
+
+def test_a_second_run_into_the_same_cut_meanwhile_writes_its_own_partial_file(
+    tmp_path, osmium_bin, monkeypatch
+):
+    """Two builds sharing one cache: a second run into the same cut starts while the first is
+    still writing. Each writes its own partial file, and both leave a complete cut."""
+    src, dst = tmp_path / "in.osm.pbf", tmp_path / "out.osm.pbf"
+    src.write_bytes(b"pbf")
+    partials: list[Path] = []
+
+    def fake_run(argv, **kw):
+        partial = Path(argv[-2])
+        partials.append(partial)
+        partial.write_bytes(b"first" if len(partials) == 1 else b"second")
+        if len(partials) == 1:
+            extract.tags_filter(src, dst, ["r/route=hiking"])  # the other build, mid-run
+            assert partial.read_bytes() == b"first"
+
+    monkeypatch.setattr(tools, "run", fake_run)
+    extract.tags_filter(src, dst, ["r/route=hiking"])
+    assert partials[0] != partials[1]
+    assert dst.read_bytes() == b"first"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.osm.pbf", "out.osm.pbf"]
 
 
 def test_successful_cut_leaves_only_the_final_file(
@@ -390,8 +424,8 @@ def test_places_pbf_cuts_every_extract_by_the_box_and_merges_them(
         ctx.cache / "veneto" / f"places-{NORD_EST}.osm.pbf",
         ctx.cache / "veneto" / "places-europe-austria.osm.pbf",
     ]
-    tmp = ctx.cache / "veneto" / "places-box.tmp.osm.pbf"
-    assert calls[-1] == ["/usr/bin/osmium", "merge", *map(str, cuts), "-o", str(tmp), "--overwrite"]
+    assert calls[-1][:-3] == ["/usr/bin/osmium", "merge", *map(str, cuts)]
+    tmp = partial_file(calls[-1], out)
     assert out.exists()
     assert not tmp.exists()
     extract.places_pbf(ctx, peaks)

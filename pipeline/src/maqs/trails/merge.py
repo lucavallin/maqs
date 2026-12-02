@@ -9,6 +9,7 @@ is OSM; the seam is exercised with a synthetic second source in tests.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from maqs.geometry import Coord, haversine_m, resample
 from maqs.trails.model import TrailRecord
@@ -34,6 +35,12 @@ def _share(
     overlap_m: float,
     step_m: float,
 ) -> float:
+    """Share of the candidate's resampled points lying near the winner.
+
+    Both are resampled every step_m; a candidate point is near when it is within
+    overlap_m + step_m / 2 of a winner sample point (vertex distance, not distance to the
+    winner's line, hence the half-step allowance).
+    """
     winner_points = _samples(winner_legs, step_m)
     points = _samples(candidate_legs, step_m)
     if not points or not winner_points:
@@ -41,22 +48,6 @@ def _share(
     tolerance = overlap_m + step_m / 2
     near = sum(1 for p in points if any(haversine_m(p, w) <= tolerance for w in winner_points))
     return near / len(points)
-
-
-def overlap_share(
-    candidate: Sequence[Coord],
-    winner: Sequence[Coord],
-    *,
-    overlap_m: float,
-    step_m: float,
-) -> float:
-    """Share of the candidate's resampled points lying near the winner.
-
-    Both lines are resampled every step_m; a candidate point is near when it is within
-    overlap_m + step_m / 2 of a winner sample point (vertex distance, not distance to the
-    winner's line, hence the half-step allowance).
-    """
-    return _share([candidate], [winner], overlap_m=overlap_m, step_m=step_m)
 
 
 def _find_winner(
@@ -82,9 +73,10 @@ def merge(
     min_share: float = 0.5,
     step_m: float = 25.0,
 ) -> list[TrailRecord]:
-    """Return primaries in source-priority order, then secondaries.
+    """Return primaries in source-priority order, then secondaries, as copies of the input records.
 
-    A secondary's `secondary_of` is the index of its winner in the returned list.
+    A secondary's `secondary_of` is the index of its winner in the returned list; a primary's is
+    None. The input records are left unchanged, so merging them again gives the same answer.
     """
     primaries: list[TrailRecord] = []
     secondaries: list[TrailRecord] = []
@@ -108,10 +100,9 @@ def merge(
                 if found is not None:
                     winner_index = higher[found]
             if winner_index is None:
-                primaries.append(record)
+                primaries.append(replace(record, secondary_of=None))
                 if key is not None:
                     by_ref.setdefault(key, []).append((source_position, len(primaries) - 1))
             else:
-                record.secondary_of = winner_index
-                secondaries.append(record)
+                secondaries.append(replace(record, secondary_of=winner_index))
     return primaries + secondaries

@@ -221,16 +221,24 @@ def read_osm_trails(hiking_pbf: Path, *, source_date: str | None) -> list[TrailR
     relations: dict[int, tuple[dict[str, str], list[tuple[int, str]], int]] = {}
     hiking = osmium.filter.TagFilter(("route", "hiking"))
     for rel in osmium.FileProcessor(str(hiking_pbf), osmium.osm.RELATION).with_filter(hiking):
-        members = [(m.ref, m.role) for m in rel.members if m.type in ("w", "way")]
-        relation_members = sum(1 for m in rel.members if m.type in ("r", "relation"))
-        relations[rel.id] = (dict(rel.tags), members, relation_members)
+        if isinstance(rel, osmium.osm.Relation):  # only relations are read; narrows the type
+            members = [(m.ref, m.role) for m in rel.members if m.type in ("w", "way")]
+            relation_members = sum(1 for m in rel.members if m.type in ("r", "relation"))
+            relations[rel.id] = (dict(rel.tags), members, relation_members)
     way_ids = {wid for _, members, _ in relations.values() for wid, _ in members}
     ways: dict[int, WayGeom] = {}
     if way_ids:
-        way_filter = osmium.filter.IdFilter(way_ids).enable_for(osmium.osm.WAY)
-        processor = osmium.FileProcessor(str(hiking_pbf)).with_locations().with_filter(way_filter)
+        # Every node still goes through the location cache; only the member ways reach Python.
+        member_ways = osmium.filter.IdFilter(way_ids)
+        member_ways.enable_for(osmium.osm.WAY)
+        processor = (
+            osmium.FileProcessor(str(hiking_pbf))
+            .with_locations()
+            .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+            .with_filter(member_ways)
+        )
         for obj in processor:
-            if obj.is_way():
+            if isinstance(obj, osmium.osm.Way):
                 located = [n for n in obj.nodes if n.location.valid()]
                 ways[obj.id] = WayGeom(
                     obj.id,

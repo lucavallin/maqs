@@ -1,6 +1,4 @@
-import pytest
-
-from maqs.trails.merge import merge, normalise_ref, overlap_share
+from maqs.trails.merge import merge, normalise_ref
 from maqs.trails.model import TrailRecord
 
 
@@ -42,9 +40,21 @@ def test_a_ref_is_trimmed_and_upper_cased():
     assert normalise_ref(None) is None
 
 
+def secondary_of(candidate_legs, min_share):
+    """The `secondary_of` a synthetic 501 along `candidate_legs` gets against an OSM 501 along A."""
+    out = merge(
+        [
+            ("osm", [record("osm", "501", A)]),
+            ("synthetic", [record("synthetic", "501", candidate_legs)]),
+        ],
+        min_share=min_share,
+    )
+    return out[1].secondary_of
+
+
 def test_a_line_22_m_away_overlaps_fully_and_a_distant_one_not_at_all():
-    assert overlap_share(A_SHIFTED[0], A[0], overlap_m=50.0, step_m=25.0) == pytest.approx(1.0)
-    assert overlap_share(FAR[0], A[0], overlap_m=50.0, step_m=25.0) == 0.0
+    assert secondary_of(A_SHIFTED, min_share=0.999) == 0  # its share is (about) 1.0
+    assert secondary_of(FAR, min_share=0.0) is None  # its share is exactly 0.0
 
 
 def test_same_ref_overlapping_becomes_secondary_of_the_higher_priority_source():
@@ -124,6 +134,14 @@ def test_single_source_is_unchanged():
     assert merge([("osm", records)]) == records
 
 
+def test_merge_leaves_its_input_records_unchanged():
+    osm, synthetic = record("osm", "501", A), record("synthetic", "501", A_SHIFTED)
+    merge([("osm", [osm]), ("synthetic", [synthetic])])
+    assert osm.secondary_of is None and synthetic.secondary_of is None
+    out = merge([("synthetic", [synthetic]), ("osm", [osm])])
+    assert [(r.source, r.secondary_of) for r in out] == [("synthetic", None), ("osm", 0)]
+
+
 def test_short_matching_leg_does_not_swallow_a_long_non_matching_leg():
     short_on_winner = [(12.25, 46.10), (12.2512, 46.10)]
     long_elsewhere = FAR[0]
@@ -142,15 +160,5 @@ def test_winner_legs_are_not_bridged_across_a_gap():
 
 
 def test_share_must_exceed_min_share():
-    def secondary_of(min_share):
-        out = merge(
-            [
-                ("osm", [record("osm", "501", A)]),
-                ("synthetic", [record("synthetic", "501", A_SHIFTED)]),
-            ],
-            min_share=min_share,
-        )
-        return out[1].secondary_of
-
-    assert secondary_of(1.0) is None  # share is exactly 1.0: not "more than" 1.0
-    assert secondary_of(0.6) == 0
+    assert secondary_of(A_SHIFTED, min_share=1.0) is None  # share is exactly 1.0: not "more than"
+    assert secondary_of(A_SHIFTED, min_share=0.6) == 0

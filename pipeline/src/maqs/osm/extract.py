@@ -8,8 +8,11 @@ a relation that crosses a region border keeps all its member ways (ADR 0006).
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any
 
 from maqs import tools
 from maqs.cache import FetchError, download, md5_of, parse_md5_sidecar
@@ -62,33 +65,31 @@ def geofabrik_pbf(ctx: BuildContext) -> Path:
     return fetch_extract(ctx.cache, region_extract_id(ctx))
 
 
-def _partial_path(dst: Path) -> Path:
-    """Where an osmium cut is written before it is renamed to `dst`.
-
-    The name keeps the `.osm.pbf` suffix, from which osmium picks the output format.
-    """
-    return dst.with_name(dst.name.removesuffix(".osm.pbf") + ".tmp.osm.pbf")
-
-
-def _run_into(argv: list[str], tmp: Path, dst: Path) -> None:
-    """Run an osmium command that writes `tmp`, then rename it to `dst`.
+def _run_into(argv: Sequence[str], dst: Path) -> list[str]:
+    """Run an osmium command with `-o <partial file> --overwrite` appended, rename the partial file
+    to `dst` and return the command as run.
 
     Callers reuse whatever exists at `dst`, so an interrupted or failed run must never leave a
-    truncated file there.
+    truncated file there. The partial file sits next to `dst` under a name of its own,
+    `<name>.<random>.tmp.osm.pbf`, so two builds sharing one cache never write into each other's,
+    and it keeps the `.osm.pbf` suffix, from which osmium picks the output format.
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
+    stem = dst.name.removesuffix(".osm.pbf")
+    fd, name = tempfile.mkstemp(dir=dst.parent, prefix=f"{stem}.", suffix=".tmp.osm.pbf")
+    os.close(fd)
+    tmp = Path(name)
+    command = [*argv, "-o", str(tmp), "--overwrite"]
     try:
-        tools.run(argv)
+        tools.run(command)
         tmp.replace(dst)
     finally:
         tmp.unlink(missing_ok=True)
+    return command
 
 
 def tags_filter(src: Path, dst: Path, expressions: Sequence[str]) -> list[str]:
-    tmp = _partial_path(dst)
-    argv = [_osmium(), "tags-filter", str(src), *expressions, "-o", str(tmp), "--overwrite"]
-    _run_into(argv, tmp, dst)
-    return argv
+    return _run_into([_osmium(), "tags-filter", str(src), *expressions], dst)
 
 
 def hiking_pbf(ctx: BuildContext) -> Path:
@@ -100,7 +101,7 @@ def hiking_pbf(ctx: BuildContext) -> Path:
     return dst
 
 
-def _rings(feature: dict) -> list[tuple[list[list[float]], bool]]:
+def _rings(feature: dict[str, Any]) -> list[tuple[list[list[float]], bool]]:
     geometry = feature.get("geometry") or {}
     kind = geometry.get("type")
     polygons: list[list[list[list[float]]]]
@@ -113,7 +114,7 @@ def _rings(feature: dict) -> list[tuple[list[list[float]], bool]]:
     return [(ring, i > 0) for polygon in polygons for i, ring in enumerate(polygon)]
 
 
-def write_poly(features: Iterable[dict], path: Path, name: str) -> int:
+def write_poly(features: Iterable[dict[str, Any]], path: Path, name: str) -> int:
     """Write an Osmosis .poly: one section per ring, '!' marks inner rings; returns the count."""
     lines = [name]
     count = 0
@@ -162,8 +163,17 @@ def clip_poly(ctx: BuildContext) -> Path | None:
             ]
         )
         tools.run(
-            [osmium, "export", str(admin_pbf), "-f", "geojsonseq", "--geometry-types=polygon"]
-            + ["-o", str(seq), "--overwrite"]
+            [
+                osmium,
+                "export",
+                str(admin_pbf),
+                "-f",
+                "geojsonseq",
+                "--geometry-types=polygon",
+                "-o",
+                str(seq),
+                "--overwrite",
+            ]
         )
         features = [
             json.loads(line.lstrip("\x1e"))
@@ -185,9 +195,7 @@ def _extent_args(ctx: BuildContext) -> list[str]:
 
 
 def _cut(ctx: BuildContext, src: Path, dst: Path, strategy: Sequence[str]) -> None:
-    tmp = _partial_path(dst)
-    argv = [_osmium(), "extract", *_extent_args(ctx), *strategy, str(src), "-o", str(tmp)]
-    _run_into([*argv, "--overwrite"], tmp, dst)
+    _run_into([_osmium(), "extract", *_extent_args(ctx), *strategy, str(src)], dst)
 
 
 def region_pbf(ctx: BuildContext) -> Path:
@@ -243,12 +251,9 @@ def places_pbf(ctx: BuildContext, expressions: Sequence[str]) -> Path:
         if ctx.force or not filtered.exists():
             tags_filter(fetch_extract(ctx.cache, extract_id), filtered, expressions)
         cut = ctx.cache / region.id / f"places-{name}.osm.pbf"
-        tmp = _partial_path(cut)
-        argv = [_osmium(), "extract", "--bbox", format_bbox(region.bbox), str(filtered)]
-        _run_into([*argv, "-o", str(tmp), "--overwrite"], tmp, cut)
+        _run_into([_osmium(), "extract", "--bbox", format_bbox(region.bbox), str(filtered)], cut)
         cuts.append(cut)
-    tmp = _partial_path(dst)
-    _run_into([_osmium(), "merge", *map(str, cuts), "-o", str(tmp), "--overwrite"], tmp, dst)
+    _run_into([_osmium(), "merge", *map(str, cuts)], dst)
     return dst
 
 
