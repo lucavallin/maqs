@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import sqlite3
 from collections import defaultdict
@@ -29,6 +30,8 @@ from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
 from maqs.steps.base import Anomaly, StepOutcome
 from maqs.steps.data import metadata_for
 from maqs.validate import Expectation, SqliteExpectation
+
+log = logging.getLogger(__name__)
 
 
 def parse_oneway(value: str | None) -> int:
@@ -232,6 +235,7 @@ class CurvatureStep:
         roads = extract.filtered_region_pbf(ctx, "roads", [expression])
         meta = metadata_for(ctx, "curvature")
         segments, anomalies = read_roads(roads, config)
+        log.info("%s: %d road segments read", self.name, len(segments))
 
         junctions = junction_rows(segments)
 

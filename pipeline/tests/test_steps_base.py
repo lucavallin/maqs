@@ -7,7 +7,7 @@ import pytest
 from maqs.config import RowRange, load_config
 from maqs.context import BuildContext
 from maqs.sqlite_out import COUNT_TABLES, TABLES, Metadata, write_sqlite
-from maqs.steps.base import Anomaly, StepOutcome, run_step
+from maqs.steps.base import Anomaly, StepError, StepOutcome, run_step
 from maqs.tools import ToolError, ToolMissing
 from maqs.validate import Expectation, SqliteExpectation
 from tests.helpers import write_pmtiles
@@ -135,6 +135,75 @@ def test_build_that_writes_nothing_fails_validation(ctx):
 def test_unexpected_errors_still_propagate(ctx):
     with pytest.raises(KeyError):
         run_step(FakeStep(raises=KeyError("bug")), ctx)
+
+
+class SqliteWriterStep(FakeStep):
+    """Writes a trails database whose `fill` runs the given SQL statements."""
+
+    def __init__(self, *statements):
+        super().__init__()
+        self.statements = statements
+
+    def outputs(self, ctx):
+        return [ctx.out_dir / "test-trails.v1.sqlite"]
+
+    def build(self, ctx):
+        def fill(conn):
+            for statement in self.statements:
+                conn.execute(statement)
+
+        write_sqlite(self.outputs(ctx)[0], "trails", Metadata("trails", "test", "d", None), fill)
+        return StepOutcome([])
+
+
+def test_a_full_disk_while_writing_sqlite_fails_the_step(ctx):
+    # max_page_count stands in for the disk: SQLite answers SQLITE_FULL when the file reaches it.
+    step = SqliteWriterStep(
+        "PRAGMA max_page_count = 20",
+        "CREATE TABLE filler (blob BLOB)",
+        "INSERT INTO filler VALUES (zeroblob(1000000))",
+    )
+    result = run_step(step, ctx)
+    assert result.status == "failed"
+    assert result.command == []
+    assert "database or disk is full" in result.error
+
+
+def test_a_database_file_sqlite_cannot_open_fails_the_step(ctx):
+    class UnopenableStep(FakeStep):
+        def build(self, ctx):
+            sqlite3.connect(ctx.out_dir / "missing-directory" / "x.sqlite")
+            return StepOutcome([])
+
+    result = run_step(UnopenableStep(), ctx)
+    assert result.status == "failed"
+    assert "unable to open database file" in result.error
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        pytest.param(SqliteWriterStep("SELEC 1"), "syntax error", id="syntax-error"),
+        pytest.param(SqliteWriterStep("SELECT * FROM nowhere"), "no such table", id="no-table"),
+        pytest.param(
+            FakeStep(raises=sqlite3.OperationalError("no result code")),
+            "no result code",
+            id="no-result-code",
+        ),
+    ],
+)
+def test_a_sqlite_error_that_is_not_the_disk_is_a_bug_and_propagates(ctx, step, message):
+    with pytest.raises(sqlite3.OperationalError, match=message):
+        run_step(step, ctx)
+
+
+def test_a_step_error_becomes_a_failed_result_with_no_command(ctx):
+    error = StepError("nothing to build for test: drop the layer from --layers")
+    result = run_step(FakeStep(raises=error), ctx)
+    assert result.status == "failed"
+    assert result.command == []
+    assert result.outputs == []
+    assert result.error == str(error)
 
 
 def test_anomalies_are_kept_and_capped(ctx):

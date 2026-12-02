@@ -118,6 +118,37 @@ def _leg_coords(steps: list[Step], ways: dict[int, WayGeom]) -> list[Coord]:
     return coords
 
 
+def _chain(first_id: int, unused: list[int], ways: dict[int, WayGeom]) -> tuple[list[Step], bool]:
+    """Grow one leg from `first_id` by shared end nodes, taking the ways it uses out of `unused`.
+
+    Returns the leg's steps in chain order and whether the leg closes on itself.
+    """
+    chain: deque[Step] = deque([(first_id, True)])
+    start, end = ways[first_id].nodes[0], ways[first_id].nodes[-1]
+    extended = True
+    while extended:
+        extended = False
+        for wid in list(unused):
+            head, tail = ways[wid].nodes[0], ways[wid].nodes[-1]
+            if head == end:
+                chain.append((wid, True))
+                end = tail
+            elif tail == end:
+                chain.append((wid, False))
+                end = head
+            elif tail == start:
+                chain.appendleft((wid, True))
+                start = head
+            elif head == start:
+                chain.appendleft((wid, False))
+                start = tail
+            else:
+                continue
+            unused.remove(wid)
+            extended = True
+    return list(chain), start == end
+
+
 def assemble(
     members: Sequence[tuple[int, str]], ways: dict[int, WayGeom]
 ) -> tuple[list[list[Coord]], str, list[Anomaly]]:
@@ -145,31 +176,8 @@ def assemble(
     leg_ways: list[list[int]] = []  # way ids per leg, in leg order, for the gap anomalies
     reversed_message = "member way runs against the route direction"
     while unused:
-        first_id = unused.pop(0)
-        chain: deque[Step] = deque([(first_id, True)])
-        start, end = ways[first_id].nodes[0], ways[first_id].nodes[-1]
-        extended = True
-        while extended:
-            extended = False
-            for wid in list(unused):
-                head, tail = ways[wid].nodes[0], ways[wid].nodes[-1]
-                if head == end:
-                    chain.append((wid, True))
-                    end = tail
-                elif tail == end:
-                    chain.append((wid, False))
-                    end = head
-                elif tail == start:
-                    chain.appendleft((wid, True))
-                    start = head
-                elif head == start:
-                    chain.appendleft((wid, False))
-                    start = tail
-                else:
-                    continue
-                unused.remove(wid)
-                extended = True
-        steps = _orient(list(chain), start == end, position)
+        chain, closed = _chain(unused.pop(0), unused, ways)
+        steps = _orient(chain, closed, position)
         anomalies.extend(
             Anomaly("reversed", f"way/{wid}", reversed_message)
             for wid, forward in steps

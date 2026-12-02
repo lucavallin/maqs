@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from maqs.trails.merge import merge
 from maqs.trails.model import TrailRecord
 from maqs.trails.sources.osm import read_osm_trails
 from maqs.validate import Expectation, SqliteExpectation
+
+log = logging.getLogger(__name__)
 
 TRAILS_MIN_ZOOM = 6
 TRAILS_MAX_ZOOM = 14
@@ -96,6 +99,20 @@ def _add_elevation(record: TrailRecord, sampler: TerrainSampler, anomalies: list
         anomalies.append(Anomaly("terrain_gap", record.source_id, message))
 
 
+def _open_sampler(terrain: Path, label: str, anomalies: list[Anomaly]) -> TerrainSampler | None:
+    """The sampler for ascent and descent, or None, with an anomaly, when the build has no
+    terrain archive or it cannot be read."""
+    if not terrain.exists():
+        message = "no terrain archive in this build; ascent and descent are null"
+        anomalies.append(Anomaly("terrain_missing", label, message))
+        return None
+    try:
+        return TerrainSampler(terrain)
+    except PMTilesError as exc:
+        anomalies.append(Anomaly("terrain_unreadable", terrain.name, str(exc)))
+        return None
+
+
 class TrailsStep:
     name = "trails"
     layer = "trails"
@@ -123,28 +140,20 @@ class TrailsStep:
         per_source: list[tuple[str, list[TrailRecord]]] = []
         for source in region.trail_sources:
             if source == "osm":
-                per_source.append(("osm", read_osm_trails(hiking, source_date=meta.osm_timestamp)))
+                found = read_osm_trails(hiking, source_date=meta.osm_timestamp)
+                log.info("%s: %d hiking relations from osm", self.name, len(found))
+                per_source.append(("osm", found))
         records = merge(per_source)
         terrain = ctx.out_dir / output_name(ctx.label, "terrain", "pmtiles")
-        sampler: TerrainSampler | None = None
-        unreadable = False
-        if not terrain.exists():
-            message = "no terrain archive in this build; ascent and descent are null"
-            anomalies.append(Anomaly("terrain_missing", ctx.label, message))
-        else:
-            try:
-                sampler = TerrainSampler(terrain)
-            except PMTilesError as exc:
-                unreadable = True
-                anomalies.append(Anomaly("terrain_unreadable", terrain.name, str(exc)))
+        sampler = _open_sampler(terrain, ctx.label, anomalies)
         for record in records:
             anomalies.extend(record.anomalies)
-            if sampler is not None and not unreadable and record.legs:
+            if sampler is not None and record.legs:
                 try:
                     _add_elevation(record, sampler, anomalies)
                 except PMTilesError as exc:
                     # A broken archive is a data condition here; the terrain step fails it itself.
-                    unreadable = True
+                    sampler = None
                     record.ascent_m = record.descent_m = None
                     anomalies.append(Anomaly("terrain_unreadable", terrain.name, str(exc)))
         sqlite_path, overlay_path = self.outputs(ctx)

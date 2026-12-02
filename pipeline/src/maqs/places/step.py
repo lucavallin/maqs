@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from collections.abc import Mapping
@@ -18,6 +19,8 @@ from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
 from maqs.steps.base import Anomaly, StepOutcome
 from maqs.steps.data import metadata_for
 from maqs.validate import Expectation, SqliteExpectation
+
+log = logging.getLogger(__name__)
 
 PLACE_FILTERS: tuple[str, ...] = (
     "n/natural=peak,volcano,saddle",
@@ -176,6 +179,7 @@ class PlacesStep:
         filtered = extract.places_pbf(ctx, PLACE_FILTERS)
         meta = metadata_for(ctx, "places")
         records = read_places(filtered)
+        log.info("%s: %d places read", self.name, len(records))
         anomalies = [a for r in records for a in r.anomalies]
         sqlite_path, overlay_path = self.outputs(ctx)
 

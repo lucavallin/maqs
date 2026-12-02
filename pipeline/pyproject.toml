@@ -31,5 +31,9 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-# TD003: a task comment carries an issue link.
-select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "TD003"]
+# TD003: a task comment carries an issue link. S101: production code checks with a raise, since
+# `python -O` strips asserts; tests assert freely.
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "TD003", "S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]

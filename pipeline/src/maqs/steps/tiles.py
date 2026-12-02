@@ -58,13 +58,13 @@ class BasemapStep(_VersatilesStep):
     suffix = "basemap"
 
     def argv(self, ctx: BuildContext) -> list[str]:
-        assert ctx.region is not None
+        region = ctx.require_region()
         return [
             str(tools.find_tool("versatiles")),
             "convert",
             "--bbox",
-            format_bbox(ctx.region.bbox),
-            *_border_args(ctx.region),
+            format_bbox(region.bbox),
+            *_border_args(region),
             "--compress",
             "gzip",
             OSM_SOURCE,
@@ -83,13 +83,13 @@ class LandcoverStep(_VersatilesStep):
     suffix = "landcover"
 
     def argv(self, ctx: BuildContext) -> list[str]:
-        assert ctx.region is not None
+        region = ctx.require_region()
         return [
             str(tools.find_tool("versatiles")),
             "convert",
             "--bbox",
-            format_bbox(ctx.region.bbox),
-            *_border_args(ctx.region),
+            format_bbox(region.bbox),
+            *_border_args(region),
             "--compress",
             "gzip",
             LANDCOVER_SOURCE,
@@ -105,13 +105,13 @@ class TerrainStep(_VersatilesStep):
     suffix = "terrain"
 
     def argv(self, ctx: BuildContext) -> list[str]:
-        assert ctx.region is not None
+        region = ctx.require_region()
         return [
             str(tools.find_tool("versatiles")),
             "convert",
             "--bbox",
-            format_bbox(ctx.region.bbox),
-            *_border_args(ctx.region),
+            format_bbox(region.bbox),
+            *_border_args(region),
             "--max-zoom",
             str(TERRAIN_MAX_ZOOM),
             ELEVATION_SOURCE,

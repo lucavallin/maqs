@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from maqs import tools
 from maqs.config import load_config
 from maqs.context import BuildContext
+from maqs.steps.base import StepError, run_step
 from maqs.steps.terrain_hd import (
     MAPTERHORN_BASE,
     TerrainHDStep,
@@ -131,8 +133,32 @@ def test_build_fails_when_every_archive_is_empty(ctx, monkeypatch):
 
     monkeypatch.setattr(tools, "run", fake_run)
     ctx.out_dir.mkdir(parents=True)
-    with pytest.raises(ToolError, match="no high-resolution terrain tiles"):
+    with pytest.raises(StepError, match="no high-resolution terrain tiles cover veneto"):
         TerrainHDStep().build(ctx)
+
+
+def test_no_tiles_is_a_failed_step_with_a_remedy_and_no_command(ctx, monkeypatch):
+    """No tool failed, so the report names no command; the error says what to do."""
+    monkeypatch.setattr(tools, "find_tool", lambda name: Path("/usr/bin/pmtiles"))
+    monkeypatch.setattr(tools, "run", _runner([], non_empty=[]))
+    result = run_step(TerrainHDStep(), ctx)
+    assert result.status == "failed"
+    assert result.command == []
+    assert "drop terrain-hd from --layers for veneto" in result.error
+    assert "Mapterhorn" in result.error
+
+
+def test_an_empty_archive_is_skipped_and_logged(ctx, monkeypatch, caplog):
+    monkeypatch.setattr(tools, "find_tool", lambda name: Path("/usr/bin/pmtiles"))
+    monkeypatch.setattr(tools, "run", _runner([], ["6-34-22"]))
+    ctx.out_dir.mkdir(parents=True)
+    with caplog.at_level(logging.INFO, logger="maqs.steps.terrain_hd"):
+        TerrainHDStep().build(ctx)
+    skipped = [r.getMessage() for r in caplog.records if r.name == "maqs.steps.terrain_hd"]
+    assert skipped == [
+        f"terrain-hd: no tiles for veneto in {archive_url(x, y)}, skipped"
+        for x, y in [(33, 22), (33, 23), (34, 23)]
+    ]
 
 
 def _runner(ctx_calls, non_empty, fail_on=None):

@@ -7,6 +7,7 @@ when it holds no tiles for the bbox. Opt-in: z14 for Veneto is ~1 GB (ADR 0001).
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from pathlib import Path
@@ -15,10 +16,12 @@ from maqs import tools
 from maqs.config import Bbox
 from maqs.context import BuildContext
 from maqs.layers import output_name
-from maqs.steps.base import StepOutcome
+from maqs.steps.base import StepError, StepOutcome
 from maqs.steps.tiles import format_bbox
 from maqs.tools import ToolError
 from maqs.validate import Expectation
+
+log = logging.getLogger(__name__)
 
 MAPTERHORN_BASE = "https://download.mapterhorn.com"
 HD_MIN_ZOOM = 13
@@ -60,8 +63,7 @@ class TerrainHDStep:
         return [ctx.out_dir / output_name(ctx.label, "terrain-hd", "pmtiles")]
 
     def max_zoom(self, ctx: BuildContext) -> int:
-        assert ctx.region is not None
-        return ctx.region.hd_max_zoom or ctx.config.hd_max_zoom
+        return ctx.require_region().hd_max_zoom or ctx.config.hd_max_zoom
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
         return Expectation(
@@ -83,8 +85,7 @@ class TerrainHDStep:
         return [*argv, "--dry-run"] if dry_run else argv
 
     def build(self, ctx: BuildContext) -> StepOutcome:
-        assert ctx.region is not None
-        bbox, max_zoom = ctx.region.bbox, self.max_zoom(ctx)
+        bbox, max_zoom = ctx.require_region().bbox, self.max_zoom(ctx)
         out = self.outputs(ctx)[0]
         parts: list[tuple[str, Path]] = []
         merged = out.with_name(out.name + ".part-merged")
@@ -104,12 +105,14 @@ class TerrainHDStep:
                         + text.strip()[-200:],
                     )
                 if tiles == 0:
+                    log.info("%s: no tiles for %s in %s, skipped", self.name, ctx.label, url)
                     continue
                 tools.run(self._extract_argv(url, part, bbox, max_zoom, dry_run=False))
                 parts.append((url, part))
             if not parts:
-                raise ToolError(
-                    ["pmtiles", "extract"], 1, f"no high-resolution terrain tiles cover {ctx.label}"
+                raise StepError(
+                    f"no high-resolution terrain tiles cover {ctx.label}: drop terrain-hd from"
+                    f" --layers for {ctx.label}, or check Mapterhorn's coverage of its bbox"
                 )
             if len(parts) == 1:
                 url, part = parts[0]

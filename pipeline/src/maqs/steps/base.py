@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -20,10 +21,19 @@ from maqs.validate import (
     validate_output,
 )
 
-log = logging.getLogger("maqs.steps")
+log = logging.getLogger(__name__)
 
 
 MAX_REPORTED_ANOMALIES = 1000
+
+
+# SQLite's primary result codes for a full disk, an I/O error and a file it cannot open: the
+# filesystem's failures. Every other SQLite error (a syntax error, a missing table) is a bug.
+_SQLITE_IO_ERRORS = frozenset({sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN})
+
+
+class StepError(RuntimeError):
+    """A step cannot build its output for a reason no tool reported; the message says what to do."""
 
 
 @dataclass(frozen=True)
@@ -70,58 +80,52 @@ def _kind_counts(anomalies: list[Anomaly]) -> dict[str, int]:
     return dict(sorted(Counter(a.kind for a in anomalies).items()))
 
 
-def _failed(
-    step: Step,
-    started: float,
-    command: list[str],
-    outputs: list[OutputInfo],
-    error: str,
-    anomalies: list[Anomaly] | None = None,
-    anomaly_count: int = 0,
-    anomaly_kinds: dict[str, int] | None = None,
-) -> StepResult:
-    return StepResult(
-        step.name,
-        "failed",
-        time.monotonic() - started,
-        command,
-        outputs,
-        error,
-        anomalies or [],
-        anomaly_count,
-        anomaly_kinds or {},
-    )
+def _is_sqlite_io_error(exc: sqlite3.OperationalError) -> bool:
+    # The extended code's low byte is the primary one; an error the sqlite3 module raised
+    # itself carries no code.
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and (code & 0xFF) in _SQLITE_IO_ERRORS
+
+
+def _failed(partial: StepResult, started: float, error: str) -> StepResult:
+    """What the step produced before it failed, marked failed with `error` and its time."""
+    return replace(partial, status="failed", seconds=time.monotonic() - started, error=error)
 
 
 def run_step(step: Step, ctx: BuildContext) -> StepResult:
     """Build (unless skipped) and validate one step; expected failures become a failed result.
 
-    Tool, filesystem and validation failures are recorded so the build report is still written
-    and `--region all` moves on to the next region. Anything else is a bug and propagates.
+    Tool, step, filesystem (SQLite's I/O errors included) and validation failures are recorded
+    so the build report is still written and `--region all` moves on to the next region.
+    Anything else is a bug and propagates.
     """
     started = time.monotonic()
     outputs = step.outputs(ctx)
-    command: list[str] = []
-    anomalies: list[Anomaly] = []
-    anomaly_count = 0
-    anomaly_kinds: dict[str, int] = {}
-    status: Literal["built", "skipped"]
     if all(p.exists() for p in outputs) and not ctx.force:
         log.info("%s: skipped: outputs present", step.name)
-        status = "skipped"
+        partial = StepResult(step.name, "skipped", 0.0)
     else:
         try:
             ctx.out_dir.mkdir(parents=True, exist_ok=True)
             outcome = step.build(ctx)
-        except (ToolError, ToolMissing, OSError) as exc:
+        except (ToolError, ToolMissing, StepError, OSError) as exc:
             log.error("%s: %s", step.name, exc)
             argv = list(exc.argv) if isinstance(exc, ToolError) else []
-            return _failed(step, started, argv, [], str(exc))
-        command = outcome.command
-        anomalies = outcome.anomalies[:MAX_REPORTED_ANOMALIES]
-        anomaly_count = len(outcome.anomalies)
-        anomaly_kinds = _kind_counts(outcome.anomalies)
-        status = "built"
+            return _failed(StepResult(step.name, "failed", 0.0, command=argv), started, str(exc))
+        except sqlite3.OperationalError as exc:
+            if not _is_sqlite_io_error(exc):
+                raise
+            log.error("%s: %s", step.name, exc)
+            return _failed(StepResult(step.name, "failed", 0.0), started, str(exc))
+        partial = StepResult(
+            step.name,
+            "built",
+            0.0,
+            command=outcome.command,
+            anomalies=outcome.anomalies[:MAX_REPORTED_ANOMALIES],
+            anomaly_count=len(outcome.anomalies),
+            anomaly_kinds=_kind_counts(outcome.anomalies),
+        )
     infos: list[OutputInfo] = []
     for path in outputs:
         try:
@@ -135,25 +139,7 @@ def run_step(step: Step, ctx: BuildContext) -> StepResult:
                 )
             )
         except (ValidationError, OSError) as exc:
-            hint = " Rerun with --force to rebuild it." if status == "skipped" else ""
+            hint = " Rerun with --force to rebuild it." if partial.status == "skipped" else ""
             log.error("%s: validation failed: %s", step.name, exc)
-            return _failed(
-                step,
-                started,
-                command,
-                infos,
-                f"{exc}{hint}",
-                anomalies,
-                anomaly_count,
-                anomaly_kinds,
-            )
-    return StepResult(
-        step.name,
-        status,
-        time.monotonic() - started,
-        command,
-        infos,
-        anomalies=anomalies,
-        anomaly_count=anomaly_count,
-        anomaly_kinds=anomaly_kinds,
-    )
+            return _failed(replace(partial, outputs=infos), started, f"{exc}{hint}")
+    return replace(partial, seconds=time.monotonic() - started, outputs=infos)
