@@ -458,6 +458,28 @@ import MaqsTestSupport
         #expect(!exists(tmp.url.appending(path: "packs/region-test")))
     }
 
+    @Test("a remove that cannot delete every file throws writeFailed, and the state shows the pack no longer installed")
+    func removeFails() async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        try await maqs.install(test)
+        let directory = tmp.url.appending(path: "packs/region-test", directoryHint: .isDirectory)
+        // A read-only layer directory refuses to give up its files' folders; pack.json, outside it, goes first.
+        let trails = directory.appending(path: "trails").path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: trails)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trails) }
+        await #expect(throws: MaqsError.storage(.writeFailed("region-test"))) { try await maqs.remove(test) }
+        #expect(!exists(directory.appending(path: "pack.json")))
+        #expect(exists(directory.appending(path: "trails")))
+        #expect(maqs.state.packs[test] == .notInstalled)
+        #expect(await maqs.installedPack(test) == nil)
+        #expect(maqs.state.catalog?.pack(test)?.status == .notInstalled)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: trails)
+        try await maqs.remove(test)
+        #expect(!exists(directory))
+    }
+
     @Test("a new instance over the same directory starts from the installed packs and the cached catalog")
     func persistence() async throws {
         let maqs = try maqs()
@@ -521,6 +543,32 @@ import MaqsTestSupport
         #expect(await again.diskUsage().bytesByPack[test] == nil)
     }
 
+    @Test("an unreadable pack.json reads as not installed, and install replaces it with a full install")
+    func corruptRecordReinstalls() async throws {
+        let directory = tmp.url.appending(path: "packs/region-test", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: directory.appending(path: "pack.json"))
+        let dummy = directory.appending(path: "dummy.bin")
+        try Data("x".utf8).write(to: dummy)
+
+        let maqs = try maqs()
+        #expect(maqs.state.packs[test] == nil)
+        #expect(await maqs.installedPack(test) == nil)
+        _ = try await maqs.refreshCatalog()
+        #expect(maqs.state.catalog?.pack(test)?.status == .notInstalled)
+        // The launch sweep keeps a pack whose record it cannot read.
+        #expect(exists(dummy))
+
+        let before = server.requests.count
+        try await maqs.install(test)
+        #expect(server.requests.count - before == 4)
+        let record = try #require(try PackStore(root: tmp.url).record(for: test))
+        #expect(Set(record.files.keys) == [.trails, .places])
+        let pack = try #require(await maqs.installedPack(test))
+        #expect(maqs.state.packs[test] == .installed(pack))
+        #expect(!exists(dummy))
+    }
+
     // MARK: Progress
 
     @Test("progress keeps the maximum, publishes at most every 256 KiB and every 100 ms, and always the final value")
@@ -553,6 +601,58 @@ import MaqsTestSupport
         #expect(server.requests.isEmpty)
         let online = try self.maqs(onlineTiles: true)
         #expect(await online.onlineSources?.basemap.first?.id == "versatiles-osm")
+    }
+
+    /// The bundled `sources.json` with `original` replaced by `replacement`.
+    func bundledSources(replacing original: String, with replacement: String) throws -> Data {
+        let text = String(decoding: try Data(contentsOf: SourcesClient.bundledURL), as: UTF8.self)
+        try #require(text.contains(original))
+        return Data(text.replacingOccurrences(of: original, with: replacement).utf8)
+    }
+
+    @Test("refreshOnlineSources fetches, caches and returns the sources, and onlineSources serves them")
+    func refreshSources() async throws {
+        let maqs = try maqs()
+        let next = try bundledSources(replacing: "\"versatiles-osm\"", with: "\"versatiles-osm-next\"")
+        server.route(maqs.configuration.sourcesURL, headers: ["ETag": "\"s1\""], body: next)
+        let sources = try await maqs.refreshOnlineSources(policy: .always)
+        #expect(sources?.basemap.first?.id == "versatiles-osm-next")
+        #expect(await maqs.onlineSources == sources)
+        let cached = try #require(StorageLayout(root: tmp.url).sources.read())
+        #expect(cached.data == next)
+        #expect(cached.meta.etag == "\"s1\"")
+    }
+
+    @Test("a failed sources refresh is a typed error that leaves the catalog, lastRefreshError and the sources in use")
+    func refreshSourcesFails() async throws {
+        let maqs = try maqs()
+        let catalog = try await maqs.refreshCatalog(policy: .always)
+        server.route(Fixtures.manifestURL, status: 429, body: Data())
+        await #expect(throws: MaqsError.manifest(.rateLimited)) { _ = try await maqs.refreshCatalog(policy: .always) }
+        let url = maqs.configuration.sourcesURL
+
+        server.route(url, status: 500, body: Data())
+        await #expect(throws: MaqsError.sources(.network(statusCode: 500))) {
+            _ = try await maqs.refreshOnlineSources(policy: .always)
+        }
+        #expect(maqs.state.lastRefreshError == .manifest(.rateLimited))
+        #expect(maqs.state.catalog == catalog)
+        #expect(await maqs.onlineSources?.basemap.first?.id == "versatiles-osm")
+
+        server.route(url, body: try bundledSources(replacing: "\"max_zoom\": 14", with: "\"max_zoom\": 23"))
+        await #expect(throws: MaqsError.sources(.invalid("basemap.[0].max_zoom: must be between 0 and max_zoom, at most 22"))) {
+            _ = try await maqs.refreshOnlineSources(policy: .always)
+        }
+        #expect(StorageLayout(root: tmp.url).sources.read() == nil)
+        #expect(maqs.state.lastRefreshError == .manifest(.rateLimited))
+    }
+
+    @Test("a cancelled sources refresh throws CancellationError")
+    func refreshSourcesCancelled() async throws {
+        let maqs = try maqs()
+        server.route(maqs.configuration.sourcesURL) { _ in StubResponse(transportError: .cancelled) }
+        await #expect(throws: CancellationError.self) { _ = try await maqs.refreshOnlineSources(policy: .always) }
+        #expect(StorageLayout(root: tmp.url).sources.read() == nil)
     }
 
     @Test("a sources refresh called while another runs starts once it has ended, so the newest copy stays with its own etag")

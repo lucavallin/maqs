@@ -275,6 +275,30 @@ import MaqsTestSupport
         #expect(progress.withLock { $0.first } == 0)
     }
 
+    @Test("a download called from an already-cancelled task cancels the running transfer it joins, for every caller")
+    func cancelledJoinCancelsTransfer() async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("jc.bin", body: "joined", gate: gate)
+        let session = session()
+        let first = Task { try await session.download(self.request("jc.bin")) { _ in } }
+        await waitForRequests([reached])
+        let second = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await session.download(self.request("jc.bin")) { _ in }
+        }
+        // A regression lets both wait on the held answer: releasing it at the suite's time limit fails the test
+        // instead of hanging the run.
+        await withTaskCancellationHandler {
+            await expectCancelled(first)
+            await expectCancelled(second)
+        } onCancel: {
+            gate.release()
+        }
+        #expect(server.requests.count == 1)
+        #expect(!downloadExists("jc.bin"))
+    }
+
     @Test("a task with no caller that fails keeps its resume data under its key")
     func orphanFailureKeepsResumeData() throws {
         let session = session()

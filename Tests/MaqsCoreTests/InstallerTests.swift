@@ -272,6 +272,54 @@ import MaqsTestSupport
         #expect(!server.requests.dropFirst(requestsBefore).contains { $0.url?.lastPathComponent.hasPrefix("test-places") == true })
     }
 
+    // MARK: Storage failures
+
+    /// Puts a directory where `entry`'s installed file goes, so moving the download there fails (`rename` gives EISDIR).
+    func blockDestination(of entry: ManifestEntry, layer: Layer) throws {
+        try FileManager.default.createDirectory(at: installedURL(layer, entry), withIntermediateDirectories: true)
+    }
+
+    @Test("an update whose second file cannot be moved into place keeps the old record and files and sweeps what it moved")
+    func updateFailsToMove() async throws {
+        try await run(try plan([.places]))
+        var existing = try #require(try store.record(for: id))
+        let oldSHA = String(repeating: "0", count: 64)
+        let name = try manifest.testEntry(.trails).file
+        existing.files[.trails] = [RecordFile(fileName: name, role: nil, schemaVersion: 1, sha256: oldSHA, bytes: 3,
+                                              dataDate: Date(timeIntervalSince1970: 0))]
+        try store.write(existing)
+        let oldURL = store.layout.fileURL(id, layer: .trails, sha256: oldSHA, fileName: name)
+        try FileManager.default.createDirectory(at: oldURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: oldURL)
+        let before = paths(under: store.layout.packDirectory(id))
+
+        let main = try manifest.testEntry(.trails)
+        let blocked = try manifest.testEntry(.trails, role: "overlay")
+        let plan = try plan([.trails, .places], existing: existing)
+        #expect(plan.jobs.map(\.entry) == [main, blocked])
+        try blockDestination(of: blocked, layer: .trails)
+        await #expect(throws: StorageError.writeFailed(blocked.file)) { try await run(plan) }
+        #expect(try store.record(for: id) == existing)
+        #expect(try String(contentsOf: oldURL, encoding: .utf8) == "old")
+        for file in try #require(existing.files[.places]) {
+            let url = store.layout.fileURL(id, layer: .places, sha256: file.sha256, fileName: file.fileName)
+            #expect(try FileHash.sha256(of: url) == file.sha256)
+        }
+        // The first file was moved before the failure; the sweep removed it, the planted directory and their parents.
+        #expect(!exists(installedURL(.trails, main)))
+        #expect(paths(under: store.layout.packDirectory(id)) == before)
+    }
+
+    @Test("a first install whose file cannot be moved into place leaves no record and no pack directory")
+    func firstInstallFailsToMove() async throws {
+        let plan = try plan([.trails])
+        let blocked = try manifest.testEntry(.trails, role: "overlay")
+        #expect(plan.jobs.last?.entry == blocked)
+        try blockDestination(of: blocked, layer: .trails)
+        await #expect(throws: StorageError.writeFailed(blocked.file)) { try await run(plan) }
+        try expectNothingInstalled()
+    }
+
     // MARK: Refusals and cancellation
 
     @Test("an unreadable layer refuses before any request")

@@ -156,7 +156,10 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 if Task.isCancelled {
                     cancelKeepingResumeData(task, key: request.key)
                 } else if task.state == .suspended {
-                    // A task restored suspended would never call back; resuming one that is running does nothing.
+                    // A task restored suspended would never call back; resuming one that is running does nothing. No
+                    // test checks this branch: `allTasks` omits a task never resumed, and a suspended task on
+                    // `StubURLProtocol` completes all the same when its answer arrives, so a test cannot tell it from
+                    // a resumed one (macOS 27, 2026-12-02).
                     task.resume()
                 }
             case .started(let task):
@@ -327,6 +330,10 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
 
     /// Cancels `task` by its object, keeping resume data only while the task is still registered: once it has
     /// completed, a newer download of the key may already have used and deleted the blob.
+    ///
+    /// No test reaches the keep path. `StubURLProtocol` delivers a response in one piece, so a test cannot cancel a
+    /// transfer partway through its body, and the tests that resume start from a blob they write themselves. Resuming
+    /// against GitHub's asset host (a 206, resume data across its signed redirect) is unverified (ADR 0014).
     private func cancelKeepingResumeData(_ task: URLSessionDownloadTask, key: String) {
         task.cancel { [self] data in
             guard let data else { return }

@@ -89,6 +89,15 @@ import MaqsTestSupport
         await #expect(throws: SourcesError.network(statusCode: 500)) { _ = try await client().refresh(policy: .always) }
     }
 
+    @Test("a 304 with nothing cached is a network error with that status and caches nothing")
+    func notModifiedWithoutCache() async throws {
+        server.route(url, status: 304, body: Data())
+        await #expect(throws: SourcesError.network(statusCode: 304)) { _ = try await client().refresh(policy: .always) }
+        let cache = StorageLayout(root: tmp.url).sources
+        #expect(!FileManager.default.fileExists(atPath: cache.dataURL.path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: cache.metaURL.path(percentEncoded: false)))
+    }
+
     @Test("a 304 persists the new fetch date")
     func notModifiedStamps() async throws {
         server.route(url, headers: ["ETag": "\"s1\""], body: try Data(contentsOf: SourcesClient.bundledURL))
@@ -201,6 +210,11 @@ import MaqsTestSupport
               message: "landcover.[0].format: must be mvt"),
         .init(name: "landcover http tiles", layer: "landcover", change: { $0["tiles"] = "http://t.example/{z}/{x}/{y}" },
               message: "landcover.[0].tiles: must be https and contain {z}, {x} and {y}"),
+        // Only the decoder catches these two, so their path is the decoder's, from the document's root.
+        .init(name: "missing provider", layer: "terrain", change: { $0["provider"] = nil },
+              message: "layers.terrain.[0]: missing provider"),
+        .init(name: "min zoom as a string", layer: "basemap", change: { $0["min_zoom"] = "0" },
+              message: "layers.basemap.[0].min_zoom: wrong type"),
     ]
 
     @Test("an empty layer list is rejected", arguments: ["basemap", "terrain", "landcover"])

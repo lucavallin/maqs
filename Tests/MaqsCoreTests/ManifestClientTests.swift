@@ -77,6 +77,15 @@ import MaqsTestSupport
         #expect(client().cached() == nil)
     }
 
+    @Test("a 304 with nothing cached is a network error with that status and caches nothing")
+    func notModifiedWithoutCache() async throws {
+        server.route(Fixtures.manifestURL, status: 304, body: Data())
+        await #expect(throws: ManifestError.network(statusCode: 304)) { _ = try await client().load(policy: .always) }
+        let cache = StorageLayout(root: tmp.url).manifest
+        #expect(!FileManager.default.fileExists(atPath: cache.dataURL.path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: cache.metaURL.path(percentEncoded: false)))
+    }
+
     @Test("a rejected body keeps the previous cached manifest")
     func rejectedBody() async throws {
         try Fixtures.serveRelease(on: server)
