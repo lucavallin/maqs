@@ -9,6 +9,18 @@ struct RegionsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                // The sheet covers the map's banner, so a download refused before it started or a failed removal shows here.
+                if let message = model.message {
+                    Section {
+                        HStack(alignment: .top) {
+                            Label(message, systemImage: "exclamationmark.triangle")
+                            Spacer()
+                            Button("Dismiss", systemImage: "xmark") { model.message = nil }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                }
                 if let catalog = model.maqs.state.catalog {
                     Section {
                         ForEach(catalog.regions) { region in

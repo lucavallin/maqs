@@ -31,7 +31,7 @@ final class DemoModel {
     var sheet: DemoSheet?
     /// How much of the map's bottom a sheet that keeps the map in use covers, in points; 0 for none.
     var sheetHeight: CGFloat = 0
-    /// The last problem that is not a pack's own state, for the banner.
+    /// The last problem that is not a pack's own state, for the banner and for the regions sheet that covers it.
     var message: String?
     @ObservationIgnored private var started = false
 
@@ -60,16 +60,33 @@ final class DemoModel {
 
     // MARK: Start
 
-    /// Opens the readers over the installed files, then refreshes the online sources and the catalog.
+    /// Makes `Terrain` from the cached or bundled `sources.json` and opens the readers over the installed files, then
+    /// refreshes the online sources and the catalog, so the installed regions answer without waiting on the network.
+    /// `Terrain` takes its online source only when it is made, so a refreshed `sources.json` reaches it at the next
+    /// launch. A start cancelled during a refresh runs again with the next scene.
     func start() async {
         guard !started else { return }
         started = true
+        // A cancelled start has made it already, and the package asks for one `Terrain` per app: each instance has its
+        // own request limit and 429 cool-down.
+        if terrain == nil { terrain = await makeTerrain() }
+        await reloadFiles()
         do {
             try await maqs.refreshOnlineSources()
+        } catch is CancellationError {
+            started = false
+            return
         } catch {
             // The cached or bundled copy stays in use.
             logger.error("sources.json not refreshed: \(error.localizedDescription, privacy: .public)")
         }
+        await refreshCatalog(policy: .ifStale)
+        if Task.isCancelled { started = false }
+    }
+
+    /// `Terrain` with no archives yet, which ``reloadFiles()`` hands it, and the online source of the cached or bundled
+    /// `sources.json`; `nil` when it cannot be made.
+    private func makeTerrain() async -> Terrain? {
         var online: OnlineTerrainSource?
         do {
             online = try await maqs.onlineSources?.terrain.first.map { source in
@@ -81,18 +98,21 @@ final class DemoModel {
             report("Online elevations are not available", error)
         }
         do {
-            terrain = try Terrain(configuration: TerrainConfiguration(archives: [], online: online, userAgent: Self.userAgent))
+            return try Terrain(configuration: TerrainConfiguration(archives: [], online: online, userAgent: Self.userAgent))
         } catch {
             report("Elevations are not available", error)
+            return nil
         }
-        await reloadFiles()
-        await refreshCatalog(policy: .ifStale)
     }
 
-    /// Loads the catalog; a failure shows in the regions sheet through `MaqsState.lastRefreshError`.
+    /// Loads the catalog; a failure shows in the regions sheet through `MaqsState.lastRefreshError`. A cancelled
+    /// refresh changes nothing and is no failure.
     func refreshCatalog(policy: RefreshPolicy) async {
         do {
             try await maqs.refreshCatalog(policy: policy)
+        } catch is CancellationError {
+            // The scene or the pull-to-refresh that asked has gone; the previous catalog stays.
+            return
         } catch {
             logger.error("catalog not refreshed: \(error.localizedDescription, privacy: .public)")
         }
@@ -100,7 +120,8 @@ final class DemoModel {
 
     // MARK: Packs
 
-    /// Downloads `pack`, then hands the readers the new files. The pack's state shows the progress and any failure.
+    /// Downloads `pack`, then hands the readers the new files. The pack's state shows the progress and the failure of
+    /// a download that started; an install refused before it starts leaves the state as it was and shows in `message`.
     func install(_ pack: PackID) {
         Task {
             do {
@@ -109,7 +130,15 @@ final class DemoModel {
                 // The user cancelled it; what was installed before stays.
                 logger.info("install of \(String(describing: pack), privacy: .public) cancelled")
             } catch {
-                logger.error("install of \(String(describing: pack), privacy: .public) ended: \(error.localizedDescription, privacy: .public)")
+                switch error {
+                case MaqsError.download(.noCatalog), MaqsError.download(.notInCatalog), MaqsError.download(.layerUnreadable):
+                    // `Maqs` throws these before it registers the install and leaves the pack's state as it was, so
+                    // nothing else says why the tap did nothing. A pack the catalog dropped while it waited in line
+                    // also fails its state; both then say so.
+                    report("The region could not be downloaded", error)
+                default:
+                    logger.error("install of \(String(describing: pack), privacy: .public) ended: \(error.localizedDescription, privacy: .public)")
+                }
             }
             await reloadFiles()
         }
@@ -202,13 +231,15 @@ final class DemoModel {
 
     // MARK: Trails and places
 
-    /// Trails matching `text`, nearest to the map's centre first; empty when nothing matches or the search fails.
-    func searchTrails(_ text: String) async -> [TrailSummary] {
-        do {
+    /// Trails matching `text`, nearest to the map's centre first; empty when nothing matches.
+    ///
+    /// - Throws: the reader's error, logged here and shown by the search sheet, which covers the banner.
+    func searchTrails(_ text: String) async throws(QueryError) -> [TrailSummary] {
+        do throws(QueryError) {
             return try await trails.search(text, near: map.camera.center, limit: 50)
         } catch {
-            report("The trail search failed", error)
-            return []
+            logger.error("trail search failed: \(error.localizedDescription, privacy: .public)")
+            throw error
         }
     }
 
