@@ -319,20 +319,47 @@ extension SharedGatewaySuite {
         }
 
         /// The app's style can be invalid for a while; the packs are still followed, from the last base style that
-        /// built, so a removed pack's overlay never stays in the style pointing at a deleted file.
+        /// built, so a removed pack's overlay never stays in the style pointing at a deleted file. Styles are built off
+        /// the main actor, so the test waits for each build to be published.
         @Test func whileTheAppsStyleIsInvalidARemovedPacksOverlayStillGoes() async throws {
             let maqs = try await TestRegion.install(on: server, layers: [.basemap, .trails], in: directory)
             let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
             try await waitUntil { map.styles?.light.contains("maqs-trails-test") == true }
             map.configuration.style = .custom(light: Data(#"{"version":8,"sources":{},"layers":[]}"#.utf8), dark: nil)
+            try await waitUntil { map.lastError != nil }
             #expect(map.lastError == .invalidStyle("the style has no \"basemap\" source"))
+            let styles = map.styles
 
             try await maqs.remove(TestRegion.id)
 
-            try await waitUntil { map.routingTable.regions.isEmpty }
+            try await waitUntil { map.routingTable.regions.isEmpty && map.styles != styles }
             #expect(map.styles?.light.contains("maqs-trails-test") == false)
             #expect(map.styles?.dark.contains("maqs-trails-test") == false)
             #expect(map.lastError == .invalidStyle("the style has no \"basemap\" source"))
+        }
+
+        /// Styles are built off the main actor, and a change made while an earlier one builds supersedes it: the earlier
+        /// build is never published, whether it ends first or last. Here the first change builds quickly and the second,
+        /// a style padded to about 2 MB, slowly: the first style published after them is the second one's.
+        @Test func backToBackChangesPublishOnlyTheLastOnesStyle() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap, .terrain], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            try await waitUntil { map.styles != nil }
+            let before = map.styles
+            var padded = try #require(try JSONSerialization.jsonObject(with: BundledAssets.defaultStyle(dark: false))
+                as? [String: Any])
+            padded["metadata"] = ["padding": Array(0..<300_000)]
+            let slow = try JSONSerialization.data(withJSONObject: padded)
+
+            map.configuration.showsHillshade = false
+            map.configuration.style = .custom(light: slow, dark: nil)
+
+            try await waitUntil { map.styles != before }
+            let light = try #require(map.styles?.light)
+            let style = try #require(try JSONSerialization.jsonObject(with: Data(light.utf8)) as? [String: Any])
+            #expect((style["metadata"] as? [String: Any])?["padding"] != nil, "a superseded style was published")
+            #expect((style["sources"] as? [String: Any])?["terrain"] == nil)
+            #expect(map.lastError == nil)
         }
 
         /// A region's box comes from the catalog, so a new catalog can move it; no pack changes for that.
