@@ -95,9 +95,9 @@ extension MaqsMapView.Coordinator {
     }
 }
 
-private extension TapTarget {
+extension TapTarget {
     /// The hit for one of these features; `nil` for a feature without the id this kind needs.
-    func hit(_ feature: any MLNFeature) -> MapHit? {
+    fileprivate func hit(_ feature: any MLNFeature) -> MapHit? {
         switch self {
         case .marker: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.marker)
         case .line: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.line)
@@ -108,7 +108,7 @@ private extension TapTarget {
 
     /// An overlay feature's `id` property, the row of its region's SQLite file. The tiles carry it as a property, not as
     /// the vector tile feature id.
-    static func featureID(_ feature: any MLNFeature) -> Int64? {
+    private static func featureID(_ feature: any MLNFeature) -> Int64? {
         (feature.attribute(forKey: "id") as? NSNumber)?.int64Value
     }
 }

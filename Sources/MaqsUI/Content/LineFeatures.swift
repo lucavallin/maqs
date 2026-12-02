@@ -12,7 +12,7 @@ enum LineFeatures {
     static func geoJSON(_ lines: [MapLine], activeID: String?) -> Data {
         let features: [[String: Any]] = GeoJSONInput.lastWins(lines, id: \.id).compactMap { line in
             let runs = line.segments.compactMap { run -> [[Double]]? in
-                let valid = run.filter(GeoJSONInput.isValid)
+                let valid = run.filter(\.isOnEarth)
                 if valid.count != run.count {
                     logger.debug("dropped \(run.count - valid.count, privacy: .public) bad points from a line")
                 }

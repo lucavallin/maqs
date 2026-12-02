@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-internal import CryptoKit
 import Foundation
 import SwiftUI
 import UIKit
@@ -13,7 +12,7 @@ enum MarkerImages {
     static let ringWidth: CGFloat = 2
     static let selectedScale: CGFloat = 1.25
     static let haloWidth: CGFloat = 4
-    static let shadowMargin: CGFloat = 3
+    private static let shadowMargin: CGFloat = 3
     /// Every marker image has this size in points, so a selected marker grows around the same centre.
     static let canvasSide: CGFloat = ceil(circleDiameter * selectedScale + 2 * haloWidth + 2 * shadowMargin)
 
@@ -22,7 +21,7 @@ enum MarkerImages {
     /// A place marker image's side in points: the disc and room for its shadow.
     static let placeCanvasSide: CGFloat = placeDiameter + 2 * shadowMargin
 
-    static let plateRed = UIColor(red: 0xE2 / 255, green: 0, blue: 0x1A / 255, alpha: 1)
+    private static let plateRed = UIColor(hex: MapPalette.plateRed)
     static let plateCaps = UIEdgeInsets(top: 4, left: 2, bottom: 4, right: 2)
 
     /// The kinds with a place-kind image; `maqs-place-other` covers every other kind. Settlements (`village`, `hamlet`,
@@ -35,8 +34,14 @@ enum MarkerImages {
     /// picture counts by what its marker shows of it, drawn and hashed once per instance (``ImageDigests``).
     @MainActor
     static func name(for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool) -> String {
-        let description = "\(describe(content))|hidden=\(hidden)|selected=\(selected)|dark=\(dark)|accent=\(rgbaHex(accent))"
-        return "maqs-marker-" + hex(SHA256.hash(data: Data(description.utf8)))
+        let description = "\(describe(content))|hidden=\(hidden)|selected=\(selected)|dark=\(dark)|accent=\(rgba(accent))"
+        return "maqs-marker-" + ImageDigests.hexPrefix(of: Data(description.utf8))
+    }
+
+    /// A count as its marker draws it, in `locale`'s digits and grouping; the image name and VoiceOver carry the same
+    /// text, so a change of locale draws the count again.
+    static func countText(_ number: Int, locale: Locale = .autoupdatingCurrent) -> String {
+        number.formatted(.number.locale(locale))
     }
 
     static func placeKindName(_ kind: String, dark: Bool) -> String {
@@ -49,7 +54,7 @@ enum MarkerImages {
     private static func describe(_ content: MarkerContent) -> String {
         switch content {
         case .dot: "dot"
-        case .count(let number): "count:\(number)"
+        case .count(let number): "count:" + countText(number)
         case .plate(let text): "plate:\(text)"
         case .image(let image): "image:" + ImageDigests.shared.digest(of: image, placement: .fill)
         case .symbol(let image, let fill):
@@ -88,20 +93,12 @@ enum MarkerImages {
         return drawn ? pixels : nil
     }
 
+    /// A colour as a name describes it: its components in 255ths, not clamped, so two wide-gamut colours that draw
+    /// differently never share a name.
     private static func rgba(_ color: UIColor) -> String {
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         return [red, green, blue, alpha].map { String(Int(($0 * 255).rounded())) }.joined(separator: ",")
-    }
-
-    private static func rgbaHex(_ color: UIColor) -> String {
-        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        return [red, green, blue, alpha].map { String(format: "%02x", Int(($0 * 255).rounded())) }.joined()
-    }
-
-    private static func hex(_ digest: SHA256.Digest) -> String {
-        digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: Images
@@ -111,11 +108,11 @@ enum MarkerImages {
         let center = CGPoint(x: canvasSide / 2, y: canvasSide / 2)
         let circle = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
         let inner = circle.insetBy(dx: ringWidth, dy: ringWidth)
+        let palette = MapPalette.scheme(dark: dark)
         // Hidden markers read grey in both schemes: the inactive-line grey, opaque, with white glyphs.
-        let grey = dark ? UIColor(red: 0x73 / 255, green: 0x79 / 255, blue: 0x80 / 255, alpha: 1)
-            : UIColor(red: 0x8A / 255, green: 0x8F / 255, blue: 0x96 / 255, alpha: 1)
-        let ink = dark ? UIColor(red: 16 / 255, green: 22 / 255, blue: 32 / 255, alpha: 1) : UIColor.white
-        let plateInk = UIColor(red: 16 / 255, green: 22 / 255, blue: 32 / 255, alpha: 1)
+        let grey = UIColor(hex: palette.grey)
+        let ink = UIColor(hex: palette.countInk)
+        let plateInk = UIColor(hex: MapPalette.plateText)
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: canvasSide, height: canvasSide), format: .preferred())
         return renderer.image { context in
             let cg = context.cgContext
@@ -136,7 +133,7 @@ enum MarkerImages {
                 UIBezierPath(ovalIn: inner.insetBy(dx: inner.width * 0.3, dy: inner.height * 0.3)).fill()
             case .count(let number):
                 if !hidden { accent.setFill(); disc.fill() }
-                draw("\(number)", in: inner, color: hidden ? .white : ink, size: inner.height * 0.55)
+                draw(countText(number), in: inner, color: hidden ? .white : ink, size: inner.height * 0.55)
             case .plate(let text):
                 if !hidden { plateRed.setFill(); disc.fill() }
                 draw(text, in: inner, color: hidden ? plateInk : .white, size: inner.height * 0.45)
@@ -171,8 +168,8 @@ enum MarkerImages {
         }
     }
 
-    /// A place of the overlay: its kind's pictogram on a small disc inside the white ring, in the map's ink in light
-    /// (`#101620`, white pictogram) and the dark road colour in dark (`#2E343E`, `#E6EDF3` pictogram).
+    /// A place of the overlay: its kind's pictogram on a small disc inside the white ring, in the palette's place fill
+    /// and ink (``MapPalette/placeFill``, ``MapPalette/placeInk``).
     static func placeKindImage(_ kind: String, dark: Bool) -> UIImage {
         let symbol = switch kind {
         case "peak", "volcano": "mountain.2.fill"
@@ -181,9 +178,9 @@ enum MarkerImages {
         case "shelter": "tent.fill"
         default: "mappin"
         }
-        let fill = dark ? UIColor(red: 0x2E / 255, green: 0x34 / 255, blue: 0x3E / 255, alpha: 1)
-            : UIColor(red: 0x10 / 255, green: 0x16 / 255, blue: 0x20 / 255, alpha: 1)
-        let ink = dark ? UIColor(red: 0xE6 / 255, green: 0xED / 255, blue: 0xF3 / 255, alpha: 1) : UIColor.white
+        let palette = MapPalette.scheme(dark: dark)
+        let fill = UIColor(hex: palette.placeFill)
+        let ink = UIColor(hex: palette.placeInk)
         let circle = CGRect(x: shadowMargin, y: shadowMargin, width: placeDiameter, height: placeDiameter)
         let inner = circle.insetBy(dx: ringWidth, dy: ringWidth)
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: placeCanvasSide, height: placeCanvasSide), format: .preferred())

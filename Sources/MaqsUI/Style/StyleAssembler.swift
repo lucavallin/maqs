@@ -137,17 +137,21 @@ enum StyleAssembler {
 
     // MARK: Palette
 
+    /// The scheme's ``MapPalette`` colours as the style writes them, with the app's accent.
     private struct Palette {
         var accent: String
         var casing: String
         var hiddenLine: String
         var solidLine: String
+        var text: String
 
         init(_ content: ContentStyle) {
+            let colors = MapPalette.scheme(dark: content.dark)
             accent = content.accentHex
-            casing = content.dark ? "#191F28" : "#FFFFFF"
-            hiddenLine = content.dark ? "rgba(230,237,243,0.5)" : "rgba(16,22,32,0.5)"
-            solidLine = content.dark ? "#737980" : "#8A8F96"
+            casing = MapPalette.hex(colors.casing)
+            hiddenLine = MapPalette.rgba(colors.text, alpha: 0.5)
+            solidLine = MapPalette.hex(colors.grey)
+            text = MapPalette.hex(colors.text)
         }
     }
 
@@ -194,7 +198,7 @@ enum StyleAssembler {
 
     /// The zoom from which the grey trails and their plates draw: below it a region's network is a solid mass. The
     /// selected trail draws at every zoom.
-    static let trailMinZoom = 11
+    private static let trailMinZoom = 11
 
     private static func trailLines(_ source: String, _ palette: Palette) -> [JSON] {
         func trailLine(_ suffix: String, minZoom: Int? = nil, filter: Any? = nil, paint: JSON) -> JSON {
@@ -217,12 +221,12 @@ enum StyleAssembler {
                 "text-field": ["get", "ref"], "text-font": boldFont, "text-size": 11,
             ] as JSON,
             "filter": ["all", ["has", "ref"], ["!=", ["get", "ref"], ""]] as [Any],
-            "paint": ["text-color": "#101620"] as JSON,
+            "paint": ["text-color": MapPalette.hex(MapPalette.plateText)] as JSON,
         ]
     }
 
     /// The kinds the places overlay draws as a name only, without a marker.
-    static let settlementKinds = ["city", "hamlet", "isolated_dwelling", "town", "village"]
+    private static let settlementKinds = ["city", "hamlet", "isolated_dwelling", "town", "village"]
 
     /// One of a region's two places layers: its settlements as a name only (`<source>-names`), or every other kind as a
     /// round marker with the name under it (`<source>-markers`). Like every overlay layer, each id is its source id plus
@@ -245,7 +249,7 @@ enum StyleAssembler {
         var filter: [Any] = settlements ? isSettlement : ["!", isSettlement]
         var layer: JSON = [
             "id": "\(source)-\(settlements ? "names" : "markers")", "type": "symbol", "source": source, "source-layer": "places",
-            "paint": ["text-color": inputs.content.dark ? "#E6EDF3" : "#101620", "text-halo-color": palette.casing, "text-halo-width": 2] as JSON,
+            "paint": ["text-color": palette.text, "text-halo-color": palette.casing, "text-halo-width": 2] as JSON,
         ]
         if let kinds = inputs.visiblePlaceKinds {
             if kinds.isEmpty {
@@ -281,7 +285,7 @@ enum StyleAssembler {
             ]))
         } else {
             layers.append(line("maqs-lines-casing-edge", source: "maqs-lines", filter: isSolid(), paint: [
-                "line-color": "#101620", "line-opacity": 0.25, "line-width": 9,
+                "line-color": palette.text, "line-opacity": 0.25, "line-width": 9,
             ]))
         }
         layers += [
@@ -311,7 +315,7 @@ enum StyleAssembler {
         return [
             "id": id, "type": "symbol", "source": "maqs-markers", "filter": filter,
             "layout": layout,
-            "paint": ["text-color": palette.casing == "#FFFFFF" ? "#101620" : "#E6EDF3", "text-halo-color": palette.casing, "text-halo-width": 2] as JSON,
+            "paint": ["text-color": palette.text, "text-halo-color": palette.casing, "text-halo-width": 2] as JSON,
         ]
     }
 }

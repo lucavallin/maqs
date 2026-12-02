@@ -46,9 +46,9 @@ struct CreditInputs: Sendable, Equatable {
 enum MapInputs {
     /// With no online source the style still names a tile URL; these are on a reserved host (RFC 2606) that the gateway
     /// never sends to the network, because the network is then not allowed.
-    static let reservedBasemap = "https://maqs.invalid/basemap/{z}/{x}/{y}"
-    static let reservedTerrain = "https://maqs.invalid/terrain/{z}/{x}/{y}"
-    static let reservedLandcover = "https://maqs.invalid/landcover/{z}/{x}/{y}"
+    private static let reservedBasemap = "https://maqs.invalid/basemap/{z}/{x}/{y}"
+    private static let reservedTerrain = "https://maqs.invalid/terrain/{z}/{x}/{y}"
+    private static let reservedLandcover = "https://maqs.invalid/landcover/{z}/{x}/{y}"
 
     /// The templates for the configured layers: the first `sources.json` entry of each layer, or the reserved host when
     /// there is none (`onlineTiles` false, or land cover in a cached file from before it). The gateway gets terrain

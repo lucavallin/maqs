@@ -135,6 +135,15 @@ import UIKit
         #expect(seen.count == 40)
     }
 
+    /// A count is drawn, named and read as the locale writes numbers: its digits and its grouping.
+    @Test func countsAreWrittenAsTheLocaleWritesNumbers() {
+        #expect(MarkerImages.countText(1234, locale: Locale(identifier: "en_US")) == "1,234")
+        #expect(MarkerImages.countText(1234, locale: Locale(identifier: "de_DE")) == "1.234")
+        #expect(MarkerImages.countText(1234, locale: Locale(identifier: "ar_EG")) == "١٬٢٣٤")
+        #expect(MarkerImages.countText(7, locale: Locale(identifier: "ar_EG")) == "٧")
+        #expect(MarkerImages.countText(1234) == 1234.formatted())
+    }
+
     @Test func theAccentChangesTheName() {
         let other = UIColor(red: 1, green: 0.33, blue: 0, alpha: 1)
         #expect(MarkerImages.name(for: .dot, hidden: false, selected: false, accent: Self.accent, dark: false)

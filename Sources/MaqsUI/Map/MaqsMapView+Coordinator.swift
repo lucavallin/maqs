@@ -14,9 +14,9 @@ extension MaqsMapView {
         /// The style the view starts with. A real style comes once the delegate is set, because MapLibre loads a style
         /// synchronously inside its initialiser and inside the `styleJSON` setter, and a delegate set later never hears
         /// of the first load. A view created without a style would fetch MapLibre's demo style from its own host.
-        static let emptyStyle = #"{"version":8,"sources":{},"layers":[]}"#
+        private static let emptyStyle = #"{"version":8,"sources":{},"layers":[]}"#
         /// The user's location, `#1C6CF7` light and `#61D0FF` dark; the puck takes the view's tint.
-        static let locationColor = UIColor { traits in
+        private static let locationColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0x61 / 255, green: 0xD0 / 255, blue: 0xFF / 255, alpha: 1)
                 : UIColor(red: 0x1C / 255, green: 0x6C / 255, blue: 0xF7 / 255, alpha: 1)
@@ -250,7 +250,7 @@ extension MaqsMapView {
                 }
                 return MarkerKey(id: marker.id, coordinate: marker.coordinate, imageName: name, label: marker.label,
                                  isHidden: marker.isHidden, rank: marker.rank,
-                                 accessibilityLabel: marker.accessibilityLabel)
+                                 accessibilityLabel: MarkerAccessibility.spokenLabel(for: marker))
             }
             // The GeoJSON and MapLibre's parse of it grow with the markers. Equal keys name the images already set, so
             // none was added above and none has gone out of use.
@@ -378,8 +378,8 @@ extension MaqsMapView {
     }
 }
 
-private extension MLNUserTrackingMode {
-    init(_ mode: FollowMode) {
+extension MLNUserTrackingMode {
+    fileprivate init(_ mode: FollowMode) {
         switch mode {
         case .none: self = MLNUserTrackingMode.none
         case .position: self = .follow
@@ -389,9 +389,9 @@ private extension MLNUserTrackingMode {
     }
 }
 
-private extension FollowMode {
+extension FollowMode {
     /// A mode MapLibre adds later counts as none.
-    init(_ mode: MLNUserTrackingMode) {
+    fileprivate init(_ mode: MLNUserTrackingMode) {
         switch mode {
         case .follow: self = .position
         case .followWithHeading: self = .heading

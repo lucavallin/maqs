@@ -13,9 +13,7 @@ enum RegionOffer {
     static func region(
         at centre: CLLocationCoordinate2D, catalog: Catalog?, packs: [PackID: PackState]
     ) -> PackSummary? {
-        guard let catalog, centre.latitude.isFinite, centre.longitude.isFinite,
-            (-90...90).contains(centre.latitude), (-180...180).contains(centre.longitude)
-        else { return nil }
+        guard let catalog, centre.isOnEarth else { return nil }
         func covers(_ region: PackSummary) -> Bool {
             region.bbox?.contains(longitude: centre.longitude, latitude: centre.latitude) ?? false
         }

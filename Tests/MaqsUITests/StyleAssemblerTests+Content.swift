@@ -95,6 +95,17 @@ extension StyleAssemblerTests {
         #expect(json((selected["layout"] as? JSON)?["icon-image"]) == #"["get","maqs_image"]"#)
     }
 
+    /// Every marker layer's labels take the scheme's text colour and casing halo, read from the scheme itself.
+    @Test(arguments: [false, true])
+    func markerLabelsTakeTheSchemesTextAndHalo(dark: Bool) throws {
+        let style = try bundled(dark: dark, Self.inputs(dark: dark))
+        for id in ["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"] {
+            let paint = try #require(layer(style, id)["paint"] as? JSON)
+            #expect(paint["text-color"] as? String == (dark ? "#E6EDF3" : "#101620"), "\(id)")
+            #expect(paint["text-halo-color"] as? String == (dark ? "#191F28" : "#FFFFFF"), "\(id)")
+        }
+    }
+
     /// Ranked markers give way: they never overlap one another, the higher rank is placed first, and a label that does
     /// not fit is dropped before its marker.
     @Test func rankedMarkersGiveWayToHigherRankedOnes() throws {

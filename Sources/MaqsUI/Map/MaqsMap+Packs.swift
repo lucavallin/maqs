@@ -14,6 +14,9 @@ extension MaqsMap {
         let (packs, catalog) = withObservationTracking {
             (state.packs, state.catalog)
         } onChange: { [weak self] in
+            // A short hop, not kept: onChange runs inside the change's willSet, before the new value can be read, and
+            // its closure is not isolated to the main actor, so the packs are read again, and the observation armed
+            // again, on the main actor's next turn.
             Task { @MainActor [weak self] in self?.observePacks() }
         }
         updateOffer(catalog: catalog, packs: packs)
@@ -33,17 +36,19 @@ extension MaqsMap {
     }
 
     /// Reads every pack's installed files (a pack being updated keeps its old files until the update ends), the headers
-    /// of archives not read before, and the online sources; a newer read supersedes this one.
+    /// of archives not read before, and the online sources. A newer read supersedes this one: it cancels this read,
+    /// which then skips the packs and archives it has not reached, and its result is never published.
     private func readPacks(_ ids: [PackID]) {
         readGeneration += 1
         let generation = readGeneration
         let maqs = maqs
         let known = archiveInfos
+        readTask?.cancel()
         readTask = Task { [weak self] in
             let interval = signposter.beginInterval("pack read", id: signposter.makeSignpostID(), "\(ids.count) packs")
             let sources = await maqs.onlineSources
             var packs: [InstalledPack] = []
-            for id in ids {
+            for id in ids where !Task.isCancelled {
                 if let pack = await maqs.installedPack(id) { packs.append(pack) }
             }
             let infos = await Self.readArchives(MapInputs.tileArchives(of: packs).filter { known[$0] == nil })
@@ -81,10 +86,10 @@ extension MaqsMap {
     }
 
     /// The header of each archive, read off the main actor. An archive that cannot be opened is logged and left out:
-    /// its region then answers that layer empty.
+    /// its region then answers that layer empty. A cancelled read stops before the next archive.
     @concurrent private nonisolated static func readArchives(_ urls: [URL]) async -> [URL: ArchiveInfo] {
         var infos: [URL: ArchiveInfo] = [:]
-        for url in urls {
+        for url in urls where !Task.isCancelled {
             do {
                 let header = try PMTilesArchive(url: url).header
                 infos[url] = ArchiveInfo(

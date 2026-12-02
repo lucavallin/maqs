@@ -22,8 +22,8 @@ public struct MapMarker: Identifiable, Sendable {
     /// (NaN or an infinity) counts as none.
     public let rank: Double?
     /// What VoiceOver says for the marker, when its label alone does not say enough (that a place is dimmed, say).
-    /// Nil reads the label, else the id; an empty string leaves the marker out of VoiceOver, for one that only
-    /// decorates.
+    /// Nil reads the label, else the number or plate text the marker shows, else the id; an empty string leaves the
+    /// marker out of VoiceOver, for one that only decorates.
     public let accessibilityLabel: String?
 
     /// Creates a marker.
@@ -36,7 +36,8 @@ public struct MapMarker: Identifiable, Sendable {
     ///   - isHidden: Whether the marker is drawn muted.
     ///   - rank: How much the marker matters, for markers that give way to one another; nil to always draw it. A
     ///     non-finite rank counts as nil.
-    ///   - accessibilityLabel: What VoiceOver says for it; nil reads the label, empty leaves it out.
+    ///   - accessibilityLabel: What VoiceOver says for it; nil reads the label, else the number or plate text it shows,
+    ///     else the id; empty leaves it out.
     public init(
         id: String, coordinate: CLLocationCoordinate2D, content: MarkerContent = .dot, label: String? = nil,
         isHidden: Bool = false, rank: Double? = nil, accessibilityLabel: String? = nil

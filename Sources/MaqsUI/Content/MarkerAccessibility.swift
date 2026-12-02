@@ -5,7 +5,8 @@ struct DrawnMarker: Equatable {
     var id: String
     /// The text under the marker, if any.
     var label: String?
-    /// What VoiceOver says instead, if the app gave it (``MapMarker/accessibilityLabel``); empty to leave it out.
+    /// What VoiceOver says instead (`maqs_a11y`, ``MarkerAccessibility/spokenLabel(for:)``), if anything; empty to
+    /// leave it out.
     var spokenLabel: String?
     var isSelected: Bool
     /// Where it is drawn, in the map view's coordinates.
@@ -45,3 +46,20 @@ enum MarkerAccessibility {
             }
     }
 }
+
+#if canImport(UIKit)
+extension MarkerAccessibility {
+    /// What the marker's data carries for VoiceOver: the app's ``MapMarker/accessibilityLabel``, else, for a marker
+    /// with no label, the number or plate text it shows, so VoiceOver does not read its id, which may be a UUID. `nil`
+    /// leaves the label, else the id, to ``items(_:in:isActionable:)``.
+    static func spokenLabel(for marker: MapMarker) -> String? {
+        if let spoken = marker.accessibilityLabel { return spoken }
+        guard marker.label == nil else { return nil }
+        switch marker.content {
+        case .count(let number): return MarkerImages.countText(number)
+        case .plate(let text): return text.isEmpty ? nil : text
+        case .dot, .image, .symbol: return nil
+        }
+    }
+}
+#endif

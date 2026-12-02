@@ -147,10 +147,11 @@ struct MapStyles: Sendable, Equatable {
     /// each with its page when the manifest names one. They follow every style the map builds and the catalog.
     public internal(set) var credits: [MapCredit] = []
 
-    /// The last thing that went wrong: an app style that is not valid, or a style MapLibre failed to load. The map
-    /// keeps drawing from the last style that built and still follows the packs. `nil` again once the app's style
-    /// builds. The style is built off the main actor, so an invalid style is reported once its build ends, not when
-    /// ``configuration`` is set.
+    /// The last thing that went wrong: an app style that is not valid (``MapError/invalidStyle(_:)``), the package's
+    /// default style missing from the app bundle (``MapError/resourcesMissing(_:)``), or a style MapLibre failed to
+    /// load (``MapError/styleFailedToLoad``). The map keeps drawing from the last style that built and still follows
+    /// the packs. `nil` again once the style builds. The style is built off the main actor, so an invalid style is
+    /// reported once its build ends, not when ``configuration`` is set.
     public internal(set) var lastError: MapError?
 
     // MARK: Read by the view and by tests
@@ -316,7 +317,7 @@ struct MapStyles: Sendable, Equatable {
     /// layout, unless a later ``show(_:)`` or ``show(_:zoom:)`` replaces it or ``follow(_:)`` starts following. A
     /// coordinate off the earth or a zoom that is not finite does nothing.
     public func show(_ coordinate: CLLocationCoordinate2D, zoom: Double?) {
-        guard CLLocationCoordinate2DIsValid(coordinate), zoom?.isFinite ?? true else {
+        guard coordinate.isOnEarth, zoom?.isFinite ?? true else {
             logger.debug("map show ignored: the coordinate or the zoom is not valid")
             return
         }
@@ -335,7 +336,7 @@ struct MapStyles: Sendable, Equatable {
     public func show(_ bounds: BoundingBox) {
         let southWest = CLLocationCoordinate2D(latitude: bounds.minLat, longitude: bounds.minLon)
         let northEast = CLLocationCoordinate2D(latitude: bounds.maxLat, longitude: bounds.maxLon)
-        guard CLLocationCoordinate2DIsValid(southWest), CLLocationCoordinate2DIsValid(northEast),
+        guard southWest.isOnEarth, northEast.isOnEarth,
               bounds.minLat <= bounds.maxLat, bounds.minLon <= bounds.maxLon else {
             logger.debug("map show ignored: the box is not valid")
             return

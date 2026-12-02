@@ -32,7 +32,7 @@ enum MarkerFeatures {
     /// last marker, a marker with a bad coordinate is skipped, and an unknown `selectedID` marks nothing.
     static func geoJSON(_ markers: [MarkerKey], selectedID: String?) -> Data {
         let features: [[String: Any]] = GeoJSONInput.lastWins(markers, id: \.id).compactMap { marker in
-            guard GeoJSONInput.isValid(marker.coordinate) else {
+            guard marker.coordinate.isOnEarth else {
                 logger.debug("skipped a marker with a bad coordinate")
                 return nil
             }

@@ -276,6 +276,25 @@ extension SharedGatewaySuite {
             #expect(taps.first?.hits.contains(.marker("peak")) == true)
         }
 
+        /// A drawn marker with no label is read by the plate it shows, which its data carries to VoiceOver's button,
+        /// not by its id.
+        @Test func aDrawnMarkerWithNoLabelIsReadByThePlateItShows() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            map.markers = [MapMarker(id: "6F1C2A", coordinate: TestRegion.center, content: .plate("926"))]
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(TestRegion.center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+
+            let view = host.mapView
+            let labels = (0..<view.accessibilityElementCount()).compactMap {
+                (view.accessibilityElement(at: $0) as? NSObject)?.accessibilityLabel
+            }
+            #expect(labels.contains("926"))
+            #expect(!labels.contains("6F1C2A"))
+        }
+
         @Test func aTapOnAFixtureTrailReturnsTheRowMaqsDataReads() async throws {
             let maqs = try await TestRegion.install(on: server, layers: [.basemap, .trails], in: directory)
             let trails = try Trails(files: [try await readerFile(maqs, .trails)])

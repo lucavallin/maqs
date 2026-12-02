@@ -362,6 +362,25 @@ extension SharedGatewaySuite {
             #expect(map.lastError == nil)
         }
 
+        /// A pack change starts a new read of the packs, which cancels the read it supersedes: that one stops at its next
+        /// pack or archive instead of reading on for a result that is never published. A finished read reads as
+        /// cancelled too, once superseded.
+        @Test func aNewPackReadCancelsTheOneItSupersedes() async throws {
+            try Fixtures.serveRelease(on: server)
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            try await waitUntil { map.styles != nil }
+            let first = try #require(map.readTask)
+            #expect(!first.isCancelled)
+
+            _ = try await maqs.refreshCatalog()
+            try await maqs.install(TestRegion.id)
+
+            try await waitUntil { !map.routingTable.regions.isEmpty }
+            #expect(map.readTask != first)
+            #expect(first.isCancelled)
+        }
+
         /// A region's box comes from the catalog, so a new catalog can move it; no pack changes for that.
         @Test func aCatalogChangeUpdatesTheInstalledRegionsBox() async throws {
             let maqs = try await TestRegion.install(on: server, layers: [.basemap], in: directory)

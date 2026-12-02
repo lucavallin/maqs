@@ -90,7 +90,7 @@ extension MaqsMap {
             sprite: BundledAssets.spriteURL, labelLanguage: configuration.labelLanguage ?? Self.deviceLanguage,
             pointsOfInterest: configuration.pointsOfInterest, overlays: content.overlays,
             visiblePlaceKinds: overlays.places, showsTrails: overlays.trails,
-            content: ContentStyle(dark: dark, accentHex: Self.hex(accentColor(dark: dark))))
+            content: ContentStyle(dark: dark, accentHex: MapPalette.hex(accentColor(dark: dark).sRGBValue)))
     }
 
     /// The light and dark styles of `style`, read and assembled off the main actor: the two ~220 KB bundled styles
@@ -146,14 +146,6 @@ extension MaqsMap {
 
     private static var deviceLanguage: String? {
         Locale.current.language.languageCode?.identifier
-    }
-
-    /// A resolved colour as `#RRGGBB`.
-    private static func hex(_ color: UIColor) -> String {
-        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        let bytes = [red, green, blue].map { Int((min(max($0, 0), 1) * 255).rounded()) }
-        return String(format: "#%02X%02X%02X", bytes[0], bytes[1], bytes[2])
     }
 }
 #endif

@@ -33,12 +33,17 @@ import UIKit
         let digests = placement == .fill ? filled : fitted
         if let known = digests.object(forKey: image) { return known as String }
         let digest = if let data = pixels(image, placement) {
-            SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+            Self.hexPrefix(of: data)
         } else {
             "empty-" + UUID().uuidString
         }
         digests.setObject(digest as NSString, forKey: image)
         return digest
+    }
+
+    /// The first 8 bytes of the SHA-256 of `data` in hex: a name part that holds across launches, unlike `hashValue`.
+    nonisolated static func hexPrefix(of data: Data) -> String {
+        SHA256.hash(data: data).prefix(8).hexDigits
     }
 }
 #endif

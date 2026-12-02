@@ -81,14 +81,18 @@ import Testing
         }
     }
 
-    @Test func everyMapErrorSaysWhatToDo() {
-        let errors: [MapError] = [
-            .invalidStyle("no layers"), .styleFailedToLoad, .basemapNotConfigured, .resourcesMissing("x.json"),
-        ]
-        for error in errors {
-            #expect(error.errorDescription?.isEmpty == false)
-        }
-        #expect(MapError.invalidStyle("no layers").errorDescription?.contains("no layers") == true)
-        #expect(MapError.resourcesMissing("x.json").errorDescription?.contains("x.json") == true)
+    /// Every case's message says what went wrong, with its payload, and then what to do about it.
+    @Test(arguments: [
+        (MapError.invalidStyle("no layers"), "The map style is not valid: no layers.",
+         "Check the style JSON the app passes in."),
+        (.styleFailedToLoad, "The map style failed to load.",
+         "Check the style JSON and that the sources it names are reachable, then try again."),
+        (.basemapNotConfigured, "The map needs the basemap layer.",
+         "Add .basemap to the layers of the MaqsConfiguration the app creates Maqs with."),
+        (.resourcesMissing("x.json"), "The map resource x.json is missing from the app bundle.",
+         "Rebuild the app and make sure the Maqs package resources are included."),
+    ])
+    func everyMapErrorSaysWhatWentWrongThenWhatToDo(error: MapError, wentWrong: String, whatToDo: String) {
+        #expect(error.errorDescription == "\(wentWrong) \(whatToDo)")
     }
 }

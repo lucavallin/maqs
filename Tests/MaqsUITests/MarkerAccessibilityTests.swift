@@ -3,6 +3,10 @@ import Testing
 
 @testable import MaqsUI
 
+#if canImport(UIKit)
+import CoreLocation
+#endif
+
 @Suite struct MarkerAccessibilityTests {
     private func drawn(
         _ id: String, _ label: String?, _ x: CGFloat, _ y: CGFloat, spoken: String? = nil, selected: Bool = false
@@ -44,4 +48,26 @@ import Testing
         #expect(MarkerAccessibility.items(markers, in: bounds, isActionable: true).map(\.isActionable) == [true, true])
         #expect(MarkerAccessibility.items(markers, in: bounds, isActionable: false).map(\.isSelected) == [false, true])
     }
+
+    #if canImport(UIKit)
+    /// A marker with no label is read by the number or the plate it shows, a count as the locale writes it, rather than
+    /// by its id, which may be a UUID. The app's spoken label and the label still come first; a marker that shows no
+    /// text, or an empty plate, is read by its id.
+    @Test func aMarkerWithNoLabelIsReadByTheNumberOrPlateItShowsBeforeItsId() {
+        let here = CLLocationCoordinate2D(latitude: 46.1, longitude: 12.2)
+        let markers = [
+            MapMarker(id: "6F1C2A", coordinate: here, content: .plate("926")),
+            MapMarker(id: "group", coordinate: here, content: .count(1234)),
+            MapMarker(id: "hut", coordinate: here, content: .plate("926"), label: "Rifugio Bianchet"),
+            MapMarker(id: "peaks", coordinate: here, content: .count(3), accessibilityLabel: "Three peaks"),
+            MapMarker(id: "dot", coordinate: here),
+            MapMarker(id: "blank", coordinate: here, content: .plate("")),
+        ]
+        let shown = markers.enumerated().map { index, marker in
+            drawn(marker.id, marker.label, 10, 10 + 50 * CGFloat(index), spoken: MarkerAccessibility.spokenLabel(for: marker))
+        }
+        let items = MarkerAccessibility.items(shown, in: CGRect(x: 0, y: 0, width: 400, height: 800), isActionable: true)
+        #expect(items.map(\.label) == ["926", 1234.formatted(), "Rifugio Bianchet", "Three peaks", "dot", "blank"])
+    }
+    #endif
 }

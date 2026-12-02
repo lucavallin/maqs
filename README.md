@@ -229,7 +229,7 @@ Inside an installed region the map draws everything from the downloaded files an
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
-A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. Each marker the map draws is also a button for VoiceOver, labelled with its label.
+A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. Each marker the map draws is also a button for VoiceOver, labelled with its label, or with the number or plate it shows when it has none.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
@@ -541,6 +541,7 @@ MaqsUI/
 │   └── RateLimitPause.swift       # the pause after a 429
 ├── Style/
 │   ├── StyleAssembler.swift       # the one style JSON the map loads: base style, sources, overlays, content
+│   ├── MapPalette.swift           # the package's own colours, light and dark, for the style and the markers
 │   ├── StyleInputs.swift          # tile templates and their limits
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
 ├── Content/
@@ -550,7 +551,7 @@ MaqsUI/
 │   ├── ImageDigests.swift         # one digest per image instance
 │   ├── MarkerAccessibility.swift  # the drawn markers read back for VoiceOver
 │   ├── TapRuns.swift              # the map's own layers a tap asks MapLibre about, in runs by source
-│   └── GeoJSONInput.swift         # input hygiene for lines and markers
+│   └── GeoJSONInput.swift         # input hygiene for lines and markers; the one coordinate check
 ├── Attribution/
 │   ├── Credits.swift              # the credits for the layers being drawn
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
@@ -597,10 +598,11 @@ Tests/
 │                                   #   lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
-└── MaqsUITests/                    # the style assembler, bundled assets, credits, lines and markers, marker
-    │                               #   images and accessibility, the gateway, router and templates, the pause,
-    │                               #   region offers, style loads, tap runs; on the simulator, real MapLibre
-    │                               #   views (loading, content, camera, attribution) behind a network tripwire
+└── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines and
+    │                               #   markers, marker images and accessibility, the gateway, router and
+    │                               #   templates, the pause, region offers, style loads, tap runs; on the
+    │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
+    │                               #   behind a network tripwire
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AccessibilityTree, Waiting
 ```
 
