@@ -81,10 +81,10 @@ private struct CameraButtons: View {
             Button {
                 model.locationButtonTapped()
             } label: {
-                Image(systemName: locationSymbol)
+                Image(systemName: model.locationButton.systemImage)
                     .frame(minWidth: 44, minHeight: 44)
             }
-            .accessibilityLabel(locationLabel)
+            .accessibilityLabel(model.locationButton.label)
             Button {
                 model.map.resetNorth()
             } label: {
@@ -95,24 +95,6 @@ private struct CameraButtons: View {
             .accessibilityLabel("Turn the map to north")
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var locationSymbol: String {
-        guard model.map.userLocation != .hidden else { return "location" }
-        return switch model.map.followMode {
-        case .none: "location"
-        case .position: "location.fill"
-        case .heading, .course: "location.north.line.fill"
-        }
-    }
-
-    private var locationLabel: String {
-        guard model.map.userLocation != .hidden else { return "Show my location" }
-        return switch model.map.followMode {
-        case .none: "Follow my location"
-        case .position: "Follow my location and heading"
-        case .heading, .course: "Stop following"
-        }
     }
 }
 
@@ -149,8 +131,14 @@ private struct Banners: View {
             if let message = model.message {
                 HStack(alignment: .top) {
                     Text(message)
-                    Button("Dismiss", systemImage: "xmark") { model.message = nil }
-                        .labelStyle(.iconOnly)
+                    Button {
+                        model.message = nil
+                    } label: {
+                        // The footnote-sized symbol alone would be a small target; the frame makes it 44 pt.
+                        Label("Dismiss", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
                 }
             }
         }

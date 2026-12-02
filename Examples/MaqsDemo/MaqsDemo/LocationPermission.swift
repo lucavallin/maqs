@@ -4,7 +4,7 @@ import Observation
 /// Asks for when-in-use location permission and reports the answer. The map never asks; the app does, before it
 /// shows the location.
 @MainActor @Observable
-final class LocationPermission: NSObject, CLLocationManagerDelegate {
+final class LocationPermission: NSObject, @preconcurrency CLLocationManagerDelegate {
     @ObservationIgnored private let manager: CLLocationManager
     /// The permission as the system last reported it.
     private(set) var status: CLAuthorizationStatus
@@ -25,13 +25,10 @@ final class LocationPermission: NSObject, CLLocationManagerDelegate {
         manager.requestWhenInUseAuthorization()
     }
 
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        // Core Location calls back on the thread that made the manager: the main thread, which the `@preconcurrency`
+        // conformance checks at run time.
         let status = manager.authorizationStatus
-        // Core Location calls back on the thread that made the manager: the main thread.
-        MainActor.assumeIsolated { self.update(status) }
-    }
-
-    private func update(_ status: CLAuthorizationStatus) {
         self.status = status
         // Any answer ends the request, so a later change in Settings does not act on it.
         guard status != .notDetermined, let onAnswer else { return }

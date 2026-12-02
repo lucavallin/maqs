@@ -10,7 +10,7 @@ struct PlaceRecordSheet: View {
         NavigationStack {
             List {
                 OptionalRow("Kind", place.kind.displayName)
-                OptionalRow("Elevation", place.elevation.map { "\(Int($0.rounded())) m" })
+                OptionalRow("Elevation", place.elevation.map { Measurement(value: $0, unit: UnitLength.meters).formatted(.length(digits: 0)) })
                 ForEach(place.localizedNames.keys.sorted(), id: \.self) { language in
                     OptionalRow("Name (\(language))", place.localizedNames[language])
                 }

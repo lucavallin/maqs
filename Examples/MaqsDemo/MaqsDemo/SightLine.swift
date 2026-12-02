@@ -2,22 +2,20 @@ import CoreLocation
 import Foundation
 import MaqsData
 import MaqsTerrain
-import MaqsUI
-import SwiftUI
-import UIKit
 
 /// A great-circle line from an observer along a bearing: which stretches of ground the observer sees, and the places
 /// near the line with whether each can be seen. The maths here is the app's; the package gives the profile, the places
-/// and the line-of-sight answers.
-struct SightLine {
+/// and the line-of-sight answers. This file holds no UI import, so the maths compiles without UIKit, SwiftUI or
+/// MaqsUI; what the map draws is in `SightLine+Map.swift`.
+nonisolated struct SightLine {
     /// How far the line reaches, in metres.
     static let length = 30_000.0
     /// How far either side of the line a place may lie, in degrees.
     static let halfAngle = 3.0
     /// The most places shown, the most notable first.
-    static let placeLimit = 15
+    private static let placeLimit = 15
     /// The observer's eye above the ground, in metres.
-    static let eyeHeight = 1.7
+    private static let eyeHeight = 1.7
 
     /// Whether the observer sees a point of the ground or a place.
     enum Seen: Equatable {
@@ -59,18 +57,19 @@ struct SightLine {
     }
 
     let origin: CLLocationCoordinate2D
-    let bearing: Double
     let samples: [Sample]
     let sights: [Sight]
     /// Why elevations the profile or the places need are missing, the reason to act on first; `nil` when none is.
     let missing: MissingReason?
     /// The line's coordinates split where the answer for the ground changes. A stretch starts where the one before
     /// ends, so the drawn line has no gap, except after an unknown stretch, which is not drawn.
-    private let stretches: [(coordinates: [CLLocationCoordinate2D], seen: Seen)]
+    let stretches: [(coordinates: [CLLocationCoordinate2D], seen: Seen)]
 
     /// Samples the terrain along the line, finds the places near it and asks which of them the observer sees.
-    static func compute(from origin: CLLocationCoordinate2D, bearing: Double, terrain: Terrain,
-                        places: Places) async throws -> SightLine {
+    /// `@concurrent` keeps the loops over the profile off the caller's actor, the main one, also once the demo adopts
+    /// approachable concurrency, under which a plain nonisolated async function runs on its caller's actor.
+    @concurrent static func compute(from origin: CLLocationCoordinate2D, bearing: Double, terrain: Terrain,
+                                    places: Places) async throws -> SightLine {
         let end = destination(from: origin, bearing: bearing, distance: length)
         let profile = try await terrain.profile(from: origin, to: end)
         try Task.checkCancellation()
@@ -94,14 +93,11 @@ struct SightLine {
         let unknowns = looks.compactMap { look -> MissingReason? in
             if case .unknown(_, let reason, _) = look { reason } else { nil }
         }
-        return SightLine(origin: origin, bearing: bearing, profile: profile, sights: sights,
-                         missing: mostActionable(gaps + unknowns))
+        return SightLine(origin: origin, profile: profile, sights: sights, missing: mostActionable(gaps + unknowns))
     }
 
-    private init(origin: CLLocationCoordinate2D, bearing: Double, profile: ElevationProfile, sights: [Sight],
-                 missing: MissingReason?) {
+    private init(origin: CLLocationCoordinate2D, profile: ElevationProfile, sights: [Sight], missing: MissingReason?) {
         self.origin = origin
-        self.bearing = bearing
         self.sights = sights
         self.missing = missing
         let answers = Self.seen(profile)
@@ -168,59 +164,13 @@ struct SightLine {
         let heading = bearing * .pi / 180
         let latitude = start.latitude * .pi / 180
         let longitude = start.longitude * .pi / 180
-        let endLatitude = asin(sin(latitude) * cos(angle) + cos(latitude) * sin(angle) * cos(heading))
+        // Rounding can push the sine just past ±1 near a pole, where `asin` gives NaN.
+        let sine = sin(latitude) * cos(angle) + cos(latitude) * sin(angle) * cos(heading)
+        let endLatitude = asin(min(max(sine, -1), 1))
         let endLongitude = longitude + atan2(sin(heading) * sin(angle) * cos(latitude),
                                              cos(angle) - sin(latitude) * sin(endLatitude))
         let degrees = endLongitude * 180 / .pi
         return CLLocationCoordinate2D(latitude: endLatitude * 180 / .pi,
                                       longitude: (degrees + 540).truncatingRemainder(dividingBy: 360) - 180)
     }
-
-    // MARK: On the map
-
-    /// The stretches in sight as solid lines, those out of sight as hidden ones. Unknown stretches are left out, so the
-    /// line breaks where elevations are missing.
-    var mapLines: [MapLine] {
-        stretches.enumerated().compactMap { index, stretch in
-            guard stretch.seen != .unknown else { return nil }
-            return MapLine(id: "sight-\(index)", coordinates: stretch.coordinates,
-                           style: stretch.seen == .inSight ? .solid : .hidden)
-        }
-    }
-
-    /// The observer as a dot, and each place as a marker with its pictogram, muted unless it is in sight. VoiceOver
-    /// reads a place's name and its answer in the sheet's words, since muted alone says nothing to it.
-    var mapMarkers: [MapMarker] {
-        let observer = MapMarker(id: "observer", coordinate: origin, content: .dot, accessibilityLabel: "Observer")
-        return [observer] + sights.map { sight in
-            let place = sight.found.place
-            return MapMarker(id: sight.id, coordinate: place.coordinate, content: Self.content(for: place.kind),
-                             label: place.name, isHidden: sight.seen != .inSight,
-                             accessibilityLabel: "\(sight.name), \(sight.seen.words)")
-        }
-    }
-
-    private static func content(for kind: PlaceKind) -> MarkerContent {
-        let symbol = switch kind {
-        case .peak, .volcano: "mountain.2.fill"
-        case .saddle, .pass: "arrow.left.and.right"
-        case .alpineHut, .wildernessHut, .shelter: "house.fill"
-        case .city, .town, .village, .hamlet, .isolatedDwelling: "building.2.fill"
-        case .other: "mappin"
-        }
-        return symbolContents[symbol] ?? .dot
-    }
-
-    /// Each pictogram's marker, made once: the map draws and hashes a picture once per `UIImage` instance, and
-    /// `withTintColor` makes a new instance on every call, so fresh images would cost that work on the main actor for
-    /// every marker at every bearing. A symbol image draws as it is given, so it is tinted white for the brown disc.
-    private static let symbolContents: [String: MarkerContent] = {
-        var contents: [String: MarkerContent] = [:]
-        for symbol in ["mountain.2.fill", "arrow.left.and.right", "house.fill", "building.2.fill", "mappin"] {
-            if let image = UIImage(systemName: symbol)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
-                contents[symbol] = .symbol(image, fill: .brown)
-            }
-        }
-        return contents
-    }()
 }

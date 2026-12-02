@@ -23,10 +23,11 @@ struct TrailSummaryRow: View {
     }
 
     private var details: String {
-        var parts = [Measurement(value: trail.length / 1000, unit: UnitLength.kilometers)
-            .formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(1))))]
+        var parts = [Measurement(value: trail.length / 1000, unit: UnitLength.kilometers).formatted(.length(digits: 1))]
         if let grade = trail.difficulty.grade { parts.append("difficulty \(grade) of 6") }
-        if let ascent = trail.ascent { parts.append("\(Int(ascent.rounded())) m up") }
+        if let ascent = trail.ascent {
+            parts.append("\(Measurement(value: ascent, unit: UnitLength.meters).formatted(.length(digits: 0))) up")
+        }
         parts.append(trail.region)
         return parts.joined(separator: " · ")
     }

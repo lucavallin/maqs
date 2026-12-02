@@ -1,4 +1,5 @@
 import Charts
+import MaqsData
 import SwiftUI
 
 /// The ground along the sight line, darker where the observer sees it, with the places that have an elevation.
@@ -24,8 +25,8 @@ struct ProfileChart: View {
         }
         .chartXScale(domain: 0...(SightLine.length / 1000))
         .chartYScale(domain: .automatic(includesZero: false))
-        .chartXAxisLabel("km")
-        .chartYAxisLabel("m")
+        .chartXAxisLabel(UnitLength.kilometers.symbol)
+        .chartYAxisLabel(UnitLength.meters.symbol)
         .accessibilityLabel("Elevation profile along the sight line")
     }
 }

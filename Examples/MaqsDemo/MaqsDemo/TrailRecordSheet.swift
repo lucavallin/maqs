@@ -16,7 +16,7 @@ struct TrailRecordSheet: View {
                     OptionalRow("Difficulty", trail.summary.difficulty.originalValue.map {
                         "\($0) (\(trail.summary.difficulty.scheme ?? "no scale"))"
                     })
-                    OptionalRow("Descent", trail.summary.descent.map { "\(Int($0.rounded())) m" })
+                    OptionalRow("Descent", trail.summary.descent.map { Measurement(value: $0, unit: UnitLength.meters).formatted(.length(digits: 0)) })
                     OptionalRow("Operator", trail.summary.operator)
                     OptionalRow("Waymark", trail.summary.osmcSymbol)
                     OptionalRow("Round trip", trail.roundtrip.map { $0 ? "Yes" : "No" })

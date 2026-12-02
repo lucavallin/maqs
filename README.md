@@ -615,7 +615,8 @@ Examples/MaqsDemo/
 └── MaqsDemo/
     ├── MaqsDemoApp.swift          # one map screen with a few sheets, through the public API only
     ├── AppDelegate.swift          # hands the background session's events to Maqs
-    ├── Demo.swift                 # the one model, made on first use by the scene or the delegate
+    ├── Demo.swift                 # the one Maqs, made on first use by the scene or the delegate, and the
+    │                              #   model, made by the scene alone
     ├── DemoModel.swift            # one Maqs, one map, the readers over the installed files, the sheet
     ├── MapScreen.swift            # the map and the app's own chrome
     ├── DemoSheet.swift            # the sheets
@@ -623,9 +624,12 @@ Examples/MaqsDemo/
     ├── TrailSearchSheet.swift     # trail search; the chosen trail in the accent
     ├── TrailRecordSheet.swift · PlaceRecordSheet.swift # a tapped trail's or place's record
     ├── SightLineSheet.swift       # places along a bearing, the sight line, the profile
-    ├── SightLine.swift            # the stretches in sight and the places near the line
+    ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
+    ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
     ├── ProfileChart.swift         # the ground along the line
     ├── LocationPermission.swift   # the app asks for location; the map never does
+    ├── LocationButton.swift       # the location button: show, follow the position, the heading, stop
+    ├── LengthFormat.swift         # the one format for distances and elevations
     ├── SheetButton.swift · OptionalRow.swift · TrailSummaryRow.swift
     ├── PackSummary+DisplayName.swift · PlaceKind+DisplayName.swift
     └── Logging.swift

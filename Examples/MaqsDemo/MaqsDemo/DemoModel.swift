@@ -5,6 +5,8 @@ import MaqsData
 import MaqsTerrain
 import MaqsUI
 import Observation
+import os
+import SwiftUI
 
 /// The demo's state: one `Maqs`, one map, the `MaqsData` and `MaqsTerrain` readers over the installed files, and the
 /// sheet on screen.
@@ -14,17 +16,17 @@ final class DemoModel {
     static let startArea = BoundingBox(minLon: 12.3214, minLat: 45.5809, maxLon: 13.9187, maxLat: 46.648)
 
     /// The overlays the map shows outside the sight line: every trail and every place of the installed regions.
-    static let overlays = MapOverlays(trails: true, places: nil)
+    private static let overlays = MapOverlays(trails: true, places: nil)
 
     let maqs: Maqs
     let map: MaqsMap
-    let location: LocationPermission
+    private let location: LocationPermission
     /// Trail search and records over the installed trails files.
-    let trails: Trails
+    private let trails: Trails
     /// Places along a bearing and place records over the installed places files.
-    let places: Places
+    private let places: Places
     /// Elevations from the installed terrain files and, elsewhere, online; `nil` until ``start()`` made it.
-    private(set) var terrain: Terrain?
+    private var terrain: Terrain?
     /// The sight line the map shows, with its profile and places; `nil` when none is shown.
     private(set) var sightLine: SightLine?
     /// Why the sight-line sheet shows no line: elevations are not ready yet, or the line could not be computed; `nil`
@@ -35,22 +37,19 @@ final class DemoModel {
     /// The last problem that is not a pack's own state, for the banner and for the regions sheet that covers it.
     var message: String?
     @ObservationIgnored private var started = false
+    /// The latest reload of the readers' files; the next one waits for it.
+    @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    /// The record lookup of the latest tap on the map, cancelled by the next tap.
+    @ObservationIgnored private var openTask: Task<Void, Never>?
+    /// The origin the map was last fitted around for the sight line; `nil` when no sight line is shown.
+    @ObservationIgnored private var framedOrigin: CLLocationCoordinate2D?
 
-    /// `MaqsDemo/<version> (iOS)`: the free tile provider asks every app to name itself.
-    static var userAgent: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        return "MaqsDemo/\(version) (iOS)"
-    }
+    /// Whether `Terrain` exists yet, so the sight-line sheet asks again once ``start()`` has made it.
+    var hasTerrain: Bool { terrain != nil }
 
-    /// Makes the one `Maqs` and the map, before any map view exists.
-    init() throws {
-        var configuration = MaqsConfiguration(layers: [.basemap, .landcover, .terrain, .trails, .places], userAgent: Self.userAgent)
-        configuration.backgroundSessionIdentifier = "com.lucavallin.maqs.demo.downloads"
-        // Launched with `-onlineTiles NO`, the package hands out no online source: no tile request leaves the device.
-        // The argument arrives as the string "NO", which `bool(forKey:)` reads and a cast to Bool does not.
-        let defaults = UserDefaults.standard
-        configuration.onlineTiles = defaults.object(forKey: "onlineTiles") == nil || defaults.bool(forKey: "onlineTiles")
-        maqs = try Maqs(configuration: configuration)
+    /// Makes the map over `maqs`, before any map view exists.
+    init(maqs: Maqs) throws {
+        self.maqs = maqs
         map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(accent: .orange))
         location = LocationPermission(manager: CLLocationManager())
         trails = try Trails(files: [])
@@ -99,7 +98,7 @@ final class DemoModel {
             report("Online elevations are not available", error)
         }
         do {
-            return try Terrain(configuration: TerrainConfiguration(archives: [], online: online, userAgent: Self.userAgent))
+            return try Terrain(configuration: TerrainConfiguration(archives: [], online: online, userAgent: Demo.userAgent))
         } catch {
             report("Elevations are not available", error)
             return nil
@@ -134,6 +133,7 @@ final class DemoModel {
     /// Downloads `pack`, then hands the readers the new files. The pack's state shows the progress and the failure of
     /// a download that started; an install refused before it starts leaves the state as it was and shows in `message`.
     func install(_ pack: PackID) {
+        // Not stored: the model lives as long as the app, and `cancelInstall` stops the transfer through `Maqs`.
         Task {
             do {
                 try await maqs.install(pack)
@@ -157,11 +157,13 @@ final class DemoModel {
 
     /// Stops the download of `pack`; what was installed before stays.
     func cancelInstall(_ pack: PackID) {
+        // A short hop into `Maqs`, which owns the transfer it cancels.
         Task { await maqs.cancelInstall(pack) }
     }
 
     /// Deletes `pack`, then hands the readers the files that are left.
     func remove(_ pack: PackID) {
+        // Not stored: the model lives as long as the app, and a removal runs to its end.
         Task {
             do {
                 try await maqs.remove(pack)
@@ -173,8 +175,19 @@ final class DemoModel {
     }
 
     /// Hands every reader the files of the installed packs. Called at start and after every install or removal,
-    /// because SQLite cannot read a file that was replaced or deleted while open.
-    func reloadFiles() async {
+    /// because SQLite cannot read a file that was replaced or deleted while open. Reloads run one after another, so a
+    /// list of files read before a newer one never lands after it.
+    private func reloadFiles() async {
+        let previous = reloadTask
+        let reload = Task {
+            await previous?.value
+            await openInstalledFiles()
+        }
+        reloadTask = reload
+        await reload.value
+    }
+
+    private func openInstalledFiles() async {
         var trailFiles: [URL] = []
         var placeFiles: [URL] = []
         var archives: [URL] = []
@@ -219,18 +232,20 @@ final class DemoModel {
                 }
             }
         case .authorizedWhenInUse, .authorizedAlways:
-            guard map.userLocation != .hidden else {
+            let button = locationButton
+            guard button != .hidden else {
                 showLocation()
                 return
             }
-            switch map.followMode {
-            case .none: map.follow(.position)
-            case .position: map.follow(.heading)
-            case .heading, .course: map.follow(.none)
-            }
+            map.follow(button.next)
         default:
             message = Self.locationOff
         }
+    }
+
+    /// The location button's state, from the map's location and follow mode.
+    var locationButton: LocationButton {
+        LocationButton(userLocation: map.userLocation, followMode: map.followMode)
     }
 
     private static let locationOff = "Location is off for Maqs Demo. Allow it in Settings to see where you are."
@@ -272,6 +287,8 @@ final class DemoModel {
     /// the trail or place under it. A tap on nothing clears the selection.
     private func handle(_ tap: MapTap) {
         logger.info("tap: \(tap.hits.count, privacy: .public) hits")
+        // The two readers are separate actors, so an earlier lookup could finish last: this tap replaces it.
+        openTask?.cancel()
         if case .sightLine? = sheet {
             // Markers and lines lie above the overlays, so the first of them is the one the finger was on.
             switch tap.hits.first(where: { Self.overlayFeature($0) == nil }) {
@@ -287,7 +304,7 @@ final class DemoModel {
             map.selectedOverlayFeature = nil
             return
         }
-        Task { await open(feature) }
+        openTask = Task { await open(feature) }
     }
 
     private static func overlayFeature(_ hit: MapHit) -> (feature: OverlayFeature, isTrail: Bool)? {
@@ -300,14 +317,16 @@ final class DemoModel {
 
     private func open(_ hit: (feature: OverlayFeature, isTrail: Bool)) async {
         do {
+            let record: DemoSheet?
             if hit.isTrail {
                 map.selectedOverlayFeature = hit.feature
-                if let trail = try await trails.trail(region: hit.feature.region, featureID: hit.feature.featureID) {
-                    sheet = .trail(trail)
-                }
-            } else if let place = try await places.place(region: hit.feature.region, featureID: hit.feature.featureID) {
-                sheet = .place(place)
+                record = try await trails.trail(region: hit.feature.region, featureID: hit.feature.featureID).map(DemoSheet.trail)
+            } else {
+                record = try await places.place(region: hit.feature.region, featureID: hit.feature.featureID).map(DemoSheet.place)
             }
+            // A newer tap cancelled this lookup; the record it opens is the one to show.
+            guard !Task.isCancelled, let record else { return }
+            sheet = record
         } catch {
             report("The record could not be read", error)
         }
@@ -318,9 +337,15 @@ final class DemoModel {
     /// Computes the sight line from `origin` along `bearing` and draws it: the stretches in sight solid, those out of
     /// sight dashed, none where elevations are missing, and the places near the line as markers, muted unless they are
     /// in sight. When there is no line to draw, the previous one leaves the map and ``sightLineProblem`` says why, in
-    /// the sheet that covers the map's banner.
+    /// the sheet that covers the map's banner. A new origin fits the map around it first, even before `Terrain`
+    /// exists; a new bearing from the same origin leaves the camera where the user put it.
     func showSightLine(from origin: CLLocationCoordinate2D, bearing: Double) async {
         sightLineProblem = nil
+        // `CLLocationCoordinate2D` is not `Equatable`, so latitude and longitude are compared.
+        if framedOrigin?.latitude != origin.latitude || framedOrigin?.longitude != origin.longitude {
+            framedOrigin = origin
+            frameSightLine(around: origin)
+        }
         guard let terrain else {
             // `start()` makes it first thing; the sheet asks again once it exists.
             failSightLine("Elevations are not available yet.")
@@ -365,18 +390,21 @@ final class DemoModel {
         map.selectedMarkerID = nil
     }
 
-    /// Fits the circle the sight line can reach around `origin`, so every bearing stays in view.
-    func frameSightLine(around origin: CLLocationCoordinate2D) {
-        let latitude = SightLine.length / 111_320
-        let longitude = SightLine.length / (111_320 * max(cos(origin.latitude * .pi / 180), 0.01))
-        map.show(BoundingBox(minLon: origin.longitude - longitude, minLat: origin.latitude - latitude,
-                             maxLon: origin.longitude + longitude, maxLat: origin.latitude + latitude))
+    /// Fits the circle the sight line can reach around `origin`, so every bearing stays in view: the box through the
+    /// line's ends due north, east, south and west, on the same sphere as the line.
+    private func frameSightLine(around origin: CLLocationCoordinate2D) {
+        let north = SightLine.destination(from: origin, bearing: 0, distance: SightLine.length)
+        let east = SightLine.destination(from: origin, bearing: 90, distance: SightLine.length)
+        let south = SightLine.destination(from: origin, bearing: 180, distance: SightLine.length)
+        let west = SightLine.destination(from: origin, bearing: 270, distance: SightLine.length)
+        map.show(BoundingBox(minLon: west.longitude, minLat: south.latitude, maxLon: east.longitude, maxLat: north.latitude))
     }
 
-    /// Takes the sight line off the map and forgets why there was none.
+    /// Takes the sight line off the map and forgets why there was none and where the map was fitted.
     func clearSightLine() {
         sightLine = nil
         sightLineProblem = nil
+        framedOrigin = nil
         map.overlays = Self.overlays
         map.lines = []
         map.markers = []

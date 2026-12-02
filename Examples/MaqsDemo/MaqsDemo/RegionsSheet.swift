@@ -1,4 +1,5 @@
 import MaqsCore
+import MaqsUI
 import SwiftUI
 
 /// The catalog of the latest data release: each region's size and state, with download, cancel and remove.
@@ -56,6 +57,7 @@ private struct RegionRow: View {
     let region: PackSummary
     let state: PackState?
     let showOnMap: () -> Void
+    @State private var confirmingRemoval = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -93,12 +95,22 @@ private struct RegionRow: View {
             case .notInstalled:
                 Button("Download", systemImage: "arrow.down.circle") { model.install(region.id) }
             case .installed:
-                Button("Remove", systemImage: "trash", role: .destructive) { model.remove(region.id) }
+                removeButton
             case .updateAvailable, .partiallyInstalled:
                 Button("Update", systemImage: "arrow.triangle.2.circlepath") { model.install(region.id) }
-                Button("Remove", systemImage: "trash", role: .destructive) { model.remove(region.id) }
+                removeButton
             }
         }
+    }
+
+    /// Remove asks first and says what is lost: it sits next to Update, and the files take a while to download again.
+    private var removeButton: some View {
+        Button("Remove", systemImage: "trash", role: .destructive) { confirmingRemoval = true }
+            .confirmationDialog("Remove \(region.displayName)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { model.remove(region.id) }
+            } message: {
+                Text("Its map, trails and places need the network again until you download it.")
+            }
     }
 
     private var statusText: String {

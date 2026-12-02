@@ -1,5 +1,7 @@
 import CoreLocation
+import MaqsData
 import MaqsTerrain
+import MaqsUI
 import SwiftUI
 
 /// Places along a bearing from the map's centre: a bearing slider, the sight line and the places on the map, and the
@@ -11,8 +13,6 @@ struct SightLineSheet: View {
     @State private var bearing = 0.0
     @State private var detent = PresentationDetent.medium
     @State private var origin: CLLocationCoordinate2D?
-    /// The origin the map was last fitted around, with the bearing and terrain fixed so only the origin counts.
-    @State private var framed: Request?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -22,14 +22,14 @@ struct SightLineSheet: View {
                     Slider(value: $bearing, in: 0...359, step: 1) {
                         Text("Bearing")
                     } minimumValueLabel: {
-                        Text("0°")
+                        Text(degrees(0), format: .measurement(width: .narrow))
                     } maximumValueLabel: {
-                        Text("359°")
+                        Text(degrees(359), format: .measurement(width: .narrow))
                     }
-                    .accessibilityValue("\(Int(bearing)) degrees")
+                    .accessibilityValue(degrees(bearing).formatted(.measurement(width: .wide)))
                     Button("Start from the map's centre", systemImage: "scope") { origin = model.map.camera.center }
                 } header: {
-                    Text("Bearing \(Int(bearing))°, \(Int(SightLine.length / 1000)) km")
+                    Text("Bearing \(degrees(bearing), format: .measurement(width: .narrow)), \(kilometres(SightLine.length), format: .length(digits: 0))")
                 }
                 if let line = model.sightLine {
                     Section {
@@ -44,12 +44,12 @@ struct SightLineSheet: View {
                     }
                     Section("Places near the line") {
                         if line.sights.isEmpty {
-                            Text("No places within \(Int(SightLine.halfAngle))° of the line in the downloaded regions.")
+                            Text("No places within \(degrees(SightLine.halfAngle), format: .measurement(width: .narrow)) of the line in the downloaded regions.")
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(line.sights) { sight in
                             LabeledContent(sight.name) {
-                                Text("\(distance(sight.found.distance)), \(sight.seen.words)")
+                                Text("\(kilometres(sight.found.distance), format: .length(digits: 1)), \(sight.seen.words)")
                             }
                         }
                     }
@@ -70,7 +70,7 @@ struct SightLineSheet: View {
         .modifier(RestingMediumHeight(detent: detent, height: $height))
         .onAppear { origin = model.map.camera.center }
         .onDisappear { model.clearSightLine() }
-        .task(id: Request(origin: origin, bearing: bearing, hasTerrain: model.terrain != nil)) {
+        .task(id: Request(origin: origin, bearing: bearing, hasTerrain: model.hasTerrain)) {
             guard let origin else { return }
             do {
                 try await Task.sleep(for: .milliseconds(200))
@@ -78,18 +78,16 @@ struct SightLineSheet: View {
                 // The slider moved again; that bearing replaces this one.
                 return
             }
-            let place = Request(origin: origin, bearing: 0, hasTerrain: false)
-            if framed != place {
-                framed = place
-                model.frameSightLine(around: origin)
-            }
             await model.showSightLine(from: origin, bearing: bearing)
         }
     }
 
-    private func distance(_ metres: Double) -> String {
-        Measurement(value: metres / 1000, unit: UnitLength.kilometers)
-            .formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(1))))
+    private func degrees(_ value: Double) -> Measurement<UnitAngle> {
+        Measurement(value: value, unit: .degrees)
+    }
+
+    private func kilometres(_ metres: Double) -> Measurement<UnitLength> {
+        Measurement(value: metres / 1000, unit: .kilometers)
     }
 
     /// What missing elevations leave out, and why: ``SightLine/missing``, the reason to act on first.
@@ -107,6 +105,7 @@ struct SightLineSheet: View {
     }
 
     /// What the line depends on, so a new origin or bearing computes it again, as does the terrain `start()` makes.
+    /// Whether a new origin also refits the map is the model's call.
     private struct Request: Equatable {
         let latitude: Double?
         let longitude: Double?

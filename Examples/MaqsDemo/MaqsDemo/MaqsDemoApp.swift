@@ -7,7 +7,7 @@ struct MaqsDemoApp: App {
 
     var body: some Scene {
         WindowGroup {
-            switch Demo.startup {
+            switch Demo.model {
             case .success(let model):
                 MapScreen(model: model)
             case .failure(let error):
