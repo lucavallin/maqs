@@ -246,17 +246,17 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             // A task restored after a relaunch that nobody joined: its file was kept by didFinishDownloadingTo, its
             // resume data above, both where the next download of its key looks.
             if let nsError, let key {
-                logger.error("download of \(key, privacy: .public) with no caller failed: \(nsError.domain, privacy: .public) \(nsError.code)")
+                logger.error("download of \(key, privacy: .public) with no caller failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             }
             return
         }
         let outcome: Result<Void, TransferError>
         if let nsError {
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-                outcome = .failure(.cancelled(resumeData: resumeData))
+                outcome = .failure(.cancelled)
             } else {
-                logger.error("download of \(key, privacy: .public) failed: \(nsError.domain, privacy: .public) \(nsError.code)")
-                outcome = .failure(.transport("\(nsError.domain) \(nsError.code)"))
+                logger.error("download of \(key, privacy: .public) failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+                outcome = .failure(.transport)
             }
         } else {
             let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
@@ -304,7 +304,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             // No resume data for this key: the usual case.
         } catch {
             let nsError = error as NSError
-            logger.error("did not use resume data of \(request.key, privacy: .public) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code)")
+            logger.error("did not use resume data of \(request.key, privacy: .public) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             resumeData = nil
         }
         if let resumeData {

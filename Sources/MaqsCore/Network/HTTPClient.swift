@@ -1,13 +1,5 @@
 import Foundation
 
-/// When a cached document is good enough.
-public enum RefreshPolicy: Sendable, Equatable {
-    /// Use the cache while it is younger than the configured maximum age; fetch otherwise.
-    case ifStale
-    /// Always ask the server, with `If-None-Match` so an unchanged document costs no body.
-    case always
-}
-
 /// Small-document GETs with the package's User-Agent and conditional requests. Not for pack files.
 ///
 /// A redirect is followed only to another https URL (`HTTPSOnlyRedirects`); a refused one is answered as its status.

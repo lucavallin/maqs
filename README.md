@@ -376,27 +376,14 @@ maqs/
 MaqsCore/
 ├── Maqs.swift                     # the entry point: one instance per process; the catalog, installs, removals,
 │                                  #   installed packs, online sources, the background-session hand-off
-├── MaqsConfiguration.swift        # what the app says once: layers, user agent, storage, background session,
-│                                  #   online tiles on or off
+├── Maqs+ProgressThrottle.swift    # which download progress reaches the state: rising, at most one value per
+│                                  #   256 KiB and per 100 ms
 ├── MaqsState.swift                # the observable face for SwiftUI, written only on the main actor
-├── MaqsError.swift                # every error MaqsCore throws, by subsystem, with recovery text
 ├── MaqsVersion.swift              # the version sent in the User-Agent
-├── Layer.swift                    # a data layer of a region pack, as the manifest names it
-├── PackID.swift                   # a region or a base pack
-├── PackState.swift                # where a pack is in its install lifecycle
-├── DownloadProgress.swift         # bytes received and expected, over every file of a pack
-├── DiskUsage.swift                # bytes the package keeps on disk
-├── OnlineSources.swift            # the online tile providers from sources.json, per layer, in priority order
-├── Logging.swift                  # the module's os.Logger
-├── Catalog/
-│   ├── Catalog.swift              # what the latest release offers, filtered to the app's layers, against what
-│   │                              #   is installed
-│   ├── CatalogBuilder.swift       # derives the catalog from the manifest, the layers and the installed packs
-│   ├── PackSummary.swift          # one region or base pack as the catalog shows it
-│   ├── PackStatus.swift           # an installed pack against the latest release: current, update, unreadable
-│   ├── LayerAvailability.swift    # what the latest release offers for one layer of one pack
-│   ├── Attribution.swift          # a credit the data requires, from the manifest
-│   └── BoundingBox.swift          # a WGS 84 box, longitude first as in the data files
+├── Logging.swift                  # the module's os.Logger, and the signposts of an install's verify and move
+├── Duration+Seconds.swift         # a Duration as a TimeInterval, for the cache-age checks
+├── DecodingError+FieldDescription.swift # a decoding failure as its field path and reason, never the content
+├── Catalog/CatalogBuilder.swift   # derives the catalog from the manifest, the layers and the installed packs
 ├── Install/
 │   ├── Installer.swift            # one pack: download every file (two at once), verify size and SHA-256, move
 │   │                              #   into place, write pack.json last, sweep what the record no longer names
@@ -418,6 +405,27 @@ MaqsCore/
 │   ├── PackStore.swift            # the storage root: out of backups, pack.json, atomic moves
 │   ├── PackRecord.swift           # one installed file as pack.json records it, by relative path
 │   └── CachedDocument.swift       # a fetched document and its metadata, written atomically
+├── Public/                        # the types the API takes and returns
+│   ├── MaqsConfiguration.swift    # what the app says once: layers, user agent, storage, background session,
+│   │                              #   online tiles on or off
+│   ├── MaqsError.swift            # every error MaqsCore throws, by subsystem, with recovery text
+│   ├── RefreshPolicy.swift        # when a cached manifest or sources.json is good enough
+│   ├── Layer.swift                # a data layer of a region pack, as the manifest names it
+│   ├── PackID.swift               # a region or a base pack
+│   ├── PackState.swift            # where a pack is in its install lifecycle
+│   ├── DownloadProgress.swift     # bytes received and expected, over every file of a pack
+│   ├── DiskUsage.swift            # bytes the package keeps on disk
+│   ├── InstalledPack.swift        # an installed pack's files per layer, downloaded or bundled by the app
+│   ├── InstalledFile.swift        # one file of an installed pack, for MaqsTerrain and MaqsData to open
+│   ├── OnlineSources.swift        # the online tile providers from sources.json, per layer, in priority order
+│   ├── TileSource.swift           # one provider entry of sources.json, verbatim
+│   ├── Catalog.swift              # what the latest release offers, filtered to the app's layers, against what
+│   │                              #   is installed
+│   ├── PackSummary.swift          # one region or base pack as the catalog shows it
+│   ├── PackStatus.swift           # an installed pack against the latest release: current, update, unreadable
+│   ├── LayerAvailability.swift    # what the latest release offers for one layer of one pack
+│   ├── Attribution.swift          # a credit the data requires, from the manifest
+│   └── BoundingBox.swift          # a WGS 84 box, longitude first as in the data files
 └── Resources/sources.json         # the bundled fallback: a byte copy of config/sources.json, checked by CI
 ```
 

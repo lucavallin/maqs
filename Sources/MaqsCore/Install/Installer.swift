@@ -100,17 +100,27 @@ struct Installer: Sendable {
         progress(DownloadProgress(bytesReceived: received.withLock { $0.values.reduce(0, +) }, totalBytes: total))
 
         onVerifying()
-        for job in plan.jobs {
-            if Task.isCancelled { throw DownloadError.cancelled }
-            try verify(job)
+        try signposter.withIntervalSignpost(
+            "verify", id: signposter.makeSignpostID(),
+            "\(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes"
+        ) {
+            for job in plan.jobs {
+                if Task.isCancelled { throw DownloadError.cancelled }
+                try verify(job)
+            }
         }
         do {
-            for job in plan.jobs {
-                try store.moveIntoPlace(from: store.layout.downloadURL(fileName: job.key),
-                                        to: store.layout.fileURL(plan.id, layer: job.layer, sha256: job.entry.sha256,
-                                                                 fileName: job.entry.file))
+            try signposter.withIntervalSignpost(
+                "move", id: signposter.makeSignpostID(),
+                "\(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes"
+            ) {
+                for job in plan.jobs {
+                    try store.moveIntoPlace(from: store.layout.downloadURL(fileName: job.key),
+                                            to: store.layout.fileURL(plan.id, layer: job.layer, sha256: job.entry.sha256,
+                                                                     fileName: job.entry.file))
+                }
+                try store.write(plan.record)
             }
-            try store.write(plan.record)
         } catch {
             // The record is unchanged and names none of the files moved so far; the sweep removes them, and the
             // whole directory when this was the first install.
@@ -118,7 +128,7 @@ struct Installer: Sendable {
             throw error
         }
         store.sweep(plan.id)
-        logger.info("installed \(plan.id.directoryName, privacy: .public): \(plan.jobs.count) files, \(total) bytes")
+        logger.info("installed \(plan.id.directoryName, privacy: .public): \(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes")
     }
 
     /// Reuses a completed file in `downloads/` when its size and hash match; otherwise downloads it, resuming when
@@ -194,7 +204,7 @@ struct Installer: Sendable {
         case .cancelled:
             return .cancelled
         case .http(let status):
-            logger.error("download of \(file, privacy: .public) failed: HTTP \(status)")
+            logger.error("download of \(file, privacy: .public) failed: HTTP \(status, privacy: .public)")
             return .network(statusCode: status == 0 ? nil : status)
         case .transport, .fileMove:
             logger.error("download of \(file, privacy: .public) failed")

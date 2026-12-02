@@ -227,8 +227,16 @@ struct PackStore: Sendable {
         }
     }
 
+    /// The entries of `packs/` named like a pack directory, with their ids. An unreadable `packs/` is logged and reads
+    /// as empty: nothing is installed and the sweep deletes nothing.
     private func packDirectories() -> [(PackID, String)] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: layout.packsDirectory.path(percentEncoded: false))) ?? []
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: layout.packsDirectory.path(percentEncoded: false))
+        } catch {
+            logger.error("packs folder unreadable")
+            return []
+        }
         return names.compactMap { name in
             if name.hasPrefix("region-") { return (.region(String(name.dropFirst("region-".count))), name) }
             if name.hasPrefix("base-") { return (.base(String(name.dropFirst("base-".count))), name) }

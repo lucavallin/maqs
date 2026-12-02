@@ -403,7 +403,8 @@ public actor Maqs {
             if cancelled {
                 logger.info("install of \(pack.directoryName, privacy: .public) cancelled")
             } else {
-                logger.error("install of \(pack.directoryName, privacy: .public) failed")
+                // The case names the cause; its payloads are file and folder names, statuses, layers and pack ids.
+                logger.error("install of \(pack.directoryName, privacy: .public) failed: \(String(describing: failure), privacy: .public)")
             }
             throw failure
         }
@@ -523,7 +524,7 @@ public actor Maqs {
                 logger.error("could not delete the stale download \(name, privacy: .public)")
             }
         }
-        if deleted > 0 { logger.info("deleted \(deleted) stale downloads") }
+        if deleted > 0 { logger.info("deleted \(deleted, privacy: .public) stale downloads") }
     }
 
     /// Deletes the downloads, and their resume data, that an install of `pack` uses under the current manifest, except
@@ -602,32 +603,5 @@ public actor Maqs {
     private static func copy(_ configuration: URLSessionConfiguration) -> URLSessionConfiguration {
         // `copy()` of a URLSessionConfiguration always returns one; the fallback exists only to satisfy the cast.
         configuration.copy() as? URLSessionConfiguration ?? .default
-    }
-}
-
-extension Maqs {
-    /// Decides which progress values reach ``MaqsState``: never one smaller than already seen (concurrent downloads
-    /// report slightly out of order), and at most one per 256 KiB and per 100 ms, except a value that reaches the total.
-    struct ProgressThrottle {
-        static let step: Int64 = 262_144
-        static let interval: Duration = .milliseconds(100)
-        private var highest: Int64 = 0
-        private var publishedBytes: Int64 = 0
-        private var publishedAt: ContinuousClock.Instant?
-
-        /// `progress` when it should be published, `nil` when it should be dropped. `now` is a parameter so tests
-        /// can pass their own instants.
-        mutating func accept(_ progress: DownloadProgress, at now: ContinuousClock.Instant) -> DownloadProgress? {
-            guard progress.bytesReceived > highest else { return nil }
-            highest = progress.bytesReceived
-            let complete = progress.bytesReceived >= progress.totalBytes
-            if !complete {
-                guard progress.bytesReceived - publishedBytes >= Self.step else { return nil }
-                if let publishedAt, publishedAt.duration(to: now) < Self.interval { return nil }
-            }
-            publishedBytes = progress.bytesReceived
-            publishedAt = now
-            return progress
-        }
     }
 }

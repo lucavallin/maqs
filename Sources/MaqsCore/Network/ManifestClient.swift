@@ -36,7 +36,9 @@ struct ManifestClient: Sendable {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
-            logger.error("manifest fetch failed: transport error")
+            // The domain and code only: the error's description can carry the URL.
+            let nsError = error as NSError
+            logger.error("manifest fetch failed: transport error \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             throw ManifestError.network(statusCode: nil)
         }
         switch response {
@@ -52,7 +54,7 @@ struct ManifestClient: Sendable {
             logger.error("manifest fetch failed: HTTP 429")
             throw ManifestError.rateLimited
         case .status(let code):
-            logger.error("manifest fetch failed: HTTP \(code)")
+            logger.error("manifest fetch failed: HTTP \(code, privacy: .public)")
             throw ManifestError.network(statusCode: code)
         case .ok(let data, let newETag):
             let manifest: Manifest
@@ -64,7 +66,7 @@ struct ManifestClient: Sendable {
                 throw error
             }
             try cache.write(data: data, meta: .init(etag: newETag, fetchedAt: started))
-            logger.info("manifest fetched: \(manifest.release, privacy: .public), \(data.count) bytes")
+            logger.info("manifest fetched: \(manifest.release, privacy: .public), \(data.count, privacy: .public) bytes")
             return (manifest, started)
         }
     }
@@ -74,12 +76,5 @@ struct ManifestClient: Sendable {
         guard let stored = cache.read(),
               let manifest = try? Manifest.decode(stored.data, manifestHost: host) else { return nil }
         return ((manifest, stored.meta.fetchedAt), stored.meta.etag)
-    }
-}
-
-extension Duration {
-    var seconds: TimeInterval {
-        let (s, attos) = components
-        return TimeInterval(s) + TimeInterval(attos) / 1e18
     }
 }

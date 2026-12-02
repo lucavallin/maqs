@@ -49,7 +49,9 @@ struct SourcesClient: Sendable {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
-            logger.error("sources.json fetch failed: transport error")
+            // The domain and code only: the error's description can carry the URL.
+            let nsError = error as NSError
+            logger.error("sources.json fetch failed: transport error \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             throw SourcesError.network(statusCode: nil)
         }
         switch response {
@@ -62,7 +64,7 @@ struct SourcesClient: Sendable {
             logger.info("sources.json unchanged")
             return cached.sources
         case .status(let code):
-            logger.error("sources.json fetch failed: HTTP \(code)")
+            logger.error("sources.json fetch failed: HTTP \(code, privacy: .public)")
             throw SourcesError.network(statusCode: code)
         case .ok(let data, let etag):
             let sources: OnlineSources
@@ -74,7 +76,7 @@ struct SourcesClient: Sendable {
                 throw error
             }
             try cache.write(data: data, meta: .init(etag: etag, fetchedAt: started))
-            logger.info("sources.json fetched, \(data.count) bytes")
+            logger.info("sources.json fetched, \(data.count, privacy: .public) bytes")
             return sources
         }
     }
