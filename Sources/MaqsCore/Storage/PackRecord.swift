@@ -10,7 +10,8 @@ struct RecordFile: Codable, Sendable, Equatable {
     let dataDate: Date
 }
 
-/// `pack.json`: what is installed for one pack. Readers trust only files this names.
+/// `pack.json`: what is installed for one pack. Readers trust only files this names, and only in layers whose files
+/// are all on disk at their recorded size (`PackStore.presentLayers(of:)`).
 struct PackRecord: Codable, Sendable, Equatable {
     let id: PackID
     var release: String
@@ -33,7 +34,8 @@ public struct InstalledFile: Sendable, Equatable {
     public let dataDate: Date?
 }
 
-/// An installed pack: the files per layer, as recorded in `pack.json` or registered by the app.
+/// An installed pack: the files per layer, as recorded in `pack.json` and found on disk at their recorded size, or as
+/// registered by the app.
 public struct InstalledPack: Sendable, Equatable {
     /// The pack this record belongs to.
     public let id: PackID

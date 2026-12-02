@@ -83,7 +83,7 @@ public actor Maqs {
                                               layout: store.layout)
         // The only all-packs sweep: nothing installs yet, so it cannot race an install.
         store.sweep()
-        let installed = store.records().mapValues { store.installedPack(from: $0) }
+        let installed = store.records().compactMapValues { store.installedPack(from: $0) }
         let cached = manifestClient.cached()
         let state = MaqsState()
         state.packs = installed.mapValues { .installed($0) }
@@ -256,6 +256,10 @@ public actor Maqs {
     /// The installed files of a pack, or `nil` when it is not installed, its record is unreadable, or its id is not
     /// valid.
     ///
+    /// Only files on disk at the size their record gives are returned: a layer with a missing or wrong-size file, as a
+    /// device restore can leave, is left out, and with no layer left the pack is not installed. ``install(_:)``
+    /// downloads such a layer again.
+    ///
     /// An update removes the files it replaces: read this again after ``install(_:)`` returns rather than keeping
     /// URLs from an earlier result that were not opened yet.
     public func installedPack(_ pack: PackID) -> InstalledPack? {
@@ -272,7 +276,7 @@ public actor Maqs {
 
     /// Bytes on disk: installed files per downloaded pack, and pending downloads with their resume data.
     public func diskUsage() -> DiskUsage {
-        let byPack = store.records().mapValues { store.installedPack(from: $0).bytes }
+        let byPack = store.records().compactMapValues { store.installedPack(from: $0)?.bytes }
         let pending = (try? FileManager.default.contentsOfDirectory(at: store.layout.downloadsDirectory,
                                                                      includingPropertiesForKeys: [.fileSizeKey])) ?? []
         let pendingBytes = pending.reduce(Int64(0)) { sum, url in
@@ -350,7 +354,7 @@ public actor Maqs {
             let installed = bundled[pack] ?? store.installedPack(from: plan.record)
             let catalog = buildCatalog()
             await publish {
-                $0.packs[pack] = .installed(installed)
+                $0.packs[pack] = installed.map(PackState.installed) ?? .notInstalled
                 $0.catalog = catalog
             }
         } catch {
@@ -442,7 +446,8 @@ public actor Maqs {
         else { throw MaqsError.download(.notInCatalog(pack)) }
         let existing: PackRecord?
         do {
-            existing = try store.record(for: pack)
+            // The layers whose files are on disk, as readers see them, so a layer that lost a file is downloaded again.
+            existing = try store.record(for: pack).map(store.presentLayers(of:))
         } catch {
             // An unreadable record means a full install, which replaces it.
             logger.error("pack record unreadable, installing in full: \(pack.directoryName, privacy: .public)")
@@ -517,13 +522,14 @@ public actor Maqs {
         return keys
     }
 
-    /// What a pack is when nothing runs for it: installed when a record or a bundled file says so, else not installed.
+    /// What a pack is when nothing runs for it: installed when a bundled file, or a record with a layer whose files are
+    /// on disk, says so, else not installed.
     private func settledState(_ pack: PackID) -> PackState {
         installedPack(pack).map(PackState.installed) ?? .notInstalled
     }
 
     private func installedPacks() -> [PackID: InstalledPack] {
-        var result = store.records().mapValues { store.installedPack(from: $0) }
+        var result = store.records().compactMapValues { store.installedPack(from: $0) }
         for (id, pack) in bundled { result[id] = pack }
         return result
     }

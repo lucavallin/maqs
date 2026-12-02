@@ -423,6 +423,54 @@ import MaqsTestSupport
         #expect(again.state.catalog?.pack(test)?.status == .installed(release: "data-ci"))
     }
 
+    @Test("a restored pack.json whose layer lost a file reads that layer as missing, and install downloads it again")
+    func missingFileReinstalls() async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        try await maqs.install(test)
+        let installed = try #require(await maqs.installedPack(test))
+        let lost = try #require(installed.files[.trails]?.first { $0.role == nil })
+        try FileManager.default.removeItem(at: lost.url)
+
+        let again = try self.maqs()
+        guard case .installed(let pack)? = again.state.packs[test] else {
+            Issue.record("not restored: \(String(describing: again.state.packs[test]))")
+            return
+        }
+        #expect(pack.files[.trails] == nil)
+        #expect(pack.files[.places] == installed.files[.places])
+        #expect(await again.installedPack(test) == pack)
+        #expect(again.state.catalog?.pack(test)?.status == .partiallyInstalled(missing: [.trails]))
+        #expect(await again.diskUsage().bytesByPack[test] == pack.bytes)
+
+        let before = server.requests.count
+        try await again.install(test)
+        let trails = try entries(.trails)
+        #expect(server.requests.dropFirst(before).compactMap(\.url).sorted { $0.absoluteString < $1.absoluteString }
+            == trails.map(\.url).sorted { $0.absoluteString < $1.absoluteString })
+        let repaired = try #require(await again.installedPack(test))
+        #expect(repaired.files[.trails]?.count == 2)
+        #expect(repaired.files.values.flatMap { $0 }.allSatisfy { exists($0.url) })
+        #expect(again.state.catalog?.pack(test)?.status == .installed(release: "data-ci"))
+    }
+
+    @Test("a restored pack.json whose files are all gone reads as not installed")
+    func allFilesGone() async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        try await maqs.install(test)
+        for layer in [Layer.trails, .places] {
+            try FileManager.default.removeItem(at: tmp.url.appending(path: "packs/region-test/\(layer.rawValue)"))
+        }
+        #expect(exists(tmp.url.appending(path: "packs/region-test/pack.json")))
+
+        let again = try self.maqs()
+        #expect(again.state.packs[test] == nil)
+        #expect(await again.installedPack(test) == nil)
+        #expect(again.state.catalog?.pack(test)?.status == .notInstalled)
+        #expect(await again.diskUsage().bytesByPack[test] == nil)
+    }
+
     // MARK: Progress
 
     @Test("progress keeps the maximum, publishes at most every 256 KiB and every 100 ms, and always the final value")

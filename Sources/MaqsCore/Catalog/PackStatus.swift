@@ -10,6 +10,7 @@ public enum PackStatus: Sendable, Equatable {
     /// ``Maqs/install(_:)`` then throws ``DownloadError/layerUnreadable(_:)`` for that layer. Check
     /// ``PackSummary/layers`` for a ``LayerAvailability/unreadable(offeredVersions:)`` entry before offering it.
     case updateAvailable(release: String, bytes: Int64)
-    /// Installed, but configured layers the release offers are missing (the app's layer set grew).
+    /// Installed, but configured layers the release offers are missing (the app's layer set grew, or a layer's files
+    /// are no longer on disk).
     case partiallyInstalled(missing: Set<Layer>)
 }

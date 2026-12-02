@@ -64,6 +64,20 @@ struct Manifest: Decodable, Sendable, Equatable {
     /// Largest file a release may hold (1.9 GiB, the pipeline's asset limit).
     private static let maxBytes: Int64 = 2_040_109_465
 
+    /// The one implementation of the file-name rule; `PackStore` checks the names in `pack.json` with it too. A name is
+    /// one path component (`<id>.v<n>.<ext>`, at most 128 characters), so it never leaves its directory. `.resume` is
+    /// the suffix of the download session's resume files, so a file may not end in it (`DownloadSession.Request`).
+    static func isValidFileName(_ name: String) -> Bool {
+        name.count <= 128 && name.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*\.v[1-9][0-9]*\.[a-z0-9]+/) != nil
+            && !name.hasSuffix(".resume")
+    }
+
+    /// The one implementation of the digest rule, 64 lowercase hex digits; `PackStore` checks `pack.json` with it too.
+    /// A digest names a directory of installed files, so it is a path component as well.
+    static func isValidSHA256(_ digest: String) -> Bool {
+        digest.wholeMatch(of: /[0-9a-f]{64}/) != nil
+    }
+
     private func validate(manifestHost: String) throws {
         for (index, item) in attribution.enumerated() where item.url.scheme?.lowercased() != "https" {
             throw ManifestError.invalid("attribution.[\(index)].url: must be https")
@@ -80,8 +94,7 @@ struct Manifest: Decodable, Sendable, Equatable {
         for (index, region) in regions.enumerated() where !Self.isValidBBox(region.bbox) {
             throw ManifestError.invalid("regions.[\(index)].bbox: not a valid bounding box")
         }
-        // File names become paths in the shared downloads directory: same rules, and no name twice. `.resume` is the
-        // suffix of the download session's resume files, so a file may not end in it (`DownloadSession.Request`).
+        // File names become paths in the shared downloads directory (`isValidFileName(_:)`), and no name twice.
         var seenFiles = Set<String>()
         let host = manifestHost.lowercased()
         let groups = regions.enumerated().map { ("regions.[\($0.offset)]", $0.element.layers) }
@@ -90,17 +103,16 @@ struct Manifest: Decodable, Sendable, Equatable {
             for key in layers.keys.sorted() {
                 for (index, entry) in (layers[key] ?? []).enumerated() {
                     let path = "\(groupPath).layers.\(key).[\(index)]"
-                    guard entry.file.count <= 128,
-                          entry.file.wholeMatch(of: /[a-z0-9]+(-[a-z0-9]+)*\.v[1-9][0-9]*\.[a-z0-9]+/) != nil,
-                          !entry.file.hasSuffix(".resume")
-                    else { throw ManifestError.invalid("\(path).file: not a valid file name") }
+                    guard Self.isValidFileName(entry.file) else {
+                        throw ManifestError.invalid("\(path).file: not a valid file name")
+                    }
                     guard seenFiles.insert(entry.file).inserted else {
                         throw ManifestError.invalid("\(path).file: duplicate file name")
                     }
                     guard entry.layerSchemaVersion >= 1 else {
                         throw ManifestError.invalid("\(path).layer_schema_version: must be at least 1")
                     }
-                    guard entry.sha256.wholeMatch(of: /[0-9a-f]{64}/) != nil else {
+                    guard Self.isValidSHA256(entry.sha256) else {
                         throw ManifestError.invalid("\(path).sha256: not a lowercase hex SHA-256")
                     }
                     guard (1...Self.maxBytes).contains(entry.bytes) else {

@@ -40,13 +40,18 @@ struct PackStore: Sendable {
         return decoder
     }
 
-    /// `nil` when nothing is installed; `corruptRecord` when `pack.json` exists but cannot be read or names another pack.
+    /// `nil` when nothing is installed; `corruptRecord` when `pack.json` exists but cannot be read, names another pack,
+    /// or names a file or digest the manifest would refuse. Whether the files are on disk is not checked here: see
+    /// ``presentLayers(of:)``.
     func record(for id: PackID) throws -> PackRecord? {
         let url = layout.recordURL(id)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        // Names and digests become path components. The file may come from a device restore or have been changed
+        // outside the package, so they pass the manifest's rules again.
         guard let data = try? Data(contentsOf: url),
               let record = try? Self.makeDecoder().decode(PackRecord.self, from: data),
-              record.id == id
+              record.id == id,
+              record.files.values.joined().allSatisfy({ Manifest.isValidFileName($0.fileName) && Manifest.isValidSHA256($0.sha256) })
         else {
             throw StorageError.corruptRecord(id)
         }
@@ -121,9 +126,37 @@ struct PackStore: Sendable {
         }
     }
 
-    func installedPack(from record: PackRecord) -> InstalledPack {
+    /// The record without the layers whose files are not all on disk as regular files of their recorded size.
+    ///
+    /// Exclusion from backup is only a hint, so a device restore can bring back `pack.json` without its files, and
+    /// files can be deleted outside the package. Such a layer reads as not installed, and the next install downloads
+    /// it again. Only metadata is read, which works on a protected file before first unlock. Not used by the sweep,
+    /// which deletes every file the record does not name.
+    func presentLayers(of record: PackRecord) -> PackRecord {
+        var present = record
+        present.files = record.files.filter { layer, files in
+            let whole = files.allSatisfy { file in
+                let url = layout.fileURL(record.id, layer: layer, sha256: file.sha256, fileName: file.fileName)
+                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                      values.isRegularFile == true, let size = values.fileSize
+                else { return false }
+                return Int64(size) == file.bytes
+            }
+            if !whole {
+                logger.error("missing or wrong-size file: \(record.id.directoryName, privacy: .public) \(layer.rawValue, privacy: .public)")
+            }
+            return whole
+        }
+        return present
+    }
+
+    /// The installed pack readers get: the layers of ``presentLayers(of:)``, or `nil` when none is left, so the pack
+    /// reads as not installed.
+    func installedPack(from record: PackRecord) -> InstalledPack? {
+        let present = presentLayers(of: record)
+        guard !present.files.isEmpty else { return nil }
         var files: [Layer: [InstalledFile]] = [:]
-        for (layer, recorded) in record.files {
+        for (layer, recorded) in present.files {
             files[layer] = recorded.map {
                 InstalledFile(url: layout.fileURL(record.id, layer: layer, sha256: $0.sha256, fileName: $0.fileName), role: $0.role,
                               schemaVersion: $0.schemaVersion, sha256: $0.sha256, bytes: $0.bytes, dataDate: $0.dataDate)

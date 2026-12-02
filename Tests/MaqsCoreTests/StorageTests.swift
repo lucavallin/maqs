@@ -85,10 +85,10 @@ import MaqsTestSupport
         let tmp = try TemporaryDirectory()
         let store = try PackStore(root: tmp.url)
         let id = PackID.region("test")
-        try store.write(PackRecord(id: id, release: "data-ci", files: [.trails: [file("keep.sqlite")]]))
-        let keep = try place(store, id, name: "keep.sqlite")
+        try store.write(PackRecord(id: id, release: "data-ci", files: [.trails: [file("keep.v1.sqlite")]]))
+        let keep = try place(store, id, name: "keep.v1.sqlite")
         let orphan = try place(store, id, name: "orphan.sqlite")
-        let oldVersion = try place(store, id, name: "keep.sqlite", sha: "c")
+        let oldVersion = try place(store, id, name: "keep.v1.sqlite", sha: "c")
         let strayTemp = URL(filePath: store.layout.recordURL(id).path(percentEncoded: false) + ".tmp")
         try Data("{".utf8).write(to: strayTemp)
         let download = store.layout.downloadURL(fileName: "partial.bin")
@@ -148,6 +148,28 @@ import MaqsTestSupport
         #expect(throws: StorageError.corruptRecord(.region("b"))) { try store.record(for: .region("b")) }
     }
 
+    /// File names and digests a restored or altered `pack.json` might hold that the manifest would refuse: traversals
+    /// and separators first, then a name without a schema version, then digests that are not 64 lowercase hex digits.
+    static let hostileFiles: [(String, String)] = [
+        ("..", String(repeating: "a", count: 64)), ("../x", String(repeating: "a", count: 64)),
+        ("a/b", String(repeating: "a", count: 64)), (".", String(repeating: "a", count: 64)),
+        ("", String(repeating: "a", count: 64)), ("keep.sqlite", String(repeating: "a", count: 64)),
+        ("t.v1.sqlite", String(repeating: "z", count: 64)), ("t.v1.sqlite", String(repeating: "A", count: 64)),
+        ("t.v1.sqlite", String(repeating: "a", count: 63)), ("t.v1.sqlite", "../" + String(repeating: "a", count: 61)),
+    ]
+
+    @Test("a record naming a file or digest the manifest would refuse is corrupt", arguments: hostileFiles)
+    func hostileRecord(fileName: String, sha256: String) throws {
+        let tmp = try TemporaryDirectory()
+        let store = try PackStore(root: tmp.url)
+        let id = PackID.region("test")
+        let bad = RecordFile(fileName: fileName, role: nil, schemaVersion: 1, sha256: sha256, bytes: 3,
+                             dataDate: Date(timeIntervalSince1970: 0))
+        try store.write(PackRecord(id: id, release: "data-ci", files: [.trails: [file("t.v1.sqlite"), bad]]))
+        #expect(throws: StorageError.corruptRecord(id)) { try store.record(for: id) }
+        #expect(store.records().isEmpty)
+    }
+
     @Test("pack.json has a pinned shape")
     func goldenRecord() throws {
         let record = PackRecord(id: .region("test"), release: "data-ci", files: [.terrainHD: [file("t.v1.pmtiles")]])
@@ -161,11 +183,11 @@ import MaqsTestSupport
         let tmp = try TemporaryDirectory()
         let store = try PackStore(root: tmp.url.appending(path: "Application Support/Maqs", directoryHint: .isDirectory))
         let id = PackID.region("test")
-        let record = PackRecord(id: id, release: "data-ci", files: [.trails: [file("keep.sqlite")]])
+        let record = PackRecord(id: id, release: "data-ci", files: [.trails: [file("keep.v1.sqlite")]])
         try store.write(record)
         #expect(try store.record(for: id) == record)
         #expect(store.records() == [id: record])
-        let keep = try place(store, id, name: "keep.sqlite")
+        let keep = try place(store, id, name: "keep.v1.sqlite")
         let orphan = try place(store, id, name: "orphan.sqlite")
         store.sweep()
         #expect(FileManager.default.fileExists(atPath: keep.path(percentEncoded: false)))
@@ -268,13 +290,43 @@ import MaqsTestSupport
         let tmp = try TemporaryDirectory()
         let store = try PackStore(root: tmp.url)
         let record = PackRecord(id: .region("test"), release: "data-ci", files: [.places: [file("test-places.v1.sqlite"), RecordFile(fileName: "test-places.v1.pmtiles", role: "overlay", schemaVersion: 1, sha256: String(repeating: "b", count: 64), bytes: 5, dataDate: Date(timeIntervalSince1970: 0))]])
-        let pack = store.installedPack(from: record)
+        // On disk at their recorded sizes, 3 and 5 bytes: only such files make a pack installed.
+        _ = try place(store, .region("test"), layer: .places, name: "test-places.v1.sqlite", contents: "abc")
+        _ = try place(store, .region("test"), layer: .places, name: "test-places.v1.pmtiles", sha: "b", contents: "abcde")
+        let pack = try #require(store.installedPack(from: record))
         #expect(pack.id == .region("test"))
         #expect(pack.bundled == false)
         #expect(pack.bytes == 8)
         let overlay = try #require(pack.files[.places]?.first { $0.role == "overlay" })
         #expect(overlay.url == store.layout.fileURL(.region("test"), layer: .places, sha256: String(repeating: "b", count: 64), fileName: "test-places.v1.pmtiles"))
         #expect(overlay.sha256 == String(repeating: "b", count: 64))
+    }
+
+    @Test("a layer with a missing file or a file of another size is left out, and with no layer left nothing is installed")
+    func presentLayers() throws {
+        let tmp = try TemporaryDirectory()
+        let store = try PackStore(root: tmp.url)
+        let id = PackID.region("test")
+        let record = PackRecord(id: id, release: "data-ci", files: [
+            .places: [file("test-places.v1.sqlite")],
+            .trails: [file("test-trails.v1.sqlite"), file("test-trails.v1.pmtiles", sha: "b")],
+            .curvature: [file("test-curvature.v1.sqlite")],
+        ])
+        try store.write(record)
+        _ = try place(store, id, layer: .places, name: "test-places.v1.sqlite", contents: "abc")
+        // Trails: the main file is there, the overlay is not.
+        _ = try place(store, id, layer: .trails, name: "test-trails.v1.sqlite", contents: "abc")
+        // Curvature: one byte short of the recorded 3.
+        _ = try place(store, id, layer: .curvature, name: "test-curvature.v1.sqlite", contents: "ab")
+
+        #expect(Set(store.presentLayers(of: record).files.keys) == [.places])
+        let pack = try #require(store.installedPack(from: record))
+        #expect(Set(pack.files.keys) == [.places])
+        // The record itself is untouched, so the sweep keeps every file it names.
+        #expect(try store.record(for: id) == record)
+
+        try FileManager.default.removeItem(at: store.layout.layerDirectory(id, layer: .places))
+        #expect(store.installedPack(from: record) == nil)
     }
 
     @Test("a cached document stores data and meta and reads nil when either is missing")
