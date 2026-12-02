@@ -44,11 +44,17 @@ enum Gzip {
             }
         }
         if let failure { throw failure }
-        // Compression does not report where the DEFLATE stream ended, so the trailer is the first place after the
-        // header that holds this output's CRC-32 and length. Both must match, so a damaged stream or trailer is
-        // rejected, and bytes after the member are ignored.
+        // Compression does not report where the DEFLATE stream ended, so any 8 bytes after the header that hold this
+        // output's CRC-32 and length are taken as the trailer. Both must match, so a damaged stream or trailer is
+        // rejected, and bytes after the member are ignored. A member normally ends with its trailer, so the last 8
+        // bytes are checked first; the scan forward from the header, one byte at a time, runs only when they do not
+        // match (bytes after the member, or a damaged member).
         let expectedCRC = CRC32.checksum(output)
         let expectedLength = UInt32(truncatingIfNeeded: output.count)
+        if bytes.count - bodyStart >= 8, littleEndian32(bytes, at: bytes.count - 8) == expectedCRC,
+           littleEndian32(bytes, at: bytes.count - 4) == expectedLength {
+            return output
+        }
         var position = bodyStart
         while position + 8 <= bytes.count {
             if littleEndian32(bytes, at: position) == expectedCRC, littleEndian32(bytes, at: position + 4) == expectedLength {

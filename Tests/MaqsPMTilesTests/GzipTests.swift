@@ -161,6 +161,18 @@ import Testing
         }
     }
 
+    /// The trailer lies after the header, so a check of the member's last 8 bytes must not reach back into it.
+    @Test func rejectsATrailerThatReachesIntoTheHeader() {
+        // A 2-byte extra field holding the low half of the output's CRC-32 (0x2B933D30), then six bytes: the
+        // fixed-Huffman stream of 0x1E 0x72 (93 2B 02 00) and two zeros. The last 8 bytes spell that CRC and the
+        // length 2, but only 6 bytes follow the header, so there is no trailer.
+        let member = Data([0x1F, 0x8B, 0x08, 0x04, 0, 0, 0, 0, 0, 0xFF, 0x02, 0x00, 0x30, 0x3D,
+                           0x93, 0x2B, 0x02, 0x00, 0x00, 0x00])
+        #expect(throws: PMTilesReadError.corruptCompressedData("gzip trailer is missing or does not match the data")) {
+            try Gzip.inflate(member, limit: 1 << 20)
+        }
+    }
+
     @Test func stopsAtTheLimit() {
         let bomb = GzipMember.make(Data(count: 1 << 20))
         #expect(throws: PMTilesReadError.sectionTooLarge) { try Gzip.inflate(bomb, limit: 1000) }
