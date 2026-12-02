@@ -104,7 +104,7 @@ def _join(values: Iterable[object]) -> str:
     return ",".join(str(v) for v in values)
 
 
-def regions_json(cfg: Config) -> dict:
+def _regions_json(cfg: Config) -> dict:
     """The machine-readable region list the release workflow builds its matrix from."""
     return {
         "regions": [
@@ -131,7 +131,7 @@ def regions(ctx: click.Context, as_json: bool) -> None:
     """List configured regions, their OSM extracts, and the base packs."""
     cfg = _load(_config_path(ctx))
     if as_json:
-        click.echo(json.dumps(regions_json(cfg), ensure_ascii=False))
+        click.echo(json.dumps(_regions_json(cfg), ensure_ascii=False))
         return
     for r in cfg.regions:
         extract = r.osm.get("geofabrik", "-") if r.osm else "-"

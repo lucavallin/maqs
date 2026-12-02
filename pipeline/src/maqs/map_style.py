@@ -188,6 +188,7 @@ def _landcover_twin(layer: dict[str, Any]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Write the light and dark default styles from the extracted VersaTiles styles; returns 0."""
     parser = argparse.ArgumentParser(description="Write the default light and dark map styles.")
     parser.add_argument("styles_dir", type=Path, help="the extracted VersaTiles styles.tar.gz")
     parser.add_argument("out_dir", type=Path)

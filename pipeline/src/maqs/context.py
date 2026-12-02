@@ -33,10 +33,12 @@ class BuildContext:
 
     @property
     def label(self) -> str:
+        """The target's name: the region's id, or `base` for the base-pack target."""
         return BASE_TARGET if self.region is None else self.region.id
 
     @property
     def out_dir(self) -> Path:
+        """Where the target's outputs and build report go: `<dist>/<label>`."""
         return self.dist / self.label
 
     def require_region(self) -> Region:

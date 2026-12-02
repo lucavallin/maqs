@@ -26,6 +26,7 @@ def _encode_value(value: int) -> str:
 
 
 def encode_polyline(coords: Sequence[Coord], precision: int = 6) -> str:
+    """The encoded polyline, latitude first in each pair, at `precision` decimals (6: ADR 0010)."""
     factor = 10**precision
     out: list[str] = []
     last_lat = last_lon = 0
@@ -38,6 +39,7 @@ def encode_polyline(coords: Sequence[Coord], precision: int = 6) -> str:
 
 
 def decode_polyline(text: str, precision: int = 6) -> list[Coord]:
+    """The (lon, lat) points of an encoded polyline; ValueError when it is truncated."""
     factor = 10**precision
     coords: list[Coord] = []
     index = lat = lon = 0
@@ -62,6 +64,7 @@ def decode_polyline(text: str, precision: int = 6) -> list[Coord]:
 
 
 def haversine_m(a: Coord, b: Coord) -> float:
+    """Great-circle metres between two points on a sphere of the Earth's mean radius."""
     lon1, lat1 = map(math.radians, a)
     lon2, lat2 = map(math.radians, b)
     dlat, dlon = lat2 - lat1, lon2 - lon1
@@ -70,6 +73,7 @@ def haversine_m(a: Coord, b: Coord) -> float:
 
 
 def cumulative_m(coords: Sequence[Coord]) -> list[float]:
+    """Haversine metres along the line to each vertex, starting at 0.0."""
     out = [0.0]
     for p, q in zip(coords, coords[1:], strict=False):
         out.append(out[-1] + haversine_m(p, q))
@@ -77,10 +81,12 @@ def cumulative_m(coords: Sequence[Coord]) -> list[float]:
 
 
 def line_length_m(coords: Sequence[Coord]) -> float:
+    """The line's haversine length in metres; 0.0 for no points."""
     return cumulative_m(coords)[-1] if coords else 0.0
 
 
 def bbox_of(coords: Iterable[Coord]) -> tuple[float, float, float, float]:
+    """(lon_min, lat_min, lon_max, lat_max) of the points; ValueError for none."""
     lons, lats = zip(*coords, strict=True)
     return (min(lons), min(lats), max(lons), max(lats))
 

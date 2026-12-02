@@ -28,7 +28,7 @@ TRAILS_MAX_ZOOM = 14
 TRAILS_COLUMNS = 31
 
 
-def trail_row(record: TrailRecord, trail_id: int, winner_id: int | None) -> tuple:
+def _trail_row(record: TrailRecord, trail_id: int, winner_id: int | None) -> tuple:
     bbox = record.bbox or (None, None, None, None)
     return (
         trail_id,
@@ -62,7 +62,7 @@ def trail_row(record: TrailRecord, trail_id: int, winner_id: int | None) -> tupl
     )
 
 
-def trail_feature(record: TrailRecord, trail_id: int) -> dict:
+def _trail_feature(record: TrailRecord, trail_id: int) -> dict:
     legs = [[list(c) for c in leg] for leg in record.legs]
     if len(legs) == 1:
         geometry = {"type": "LineString", "coordinates": legs[0]}
@@ -114,16 +114,20 @@ def _open_sampler(terrain: Path, label: str, anomalies: list[Anomaly]) -> Terrai
 
 
 class TrailsStep:
+    """The trails layer: merged trails with ascent and descent, as a SQLite index and an overlay."""
+
     name = "trails"
     layer = "trails"
 
     def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The SQLite index, then the vector overlay."""
         return [
             ctx.out_dir / output_name(ctx.label, "trails", "sqlite"),
             ctx.out_dir / output_name(ctx.label, "trails", "pmtiles"),
         ]
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation:
+        """The trails tables within `expect.trails`, or z6-14 MVT for the overlay."""
         region = ctx.require_region()
         if output.suffix == ".sqlite":
             ranges = {"trails": region.expect["trails"]} if "trails" in region.expect else {}
@@ -133,6 +137,11 @@ class TrailsStep:
         return Expectation(TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, frozenset({"mvt"}))
 
     def build(self, ctx: BuildContext) -> StepOutcome:
+        """Merge the configured sources' trails, add ascent and descent, and write both outputs.
+
+        Missing or unreadable terrain leaves ascent and descent null with an anomaly; it never fails
+        the step. The overlay draws only primaries with geometry.
+        """
         region = ctx.require_region()
         anomalies: list[Anomaly] = []
         hiking = extract.region_hiking_pbf(ctx)
@@ -166,7 +175,7 @@ class TrailsStep:
             for index, record in enumerate(records):
                 trail_id = index + 1
                 winner = record.secondary_of + 1 if record.secondary_of is not None else None
-                row = trail_row(record, trail_id, winner)
+                row = _trail_row(record, trail_id, winner)
                 conn.execute(f"INSERT INTO trails VALUES ({placeholders})", row)
                 if record.bbox:
                     lon_min, lat_min, lon_max, lat_max = record.bbox
@@ -176,6 +185,6 @@ class TrailsStep:
                     )
 
         write_sqlite(sqlite_path, "trails", meta, fill)
-        features = (trail_feature(r, i) for i, r in primaries if r.legs)
+        features = (_trail_feature(r, i) for i, r in primaries if r.legs)
         argv = build_overlay(features, overlay_path, "trails", TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM)
         return StepOutcome(argv, anomalies)

@@ -26,6 +26,11 @@ class ValidationError(ValueError):
 
 @dataclass(frozen=True)
 class Expectation:
+    """What a PMTiles output must be: this zoom range, one of these tile types, under `size_cap`.
+
+    Every archive must also be clustered, address at least one tile and use gzip or no compression.
+    """
+
     min_zoom: int
     max_zoom: int
     tile_types: frozenset[str]
@@ -36,6 +41,12 @@ class Expectation:
 
 @dataclass(frozen=True)
 class SqliteExpectation:
+    """What a layer database must hold: these tables, a matching metadata row and rows in range.
+
+    The metadata row names this layer, this region and the layer's schema version; the file must
+    stay under `size_cap` bytes.
+    """
+
     layer: str
     region: str
     tables: frozenset[str]
@@ -46,6 +57,12 @@ class SqliteExpectation:
 
 @dataclass(frozen=True)
 class OutputInfo:
+    """A validated output as build-report.json lists it.
+
+    The tile fields are None for a SQLite file and `rows` is None for a PMTiles one; `run_step`
+    fills in `layer`, `layer_schema_version` and `data_date`.
+    """
+
     file: str
     bytes: int
     sha256: str
@@ -65,6 +82,7 @@ class OutputInfo:
 
 
 def sha256(path: Path) -> str:
+    """The file's SHA-256 as lowercase hex, read in 1 MiB chunks."""
     digest = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -72,7 +90,7 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
+def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
     failures: list[str] = []
     size = path.stat().st_size
     if size >= expect.size_cap:
@@ -131,7 +149,7 @@ def _header_failures(header: Header, expect: Expectation) -> list[str]:
     return failures
 
 
-def validate_sqlite(path: Path, expect: SqliteExpectation) -> OutputInfo:
+def _validate_sqlite(path: Path, expect: SqliteExpectation) -> OutputInfo:
     failures: list[str] = []
     size = path.stat().st_size
     if size >= expect.size_cap:
@@ -216,6 +234,14 @@ def _count_rows(
 
 
 def validate_output(path: Path, expect: Expectation | SqliteExpectation) -> OutputInfo:
+    """Check one output against its expectation; returns its report entry or raises ValidationError.
+
+    A PMTiles file needs a size under the cap, a readable header and metadata, the expected zooms
+    and tile type, gzip or no compression, clustered tiles and at least one tile. A SQLite file
+    needs a size under the cap, a passing `integrity_check`, the expected tables, one metadata row
+    with this layer, region and schema version, and row counts in range; a table left empty,
+    where its range allows that, only logs a warning.
+    """
     if isinstance(expect, SqliteExpectation):
-        return validate_sqlite(path, expect)
-    return validate_pmtiles(path, expect)
+        return _validate_sqlite(path, expect)
+    return _validate_pmtiles(path, expect)

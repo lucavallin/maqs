@@ -23,6 +23,7 @@ class FetchError(OSError):
 
 
 def md5_of(path: Path) -> str:
+    """The file's MD5 as lowercase hex, read in 1 MiB chunks."""
     digest = hashlib.md5()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -31,6 +32,7 @@ def md5_of(path: Path) -> str:
 
 
 def parse_md5_sidecar(text: str) -> str:
+    """The lowercased digest that starts an `.md5` sidecar; FetchError when there is none."""
     match = _MD5_RE.match(text.strip())
     if not match:
         raise FetchError(f"malformed md5 sidecar: {text.strip()[:60]!r}")

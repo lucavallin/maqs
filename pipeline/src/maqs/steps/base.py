@@ -47,23 +47,41 @@ class Anomaly:
 
 @dataclass
 class StepOutcome:
+    """What a build returns besides its files: the command it ran and the anomalies it found."""
+
     command: list[str] = field(default_factory=list)
     anomalies: list[Anomaly] = field(default_factory=list)
 
 
 class Step(Protocol):
+    """One build step, run by `run_step`; `name` labels it in the report, `layer` tags its outputs.
+
+    `run_step` calls `build` unless every output exists and the run has no --force, then validates
+    each output against its `expectation`. `build` raises ToolError, ToolMissing, StepError, OSError
+    or a SQLite I/O error for an expected failure, which fails the step but not the run, and
+    returns data problems as anomalies instead of raising.
+    """
+
     name: str
     layer: str
 
-    def outputs(self, ctx: BuildContext) -> list[Path]: ...
+    def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The files the step writes under `ctx.out_dir`."""
 
-    def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation: ...
+    def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation:
+        """What `output` must pass: an Expectation for PMTiles, a SqliteExpectation for SQLite."""
 
-    def build(self, ctx: BuildContext) -> StepOutcome: ...
+    def build(self, ctx: BuildContext) -> StepOutcome:
+        """Write every output, or raise one of the expected failures."""
 
 
 @dataclass
 class StepResult:
+    """One step's entry in build-report.json: status, time, command, validated outputs and error.
+
+    `anomalies` is capped at MAX_REPORTED_ANOMALIES; `anomaly_count` and `anomaly_kinds` stay exact.
+    """
+
     name: str
     status: Literal["built", "skipped", "failed"]
     seconds: float

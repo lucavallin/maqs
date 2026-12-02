@@ -26,10 +26,12 @@ GEOFABRIK_BASE = "https://download.geofabrik.de"
 
 
 def extract_name(extract: str) -> str:
+    """A Geofabrik extract id as a file-name stem: outer slashes dropped, inner ones made dashes."""
     return extract.strip("/").replace("/", "-")
 
 
 def region_extract_id(ctx: BuildContext) -> str:
+    """The region's `osm.geofabrik` extract id; FetchError when it has none."""
     region = ctx.require_region()
     extract = (region.osm or {}).get("geofabrik")
     if not isinstance(extract, str) or not extract:
@@ -65,6 +67,7 @@ def fetch_extract(cache: Path, extract: str) -> Path:
 
 
 def geofabrik_pbf(ctx: BuildContext) -> Path:
+    """The region's Geofabrik extract in the cache, downloaded and MD5-checked on first use."""
     return fetch_extract(ctx.cache, region_extract_id(ctx))
 
 
@@ -92,10 +95,12 @@ def _run_into(argv: Sequence[str], dst: Path) -> list[str]:
 
 
 def tags_filter(src: Path, dst: Path, expressions: Sequence[str]) -> list[str]:
+    """`osmium tags-filter` of `src` into `dst`, never half-written; returns the command run."""
     return _run_into([_osmium(), "tags-filter", str(src), *expressions], dst)
 
 
 def hiking_pbf(ctx: BuildContext) -> Path:
+    """The uncut extract's `route=hiking` relations with their members, cached beside it."""
     src = geofabrik_pbf(ctx)
     dst = src.with_name(src.name.replace("-latest.osm.pbf", "-hiking.osm.pbf"))
     if dst.exists() and not ctx.force:
@@ -136,6 +141,7 @@ def write_poly(features: Iterable[dict[str, Any]], path: Path, name: str) -> int
 
 
 def clip_poly(ctx: BuildContext) -> Path | None:
+    """The `.poly` clip from the region's `clip.admin` relations, cached; None without one."""
     region = ctx.require_region()
     admin = (region.clip or {}).get("admin")
     if not admin:
@@ -202,6 +208,10 @@ def _cut(ctx: BuildContext, src: Path, dst: Path, strategy: Sequence[str]) -> No
 
 
 def region_pbf(ctx: BuildContext) -> Path:
+    """The extract cut to the region's clip, else its box, with complete ways.
+
+    Cached as `<cache>/<region>/region.osm.pbf`; --force rebuilds it.
+    """
     dst = ctx.cache / ctx.require_region().id / "region.osm.pbf"
     if dst.exists() and not ctx.force:
         return dst
@@ -210,6 +220,10 @@ def region_pbf(ctx: BuildContext) -> Path:
 
 
 def region_hiking_pbf(ctx: BuildContext) -> Path:
+    """The region's hiking relations, cut with osmium's smart strategy; cached as hiking.osm.pbf.
+
+    A relation that crosses the region's border keeps all its member ways.
+    """
     dst = ctx.cache / ctx.require_region().id / "hiking.osm.pbf"
     if dst.exists() and not ctx.force:
         return dst
@@ -261,6 +275,7 @@ def places_pbf(ctx: BuildContext, expressions: Sequence[str]) -> Path:
 
 
 def osm_timestamp(pbf: Path) -> str | None:
+    """The file's `osmosis_replication_timestamp` header, as osmium prints it; None without one."""
     header = "header.option.osmosis_replication_timestamp"
     result = tools.run([_osmium(), "fileinfo", "-g", header, str(pbf)])
     value = (result.stdout or "").strip()

@@ -22,6 +22,8 @@ class ReleaseStateError(ValueError):
 
 @dataclass(frozen=True)
 class Asset:
+    """A file this release uploads: its dist label, file name, local path and size in bytes."""
+
     label: str
     file: str
     path: Path
@@ -29,6 +31,7 @@ class Asset:
 
 
 def carried_count(manifest: dict) -> int:
+    """How many entries come from earlier releases: those whose URL names another tag."""
     release = manifest["release"]
     return sum(1 for _, e in iter_entries(manifest) if url_tag(e["url"]) != release)
 
@@ -77,6 +80,11 @@ def local_assets(manifest: dict, dist: Path, previous: dict | None = None) -> li
 
 
 def release_notes(manifest: dict, carried: int) -> str:
+    """The release notes, in Markdown.
+
+    Each region's layers with their OSM timestamps, the base packs, the number of carried entries
+    and the attribution.
+    """
     month = manifest["release"].removeprefix("data-")
     lines = [f"# Map data {month}", "", f"Built {manifest['created_at']}.", "", "## Regions", ""]
     for region in manifest["regions"]:

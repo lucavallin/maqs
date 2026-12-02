@@ -15,6 +15,7 @@ STAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def report_path(out_dir: Path) -> Path:
+    """Where a target's build report lives: `<out_dir>/build-report.json`."""
     return out_dir / "build-report.json"
 
 
@@ -24,6 +25,11 @@ def build_report(
     tool_versions: dict[str, str | None],
     built_at: datetime | None = None,
 ) -> dict:
+    """The build-report.json document of one target; validation fails when any step failed.
+
+    Each step lists its outputs without the archive metadata, its anomalies and any error.
+    `built_at` defaults to now.
+    """
     stamp = (built_at or datetime.now(UTC)).strftime(STAMP_FORMAT)
     steps = []
     failures = []
@@ -60,6 +66,7 @@ def build_report(
 
 
 def write_report(path: Path, report: dict) -> None:
+    """Write indented UTF-8 JSON through a temp file and a rename."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

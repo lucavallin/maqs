@@ -40,6 +40,7 @@ def _tile_y(lat: float, z: int) -> int:
 
 
 def z6_tiles(bbox: Bbox) -> list[tuple[int, int]]:
+    """The zoom-6 tiles (x, y) the box touches, sorted: one Mapterhorn archive each."""
     lon_min, lat_min, lon_max, lat_max = bbox
     xs = range(_tile_x(lon_min, 6), _tile_x(lon_max, 6) + 1)
     ys = range(_tile_y(lat_max, 6), _tile_y(lat_min, 6) + 1)
@@ -47,25 +48,32 @@ def z6_tiles(bbox: Bbox) -> list[tuple[int, int]]:
 
 
 def archive_url(x: int, y: int) -> str:
+    """Where Mapterhorn publishes the archive of zoom-6 tile x, y."""
     return f"{MAPTERHORN_BASE}/6-{x}-{y}.pmtiles"
 
 
 def parse_dry_run_tiles(output: str) -> int | None:
+    """N from `fetching N tiles` in `pmtiles extract --dry-run` output, or None without it."""
     match = _DRY_RUN_RE.search(output)
     return int(match.group(1)) if match else None
 
 
 class TerrainHDStep:
+    """Opt-in terrain from z13 to `max_zoom`: Mapterhorn's zoom-6 archives over the box, merged."""
+
     name = "terrain-hd"
     layer = "terrain-hd"
 
     def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The one terrain-hd archive."""
         return [ctx.out_dir / output_name(ctx.label, "terrain-hd", "pmtiles")]
 
     def max_zoom(self, ctx: BuildContext) -> int:
+        """The region's `hd_max_zoom`, else the regions.yaml default."""
         return ctx.require_region().hd_max_zoom or ctx.config.hd_max_zoom
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
+        """Terrarium WebP or PNG tiles from z13 to `max_zoom`."""
         return Expectation(
             HD_MIN_ZOOM, self.max_zoom(ctx), frozenset({"webp", "png"}), source=MAPTERHORN_BASE
         )
@@ -85,6 +93,7 @@ class TerrainHDStep:
         return [*argv, "--dry-run"] if dry_run else argv
 
     def build(self, ctx: BuildContext) -> StepOutcome:
+        """Extract each archive with tiles in the box and merge them; StepError if none has any."""
         bbox, max_zoom = ctx.require_region().bbox, self.max_zoom(ctx)
         out = self.outputs(ctx)[0]
         parts: list[tuple[str, Path]] = []

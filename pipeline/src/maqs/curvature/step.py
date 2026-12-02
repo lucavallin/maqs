@@ -71,6 +71,8 @@ def parse_oneway(value: str | None) -> int:
 
 @dataclass
 class SegmentRecord:
+    """One kept road way: tags, merged geometry, score, corners, and located nodes for junctions."""
+
     osm_way_id: int
     name: str | None
     ref: str | None
@@ -141,7 +143,7 @@ def read_roads(pbf: Path, config: CurvatureConfig) -> tuple[list[SegmentRecord],
     return segments, anomalies
 
 
-def segment_row(s: SegmentRecord, segment_id: int, bbox: Bbox) -> SegmentRow:
+def _segment_row(s: SegmentRecord, segment_id: int, bbox: Bbox) -> SegmentRow:
     lon_min, lat_min, lon_max, lat_max = bbox
     return (
         segment_id,
@@ -230,7 +232,7 @@ def junction_rows(segments: Sequence[SegmentRecord]) -> list[tuple[int, int, flo
     return rows
 
 
-def corner_row(c: Corner, corner_id: int, segment_id: int, ordinal: int) -> CornerRow:
+def _corner_row(c: Corner, corner_id: int, segment_id: int, ordinal: int) -> CornerRow:
     lon, lat = c.apex
     return (
         corner_id,
@@ -247,13 +249,17 @@ def corner_row(c: Corner, corner_id: int, segment_id: int, ordinal: int) -> Corn
 
 
 class CurvatureStep:
+    """The curvature layer: scored road segments, their corners and their junctions."""
+
     name = "curvature"
     layer = "curvature"
 
     def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The SQLite file alone; this layer has no overlay."""
         return [ctx.out_dir / output_name(ctx.label, "curvature", "sqlite")]
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation:
+        """The curvature tables, `segments` within `expect.curvature_segments` when set."""
         region = ctx.require_region()
         segments_range = region.expect.get("curvature_segments")
         ranges = {} if segments_range is None else {"segments": segments_range}
@@ -262,6 +268,7 @@ class CurvatureStep:
         )
 
     def build(self, ctx: BuildContext) -> StepOutcome:
+        """Score the region's configured road ways; write segments, corners and junctions."""
         config = ctx.config.curvature
         expression = "w/highway=" + ",".join(config.highways)
         roads = extract.filtered_region_pbf(ctx, "roads", [expression])
@@ -276,7 +283,7 @@ class CurvatureStep:
             for index, s in enumerate(segments):
                 segment_id = index + 1
                 bbox = bbox_of(s.coords)
-                row = segment_row(s, segment_id, bbox)
+                row = _segment_row(s, segment_id, bbox)
                 conn.execute(f"INSERT INTO segments VALUES ({','.join('?' * len(row))})", row)
                 lon_min, lat_min, lon_max, lat_max = bbox
                 conn.execute(
@@ -285,7 +292,7 @@ class CurvatureStep:
                 )
                 for ordinal, c in enumerate(s.corners):
                     corner_id += 1
-                    values = corner_row(c, corner_id, segment_id, ordinal)
+                    values = _corner_row(c, corner_id, segment_id, ordinal)
                     conn.execute(
                         f"INSERT INTO corners VALUES ({','.join('?' * len(values))})", values
                     )

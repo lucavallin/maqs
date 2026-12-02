@@ -100,6 +100,8 @@ FTS_TABLES: dict[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class Metadata:
+    """A layer database's per-run metadata; write_sqlite adds the schema version and attribution."""
+
     layer: str
     region: str
     data_date: str
@@ -139,10 +141,12 @@ def write_sqlite(
 
 
 def open_readonly(path: Path) -> sqlite3.Connection:
+    """A read-only connection to the database at `path`."""
     # as_uri() percent-encodes the path; a raw "file:{path}" would let `?`, `#` and `%` in a
     # directory name redirect the open (and create a stray file).
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
 
 
 def table_names(conn: sqlite3.Connection) -> set[str]:
+    """The database's tables, virtual and shadow tables included."""
     return {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}

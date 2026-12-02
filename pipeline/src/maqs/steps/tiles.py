@@ -25,6 +25,7 @@ TERRAIN_MAX_ZOOM = 12
 
 
 def format_bbox(bbox: Bbox) -> str:
+    """The box in the CLIs' --bbox form, `lon_min,lat_min,lon_max,lat_max`, up to 7 decimals."""
     return ",".join(f"{v:.7f}".rstrip("0").rstrip(".") for v in bbox)
 
 
@@ -81,6 +82,8 @@ class _VersatilesStep:
 
 
 class BasemapStep(_VersatilesStep):
+    """Shortbread tiles, z0-14, from VersaTiles' OSM container, recompressed to gzip (ADR 0004)."""
+
     name = layer = "basemap"
     source = OSM_SOURCE
     max_zoom = BASEMAP_MAX_ZOOM
@@ -96,6 +99,8 @@ class LandcoverStep(_VersatilesStep):
 
 
 class TerrainStep(_VersatilesStep):
+    """Terrarium tiles from VersaTiles' elevation container, capped at z12, not recompressed."""
+
     name = layer = "terrain"
     source = ELEVATION_SOURCE
     max_zoom = TERRAIN_MAX_ZOOM
@@ -114,6 +119,7 @@ class BasePackStep(_VersatilesStep):
     size_cap = BASE_PACK_CAP
 
     def __init__(self, pack: BasePack) -> None:
+        """The step of `pack`: named `base-<id>`, capped at the pack's `max_zoom`."""
         self.pack = pack
         self.name = f"base-{pack.id}"
         self.max_zoom = pack.max_zoom

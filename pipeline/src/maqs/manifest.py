@@ -56,6 +56,7 @@ class ManifestError(ValueError):
 
 
 def asset_url(release: str, file: str) -> str:
+    """The asset's download URL pinned to the `release` tag; a manifest never names `latest`."""
     return f"https://github.com/{REPO}/releases/download/{release}/{file}"
 
 
@@ -111,6 +112,11 @@ def _check_report_shape(report: object, label: str) -> dict:
 
 
 def read_report(dist: Path, label: str) -> dict:
+    """The build report in `dist/<label>/`; ManifestError unless it is a passing build of `label`.
+
+    It must parse, have the shape `report.py` writes, name `label` as its region, have passed
+    validation and list only files named `<label>-…`.
+    """
     path = report_path(dist / label)
     if not path.exists():
         raise ManifestError(f"{label}: build-report.json not found")
@@ -134,6 +140,10 @@ def read_report(dist: Path, label: str) -> dict:
 
 
 def entry_from_output(output: dict, release: str) -> dict:
+    """The manifest's file entry for one report output, its URL pinned to `release`.
+
+    A trails or places PMTiles file is marked `role: overlay`.
+    """
     entry = {
         "layer_schema_version": output["layer_schema_version"],
         "file": output["file"],
@@ -152,7 +162,7 @@ def _sort_entries(entries: list[dict]) -> list[dict]:
     return sorted(entries, key=lambda e: (-e["layer_schema_version"], "role" in e))
 
 
-def region_layers(report: dict, release: str, *, required: Sequence[str]) -> dict[str, list[dict]]:
+def _region_layers(report: dict, release: str, *, required: Sequence[str]) -> dict[str, list[dict]]:
     label = report["region"]
     layers: dict[str, list[dict]] = {}
     for step in report["steps"]:
@@ -171,7 +181,7 @@ def _region_doc(region: Region, report: dict, release: str) -> dict:
         "id": region.id,
         "name": {"it": region.name["it"], "en": region.name["en"]},
         "bbox": list(region.bbox),
-        "layers": region_layers(report, release, required=STANDARD_LAYERS),
+        "layers": _region_layers(report, release, required=STANDARD_LAYERS),
     }
 
 
@@ -327,6 +337,19 @@ def build_manifest(
     previous: dict | None = None,
     now: datetime | None = None,
 ) -> dict:
+    """The manifest of `release` from the build reports in `dist`, checked before it is returned.
+
+    `regions` limits it to those ids, fixtures allowed (the `data-ci` manifest); otherwise it lists
+    every non-fixture region. Each region needs every standard layer and each configured base pack
+    a built `base-<id>` step. `previous` must pass the schema and, for a dated release, be a dated
+    release no later than this one; the entries `carry_over` picks from it are appended, so old
+    clients keep a file to read.
+
+    Raises ManifestError for an unknown region id, a missing, malformed, failed or foreign report,
+    a `previous` that fails those checks, a `created_at` older than a report, or an entry whose
+    URL does not name its file or, in a dated release, points at `data-ci`; SchemaError when the
+    result fails the schema; ValueError when `now` (default: the clock) is naive.
+    """
     moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
         raise ValueError("now must be timezone-aware")
@@ -365,6 +388,7 @@ def build_manifest(
 
 
 def write_manifest(path: Path, manifest: dict) -> None:
+    """Write indented UTF-8 JSON through a temp file and a rename: no reader sees half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     text = json.dumps(manifest, indent=2, ensure_ascii=False, allow_nan=False)

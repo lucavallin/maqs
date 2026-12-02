@@ -25,6 +25,7 @@ from maqs.pmtiles_reader import PMTilesArchive
 
 
 def terrarium_to_m(r: int, g: int, b: int) -> float:
+    """Metres encoded by a terrarium pixel: r * 256 + g + b / 256 - 32768."""
     return (r * 256 + g + b / 256) - 32768
 
 
@@ -44,12 +45,19 @@ MAX_TILE_PX = 512
 
 
 class TerrainSampler:
+    """Elevations from a terrarium archive at its max zoom.
+
+    Decoded tiles sit in an LRU of `max_tiles`, which also caches a tile the archive lacks as None,
+    so a gap is looked up once.
+    """
+
     # A decoded tile is at most 512 x 512 px x 4 bytes (Pillow stores RGB in 32 bits) = 1 MiB, so
     # the default cache holds at most 256 MiB, plus one raw tile (up to
     # pmtiles_reader.MAX_TILE_BYTES) while it decodes. The trails step samples in relation-id
     # order, which jumps across the region: replayed over the nord-est hiking extract (1,208 z12
     # tiles), 64 tiles decode 8,000 times, 256 tiles 5,710 times.
     def __init__(self, path: Path, *, max_tiles: int = 256) -> None:
+        """Open the archive (PMTilesError when it is unreadable) and sample its max zoom."""
         self.archive = PMTilesArchive(path)
         self.zoom = self.archive.header.max_zoom
         self._tiles: OrderedDict[tuple[int, int], Image.Image | None] = OrderedDict()

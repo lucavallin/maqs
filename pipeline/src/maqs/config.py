@@ -57,18 +57,24 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class CurvatureConfig:
+    """The road classes the curvature layer reads and the surfaces it leaves out."""
+
     highways: tuple[str, ...]
     exclude_surfaces: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class RowRange:
+    """An inclusive row-count range from a region's `expect`; a count outside fails validation."""
+
     min: int
     max: int
 
 
 @dataclass(frozen=True)
 class Region:
+    """One checked regions.yaml entry: the smallest unit a pack is cut, built and released at."""
+
     id: str
     name: dict[str, str]
     bbox: Bbox
@@ -87,6 +93,8 @@ class Region:
 
 @dataclass(frozen=True)
 class BasePack:
+    """Regions whose basemap is cut as one file up to `max_zoom`, for apps to bundle."""
+
     id: str
     regions: tuple[str, ...]
     max_zoom: int
@@ -94,6 +102,8 @@ class BasePack:
 
 @dataclass(frozen=True)
 class Config:
+    """The whole of regions.yaml, as `load_config` parsed and checked it."""
+
     schema_version: int
     hd_max_zoom: int
     base_packs: tuple[BasePack, ...]
@@ -101,12 +111,14 @@ class Config:
     curvature: CurvatureConfig
 
     def region(self, region_id: str) -> Region:
+        """The region with this id; KeyError for an unknown one."""
         for r in self.regions:
             if r.id == region_id:
                 return r
         raise KeyError(region_id)
 
     def base_pack_bbox(self, pack: BasePack) -> Bbox:
+        """The smallest box that holds every region of the pack."""
         return union_bbox(self.region(rid).bbox for rid in pack.regions)
 
     def geofabrik_extracts(self) -> list[str]:
@@ -121,10 +133,12 @@ class Config:
         return seen
 
     def region_ids(self, include_fixtures: bool) -> list[str]:
+        """Region ids in file order; fixture regions only with `include_fixtures`."""
         return [r.id for r in self.regions if include_fixtures or not r.fixture]
 
 
 def union_bbox(bboxes: Iterable[Bbox]) -> Bbox:
+    """The smallest box that holds every box; ConfigError for none."""
     boxes = list(bboxes)
     if not boxes:
         raise ConfigError("union of zero bboxes")
@@ -349,6 +363,7 @@ def _parse_base_pack(raw: dict, regions: dict[str, Region]) -> BasePack:
 
 
 def load_config(path: Path) -> Config:
+    """Parse and check regions.yaml; the first problem raises ConfigError saying what and where."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:

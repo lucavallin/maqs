@@ -68,6 +68,10 @@ def normalise_difficulty(
 
 
 def normalise_operator(value: str | None) -> str | None:
+    """The trimmed operator; None when blank.
+
+    Any value naming Alpenverein Südtirol, or `AVS` alone, becomes `Alpenverein Südtirol`.
+    """
     if value is None:
         return None
     text = value.strip()
@@ -78,6 +82,8 @@ def normalise_operator(value: str | None) -> str | None:
 
 @dataclass
 class WayGeom:
+    """A member way: its located nodes' ids and coordinates, in way order, and its tags."""
+
     id: int
     nodes: list[int]
     coords: list[Coord]

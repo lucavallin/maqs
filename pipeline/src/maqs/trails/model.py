@@ -10,6 +10,12 @@ from maqs.steps.base import Anomaly
 
 @dataclass
 class TrailRecord:
+    """One trail as a source adapter emits it, with provenance and the anomalies of assembling it.
+
+    It keeps the normalised and the original difficulty, and the legs with their `geometry_status`.
+    The trails step fills in `ascent_m` and `descent_m`, the merge `secondary_of`.
+    """
+
     source: str
     source_id: str
     source_licence: str | None
@@ -39,13 +45,16 @@ class TrailRecord:
 
     @property
     def coords(self) -> list[Coord]:
+        """Every leg's points, leg after leg; a gap between legs is a jump."""
         return [c for leg in self.legs for c in leg]
 
     @property
     def length_m(self) -> float:
+        """The legs' summed length in metres; gaps between legs do not count."""
         return sum(line_length_m(leg) for leg in self.legs)
 
     @property
     def bbox(self) -> tuple[float, float, float, float] | None:
+        """The box around every leg, or None for a trail without geometry."""
         coords = self.coords
         return bbox_of(coords) if coords else None

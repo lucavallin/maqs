@@ -24,6 +24,7 @@ class SchemaError(ValueError):
     """A document violates its schema; `path` locates the offending value."""
 
     def __init__(self, path: str, message: str) -> None:
+        """`path` is the JSON pointer to the offending value, `message` what is wrong with it."""
         super().__init__(f"{path}: {message}")
         self.path = path
         self.message = message

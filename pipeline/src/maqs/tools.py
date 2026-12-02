@@ -35,6 +35,7 @@ class ToolMissing(RuntimeError):
     """A pinned tool is not on PATH."""
 
     def __init__(self, name: str) -> None:
+        """`name` is the tool that is not on PATH."""
         super().__init__(f"{name} not found on PATH")
 
 
@@ -42,6 +43,10 @@ class ToolError(RuntimeError):
     """A tool exited non-zero. Carries the command and the tail of its stderr."""
 
     def __init__(self, argv: list[str], returncode: int, stderr_tail: str) -> None:
+        """Keep the command, exit code (-1 if it could not start) and stderr tail for the report.
+
+        The message shows the tail's last 500 characters.
+        """
         self.argv = argv
         self.returncode = returncode
         self.stderr_tail = stderr_tail
@@ -49,6 +54,7 @@ class ToolError(RuntimeError):
 
 
 def find_tool(name: str) -> Path:
+    """The tool's path on PATH; ToolMissing when it is not there."""
     found = shutil.which(name)
     if not found:
         raise ToolMissing(name)
@@ -83,6 +89,7 @@ def run(
 
 
 def parse_version(name: str, output: str) -> str | None:
+    """The x.y.z on a version output's first line, `dev` for a development pmtiles, else None."""
     if name == "pmtiles" and output.strip().startswith("pmtiles dev"):
         return "dev"
     match = _VERSION_RE.search(output.splitlines()[0] if output else "")
@@ -90,6 +97,7 @@ def parse_version(name: str, output: str) -> str | None:
 
 
 def tool_version(name: str) -> str | None:
+    """The installed tool's version, or None when its output names none; ToolMissing off PATH."""
     try:
         result = run([find_tool(name), *VERSION_ARGS[name]])
     except ToolError as exc:
@@ -100,6 +108,8 @@ def tool_version(name: str) -> str | None:
 
 @dataclass(frozen=True)
 class ToolStatus:
+    """One tool checked against its pin: the version and path found, whether it passes, and why."""
+
     name: str
     pinned: str
     found: str | None
@@ -109,6 +119,10 @@ class ToolStatus:
 
 
 def check_tools(names: Iterable[str] = PINS) -> list[ToolStatus]:
+    """Each tool's status against its pin in PINS; a missing tool or another version fails.
+
+    The exception is Homebrew's pmtiles on macOS, which reports `dev` and passes unverified.
+    """
     statuses: list[ToolStatus] = []
     for name in names:
         pinned = PINS[name]

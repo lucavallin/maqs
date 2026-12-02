@@ -9,7 +9,7 @@ from pathlib import Path
 from maqs import tools
 
 
-def tippecanoe_argv(
+def _tippecanoe_argv(
     src: Path,
     out: Path,
     layer: str,
@@ -33,7 +33,8 @@ def tippecanoe_argv(
     ]
 
 
-def write_geojsonseq(features: Iterable[dict], path: Path) -> int:
+def _write_geojsonseq(features: Iterable[dict], path: Path) -> int:
+    """Write one compact JSON feature per line; returns how many."""
     count = 0
     with path.open("w", encoding="utf-8") as f:
         for feature in features:
@@ -57,8 +58,8 @@ def build_overlay(
     """
     src = out.with_suffix(".geojsonseq")
     try:
-        write_geojsonseq(features, src)
-        argv = tippecanoe_argv(Path(src.name), Path(out.name), layer, min_zoom, max_zoom, extra)
+        _write_geojsonseq(features, src)
+        argv = _tippecanoe_argv(Path(src.name), Path(out.name), layer, min_zoom, max_zoom, extra)
         tools.run(argv, cwd=out.parent)
     finally:
         src.unlink(missing_ok=True)

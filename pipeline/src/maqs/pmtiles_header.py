@@ -24,6 +24,11 @@ class PMTilesError(ValueError):
 
 @dataclass(frozen=True)
 class Header:
+    """The fixed header, with the compressions and tile type as names and the bbox in degrees.
+
+    A code of 0, or one the spec does not define, reads as `unknown`.
+    """
+
     root_dir_offset: int
     root_dir_length: int
     metadata_offset: int
@@ -45,6 +50,7 @@ class Header:
 
 
 def read_header(path: Path) -> Header:
+    """The archive's header; PMTilesError if it is short, not v3, or a section overruns the file."""
     with path.open("rb") as f:
         raw = f.read(HEADER_SIZE)
     if len(raw) < HEADER_SIZE:
@@ -83,6 +89,11 @@ def read_header(path: Path) -> Header:
 
 
 def read_metadata(path: Path, header: Header) -> dict:
+    """The metadata JSON object, capped at MAX_METADATA_BYTES before and after inflating.
+
+    Raises PMTilesError when the metadata is truncated, too large, in an internal compression other
+    than gzip or none, or not a JSON object.
+    """
     # Bound the read by the cap and the file size so a hostile length cannot force a huge
     # allocation.
     if header.metadata_length > MAX_METADATA_BYTES:
@@ -99,7 +110,7 @@ def read_metadata(path: Path, header: Header) -> dict:
     if header.internal_compression == "gzip":
         try:
             raw = inflate_gzip(raw, MAX_METADATA_BYTES)
-        except InflateLimitError as exc:
+        except _InflateLimitError as exc:
             raise PMTilesError(f"{path}: metadata exceeds {MAX_METADATA_BYTES} bytes") from exc
         except PMTilesError as exc:
             raise PMTilesError(f"{path}: metadata is not valid gzip") from exc
@@ -116,7 +127,7 @@ def read_metadata(path: Path, header: Header) -> dict:
     return metadata
 
 
-class InflateLimitError(PMTilesError):
+class _InflateLimitError(PMTilesError):
     """Gzip output reached the caller's cap."""
 
 
@@ -128,7 +139,7 @@ def inflate_gzip(data: bytes, max_bytes: int) -> bytes:
     except zlib.error as exc:
         raise PMTilesError("invalid gzip data") from exc
     if len(out) > max_bytes or decompressor.unconsumed_tail:
-        raise InflateLimitError(f"inflated data exceeds {max_bytes} bytes")
+        raise _InflateLimitError(f"inflated data exceeds {max_bytes} bytes")
     if not decompressor.eof:
         raise PMTilesError("invalid gzip data")
     return out

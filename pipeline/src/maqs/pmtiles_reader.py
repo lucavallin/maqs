@@ -50,6 +50,11 @@ def zxy_to_tile_id(z: int, x: int, y: int) -> int:
 
 @dataclass(frozen=True)
 class Entry:
+    """One directory entry: a run of `run_length` identical tiles from `tile_id`, or a leaf at 0.
+
+    `offset` counts from the start of the tile data section, or of the leaf section for a leaf.
+    """
+
     tile_id: int
     offset: int
     length: int
@@ -72,6 +77,7 @@ def _read_varint(data: bytes, pos: int) -> tuple[int, int]:
 
 
 def read_directory(data: bytes) -> list[Entry]:
+    """The entries of a decompressed directory; PMTilesError when it is truncated or corrupt."""
     count, pos = _read_varint(data, 0)
     # Each entry needs at least four bytes, so a larger count is corrupt (and must not drive
     # a huge allocation).
@@ -104,6 +110,7 @@ def read_directory(data: bytes) -> list[Entry]:
 
 
 def find_entry(entries: Sequence[Entry], tile_id: int) -> Entry | None:
+    """The last entry at or before `tile_id` when a leaf pointer or a run holding it; else None."""
     i = bisect_right(entries, tile_id, key=lambda e: e.tile_id) - 1
     if i < 0:
         return None
@@ -116,7 +123,13 @@ def find_entry(entries: Sequence[Entry], tile_id: int) -> Entry | None:
 
 
 class PMTilesArchive:
+    """Tile lookups in one local archive, every read checked against its section and capped.
+
+    Parsed leaf directories are cached up to LEAF_CACHE_ENTRIES entries.
+    """
+
     def __init__(self, path: Path) -> None:
+        """Read the header and the root directory; PMTilesError when either is unreadable."""
         self.path = path
         self.header: Header = read_header(path)
         self._root = self._directory(self.header.root_dir_offset, self.header.root_dir_length)

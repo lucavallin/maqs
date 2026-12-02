@@ -34,8 +34,12 @@ target-version = "py312"
 
 [tool.ruff.lint]
 # TD003: a task comment carries an issue link. S101: production code checks with a raise, since
-# `python -O` strips asserts; tests assert freely.
-select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "TD003", "S101"]
+# `python -O` strips asserts; tests assert freely. D1: every public module, class, function and
+# method under src/ has a docstring; a name used only in its own module takes a leading underscore
+# instead (PEP 257, PEP 8). Only presence is checked, not wording.
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "TD003", "S101", "D1"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+# Docstrings are required in the package only, not in tests.
+"!src/**.py" = ["D"]

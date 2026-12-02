@@ -78,6 +78,8 @@ def rank_score(wikidata: str | None, ele: float | None) -> float:
 
 @dataclass
 class PlaceRecord:
+    """One place node as the places table stores it, with the anomalies found reading it."""
+
     osm_id: int
     kind: str
     name: str | None
@@ -131,7 +133,7 @@ def _record(node: osmium.osm.Node) -> PlaceRecord | None:
     )
 
 
-def place_feature(record: PlaceRecord, place_id: int) -> dict[str, Any]:
+def _place_feature(record: PlaceRecord, place_id: int) -> dict[str, Any]:
     properties = {
         "id": place_id,
         "kind": record.kind,
@@ -144,16 +146,20 @@ def place_feature(record: PlaceRecord, place_id: int) -> dict[str, Any]:
 
 
 class PlacesStep:
+    """The places layer: a SQLite index with full-text search and an MVT overlay of every place."""
+
     name = "places"
     layer = "places"
 
     def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The SQLite index, then the vector overlay."""
         return [
             ctx.out_dir / output_name(ctx.label, "places", "sqlite"),
             ctx.out_dir / output_name(ctx.label, "places", "pmtiles"),
         ]
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation:
+        """The places tables within `expect.places`, or z8-14 MVT for the overlay."""
         region = ctx.require_region()
         if output.suffix == ".sqlite":
             ranges = {"places": region.expect["places"]} if "places" in region.expect else {}
@@ -163,6 +169,7 @@ class PlacesStep:
         return Expectation(PLACES_MIN_ZOOM, PLACES_MAX_ZOOM, frozenset({"mvt"}))
 
     def build(self, ctx: BuildContext) -> StepOutcome:
+        """Read the region's places input and write both outputs; a bad `ele` is an anomaly."""
         filtered = extract.places_pbf(ctx, PLACE_FILTERS)
         meta = metadata_for(ctx, "places")
         records = read_places(filtered)
@@ -196,7 +203,7 @@ class PlacesStep:
                 )
 
         write_sqlite(sqlite_path, "places", meta, fill)
-        features = (place_feature(r, i + 1) for i, r in enumerate(records))
+        features = (_place_feature(r, i + 1) for i, r in enumerate(records))
         argv = build_overlay(
             features,
             overlay_path,

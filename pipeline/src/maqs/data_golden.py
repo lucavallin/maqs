@@ -52,7 +52,7 @@ def tracks() -> dict[str, list[Coord]]:
     }
 
 
-def analyse(coordinates: list[Coord]) -> dict[str, object]:
+def _analyse(coordinates: list[Coord]) -> dict[str, object]:
     """The merged geometry, its length, score and corners, as `score_way` computes them."""
     merged, score, corners = score_way(coordinates)
     return {
@@ -89,7 +89,7 @@ def build_golden(curvature: Path) -> dict[str, object]:
                 "osm_way_id": osm_way_id,
                 "geometry": geometry,
                 "coordinates": [list(c) for c in coordinates],
-                "analysis": analyse(coordinates),
+                "analysis": _analyse(coordinates),
             }
         )
     return {
@@ -97,13 +97,14 @@ def build_golden(curvature: Path) -> dict[str, object]:
         "fixture": curvature.name,
         "segments": segments,
         "tracks": [
-            {"name": name, "input": [list(c) for c in points], "analysis": analyse(points)}
+            {"name": name, "input": [list(c) for c in points], "analysis": _analyse(points)}
             for name, points in tracks().items()
         ],
     }
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Write the golden JSON for the curvature file the arguments name; returns the exit status."""
     parser = argparse.ArgumentParser(description="Write golden curvature values as JSON.")
     parser.add_argument("curvature", type=Path)
     parser.add_argument("out", type=Path)

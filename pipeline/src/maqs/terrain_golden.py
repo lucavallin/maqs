@@ -66,6 +66,7 @@ def build_golden(archive: Path) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Write the golden JSON for the terrain archive the arguments name; returns the exit status."""
     parser = argparse.ArgumentParser(description="Write golden terrain values as JSON.")
     parser.add_argument("archive", type=Path)
     parser.add_argument("out", type=Path)
