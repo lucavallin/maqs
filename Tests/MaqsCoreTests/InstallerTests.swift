@@ -94,6 +94,19 @@ import MaqsTestSupport
         #expect(observed.verifying == 1)
     }
 
+    @Test("files larger than one hash chunk install against the SHA-256 the pipeline computed")
+    func installsMultiChunkFiles() async throws {
+        let plan = try plan([.basemap, .terrain])
+        // FileHash reads 1 MiB at a time; the test region's basemap and terrain span two and three chunks.
+        #expect(plan.jobs.count == 2)
+        #expect(plan.jobs.allSatisfy { $0.entry.bytes > 1 << 20 })
+        try await run(plan)
+        for job in plan.jobs {
+            #expect(try FileHash.sha256(of: installedURL(job.layer, job.entry)) == job.entry.sha256)
+        }
+        #expect(try store.record(for: id) == plan.record)
+    }
+
     @Test("at most two downloads run at once")
     func boundedConcurrency() async throws {
         let plan = try plan([.trails, .places])

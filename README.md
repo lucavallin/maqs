@@ -393,7 +393,7 @@ MaqsCore/
 ├── Install/
 │   ├── Installer.swift            # one pack: download every file (two at once), verify size and SHA-256, move
 │   │                              #   into place, write pack.json last, sweep what the record no longer names
-│   └── FileHash.swift             # streaming SHA-256, 1 MiB at a time
+│   └── FileHash.swift             # streaming SHA-256, 1 MiB at a time, each chunk freed before the next read
 ├── Manifest/
 │   ├── Manifest.swift             # manifest.json as published (manifest_version 1); internal
 │   └── ReadableVersions.swift     # the client half of the compatibility rule
