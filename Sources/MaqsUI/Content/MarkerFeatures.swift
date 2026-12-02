@@ -12,6 +12,8 @@ struct MarkerKey: Equatable {
     var rank: Double?
     var accessibilityLabel: String?
 
+    /// Written out because `CLLocationCoordinate2D` is not `Equatable`. The map view compares the keys it last set with
+    /// new ones and skips an update that changes nothing, so every field the GeoJSON carries counts.
     static func == (lhs: MarkerKey, rhs: MarkerKey) -> Bool {
         lhs.id == rhs.id && lhs.coordinate.latitude == rhs.coordinate.latitude
             && lhs.coordinate.longitude == rhs.coordinate.longitude && lhs.imageName == rhs.imageName

@@ -22,6 +22,28 @@ import Testing
         )
     }
 
+    /// The map view skips a marker update when the keys equal those it last set, so a field `==` missed would leave a
+    /// changed marker undrawn.
+    @Test func markerKeysDifferWhenAnyFieldTheDataCarriesDiffers() {
+        let base = key("a", label: "Hut", rank: 3, spoken: "Hut, three")
+        #expect(base == key("a", label: "Hut", rank: 3, spoken: "Hut, three"))
+        let changes: [(field: String, change: (inout MarkerKey) -> Void)] = [
+            ("id", { $0.id = "b" }),
+            ("latitude", { $0.coordinate.latitude += 0.001 }),
+            ("longitude", { $0.coordinate.longitude += 0.001 }),
+            ("image", { $0.imageName = "img-b" }),
+            ("label", { $0.label = nil }),
+            ("hidden", { $0.isHidden = true }),
+            ("rank", { $0.rank = 4 }),
+            ("spoken label", { $0.accessibilityLabel = nil }),
+        ]
+        for (field, change) in changes {
+            var other = base
+            change(&other)
+            #expect(base != other, "keys with a different \(field) compare equal")
+        }
+    }
+
     @Test func carriesTheSpokenLabelOnlyWhenTheAppGivesOne() throws {
         let list = try features(MarkerFeatures.geoJSON([key("a", spoken: "Peak, hidden"), key("b")], selectedID: nil))
         #expect(properties(list[0])["maqs_a11y"] as? String == "Peak, hidden")

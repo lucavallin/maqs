@@ -50,8 +50,9 @@ struct MapStyles: Sendable, Equatable {
         didSet { if configuration != oldValue { rebuildStyles() } }
     }
 
-    /// The lines the app draws, such as routes or tracks. Replacing them redraws the lines without a style change, so
-    /// a track that grows by a point is cheap to show.
+    /// The lines the app draws, such as routes or tracks. Replacing them redraws the lines without a style change, but
+    /// the data of every line is built again on the main actor, so the cost grows with all their points: a track that
+    /// grows by a point is rebuilt whole.
     public var lines: [MapLine] = [] {
         didSet { if lines != oldValue { coordinator?.showLines() } }
     }
@@ -61,7 +62,9 @@ struct MapStyles: Sendable, Equatable {
         didSet { if activeLineID != oldValue { coordinator?.showLines() } }
     }
 
-    /// The markers the app draws. Markers that look the same share one image, drawn when the first of them appears.
+    /// The markers the app draws. Markers that look the same share one image, drawn when the first of them appears and
+    /// removed once no marker shows it. Assigning the markers the map already shows, as they are and with the same
+    /// selection, changes nothing.
     public var markers: [MapMarker] = [] {
         didSet { coordinator?.showMarkers() }
     }

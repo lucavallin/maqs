@@ -86,8 +86,12 @@ extension MaqsMapView {
         @ObservationIgnored private var styleLoad = StyleLoadState()
         /// The style that last loaded, for whoever waits on the map.
         private(set) var loadedStyle: String?
-        /// The marker images added to the loaded style. A style load drops every image added at run time.
+        /// The marker images in the loaded style: those of the markers last set, which a marker update keeps to. A style
+        /// load drops every image added at run time.
         @ObservationIgnored private var markerImages: Set<String> = []
+        /// The markers and selection last set on `maqs-markers`, so an update that changes neither sets nothing; `nil`
+        /// after a style load, which drops the data.
+        @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
         /// How often an assembled style loaded, and how often the map became idle since the last load, for whoever
         /// waits on the map.
         private(set) var styleLoads = 0
@@ -260,7 +264,8 @@ extension MaqsMapView {
             showLines(on: style)
         }
 
-        /// Adds the images of the map's markers that the style lacks, then sets the `maqs-markers` data.
+        /// Adds the images of the map's markers that the style lacks, sets the `maqs-markers` data unless the markers and
+        /// the selection are those last set, then removes the images no marker uses any more.
         func showMarkers() {
             guard let style = mapView.style else { return }
             showMarkers(on: style)
@@ -282,11 +287,12 @@ extension MaqsMapView {
             guard let map, let source = style.source(withIdentifier: "maqs-markers") as? MLNShapeSource else { return }
             let dark = styleLoad.loadedDark
             let accent = map.accentColor(dark: dark)
+            var used: Set<String> = []
             let keys = map.markers.map { marker in
                 let selected = marker.id == map.selectedMarkerID
                 let name = MarkerImages.name(
                     for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark)
-                if markerImages.insert(name).inserted {
+                if used.insert(name).inserted, !markerImages.contains(name) {
                     let image = MarkerImages.image(
                         for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark)
                     style.setImage(image, forName: name)
@@ -295,7 +301,20 @@ extension MaqsMapView {
                                  isHidden: marker.isHidden, rank: marker.rank,
                                  accessibilityLabel: marker.accessibilityLabel)
             }
-            setShape(MarkerFeatures.geoJSON(keys, selectedID: map.selectedMarkerID), of: source)
+            // The GeoJSON and MapLibre's parse of it grow with the markers. Equal keys name the images already set, so
+            // none was added above and none has gone out of use.
+            if let shown = shownMarkers, shown.keys == keys, shown.selectedID == map.selectedMarkerID { return }
+            guard setShape(MarkerFeatures.geoJSON(keys, selectedID: map.selectedMarkerID), of: source) else {
+                // The source keeps its old data, and with it the images that data names.
+                markerImages.formUnion(used)
+                return
+            }
+            shownMarkers = (keys, map.selectedMarkerID)
+            // Removed once the data that named them is replaced, as a new image went in before the data naming it.
+            for name in markerImages.subtracting(used) {
+                style.removeImage(forName: name)
+            }
+            markerImages = used
         }
 
         /// The overlays' trails are `maqs-trails-<region>`, each with a `-selected` layer the assembled style filters to
@@ -319,12 +338,16 @@ extension MaqsMapView {
             style.setImage(MarkerImages.plateImage(), forName: MarkerImages.plateName(dark: dark))
         }
 
-        private func setShape(_ geoJSON: Data, of source: MLNShapeSource) {
+        /// Whether the source now holds `geoJSON`; it keeps its old data when MapLibre cannot parse it.
+        @discardableResult
+        private func setShape(_ geoJSON: Data, of source: MLNShapeSource) -> Bool {
             do {
                 source.shape = try MLNShape(data: geoJSON, encoding: String.Encoding.utf8.rawValue)
+                return true
             } catch {
                 // The message may quote the data, which holds the app's coordinates.
                 logger.error("map \(source.identifier, privacy: .public) not updated: \(error.localizedDescription, privacy: .private)")
+                return false
             }
         }
 
@@ -427,6 +450,7 @@ extension MaqsMapView {
             guard let dark = styleLoad.didLoad() else { return }
             loadedStyle = styleLoad.loaded
             markerImages = []
+            shownMarkers = nil
             addOverlayImages(to: style, dark: dark)
             showLines(on: style)
             showMarkers(on: style)

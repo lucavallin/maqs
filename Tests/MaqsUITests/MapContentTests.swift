@@ -154,6 +154,105 @@ extension SharedGatewaySuite {
             #expect(host.coordinator.styleLoads == loads)
         }
 
+        /// The markers the map already shows, with the same selection, set no new data: the source keeps what the test
+        /// put there.
+        @Test func markersAsShownLeaveTheSourceAlone() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let center = TestRegion.center
+            let markers = [
+                MapMarker(id: "a", coordinate: center, content: .count(1), label: "A"),
+                MapMarker(id: "b", coordinate: offset(center, lat: 0.01)),
+            ]
+            map.markers = markers
+            map.selectedMarkerID = "a"
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+            let coordinator = host.coordinator
+            let style = try #require(host.mapView.style)
+            try #require(features(style, "maqs-markers").count == 2)
+            let source = try #require(style.source(withIdentifier: "maqs-markers") as? MLNShapeSource)
+            let drawnIdles = coordinator.idlesSinceStyleLoad
+            source.shape = MLNShapeCollectionFeature(shapes: [])
+            try await waitUntil { coordinator.idlesSinceStyleLoad > drawnIdles }
+            try #require(features(style, "maqs-markers").isEmpty)
+            let emptiedIdles = coordinator.idlesSinceStyleLoad
+
+            map.markers = markers
+            host.mapView.triggerRepaint()
+
+            try await waitUntil { coordinator.idlesSinceStyleLoad > emptiedIdles }
+            #expect(features(style, "maqs-markers").isEmpty, "the map set the markers it already showed again")
+        }
+
+        /// A style load drops the markers' data even when their images keep their names, as with a new label language,
+        /// so the markers are set again.
+        @Test func markersComeBackAfterAStyleLoadThatKeepsTheirImages() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(labelLanguage: "it"), seams: seams())
+            let center = TestRegion.center
+            map.markers = [
+                MapMarker(id: "a", coordinate: center, content: .count(1)),
+                MapMarker(id: "b", coordinate: offset(center, lat: 0.01)),
+            ]
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+            let coordinator = host.coordinator
+            let before = Set(markerImageNames(try #require(host.mapView.style)))
+            try #require(before.count == 2)
+            let loads = coordinator.styleLoads
+
+            map.configuration.labelLanguage = "de"
+
+            try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
+            let style = try #require(host.mapView.style)
+            #expect(features(style, "maqs-markers").count == 2)
+            #expect(Set(markerImageNames(style)) == before)
+            for name in before {
+                #expect(style.image(forName: name) != nil, "\(name) is not in the style")
+            }
+        }
+
+        /// A marker image stays in the style only while a marker shows it; the overlays' images stay.
+        @Test func imagesOfMarkersNoLongerShownLeaveTheStyle() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let center = TestRegion.center
+            map.markers = (1...50).map {
+                MapMarker(id: "m\($0)", coordinate: offset(center, lat: Double($0) * 0.0002), content: .count($0))
+            }
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+            let coordinator = host.coordinator
+            let style = try #require(host.mapView.style)
+            let accent = map.accentColor(dark: false)
+            let names = (1...50).map {
+                MarkerImages.name(for: .count($0), hidden: false, selected: false, accent: accent, dark: false)
+            }
+            try #require(names.allSatisfy { style.image(forName: $0) != nil }, "the 50 marker images are not in the style")
+            let loads = coordinator.styleLoads
+            let idles = coordinator.idlesSinceStyleLoad
+
+            map.markers = Array(map.markers.prefix(1))
+
+            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+            #expect(coordinator.styleLoads == loads)
+            #expect(features(style, "maqs-markers").keys.sorted() == ["m1"])
+            #expect(style.image(forName: names[0]) != nil)
+            let left = names.dropFirst().filter { style.image(forName: $0) != nil }
+            #expect(left.isEmpty, "\(left.count) images of markers no longer shown are still in the style")
+            for kind in MarkerImages.placeKinds + ["other"] {
+                #expect(style.image(forName: MarkerImages.placeKindName(kind, dark: false)) != nil)
+            }
+            #expect(style.image(forName: MarkerImages.plateName(dark: false)) != nil)
+        }
+
         /// VoiceOver cannot see what MapLibre draws, so each drawn marker is a button among the map's accessibility
         /// children; activating it reports a tap on it.
         @Test func drawnMarkersAreButtonsVoiceOverCanActivate() async throws {
