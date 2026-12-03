@@ -13,6 +13,8 @@ from pathlib import Path
 
 import yaml
 
+from maqs.schemas import SchemaError, validate
+
 Bbox = tuple[float, float, float, float]
 
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -368,6 +370,22 @@ def _parse_base_pack(raw: dict, regions: dict[str, Region]) -> BasePack:
     return BasePack(id=pid, regions=tuple(names), max_zoom=max_zoom)
 
 
+_ENTRY_KINDS = {"regions": "region", "base_packs": "base pack"}
+
+
+def _schema_error(data: dict, exc: SchemaError) -> ConfigError:
+    """The schema's complaint, located by the region or base pack it is in and the key path."""
+    parts = list(exc.parts)
+    location: list[str] = []
+    if len(parts) >= 2 and parts[0] in _ENTRY_KINDS:
+        location.append(f"{_ENTRY_KINDS[parts[0]]} '{data[parts[0]][parts[1]]['id']}'")
+        parts = parts[2:]
+    field = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in parts).removeprefix(".")
+    if field:
+        location.append(field)
+    return ConfigError(f"{': '.join(location or ['top level'])}: {exc.message}")
+
+
 def load_config(path: Path) -> Config:
     """Parse and check regions.yaml; the first problem raises ConfigError saying what and where."""
     try:
@@ -395,10 +413,16 @@ def load_config(path: Path) -> Config:
     packs = tuple(_parse_base_pack(raw, regions) for raw in _entries(data, "base_packs"))
     if len({p.id for p in packs}) != len(packs):
         raise ConfigError("duplicate base pack id")
+    curvature = _parse_curvature(data.get("curvature"))
+    # The schema refuses what the checks above let through, a misspelled key above all.
+    try:
+        validate(data, "regions")
+    except SchemaError as exc:
+        raise _schema_error(data, exc) from exc
     return Config(
         schema_version=version,
         hd_max_zoom=hd_default,
         base_packs=packs,
         regions=tuple(regions.values()),
-        curvature=_parse_curvature(data.get("curvature")),
+        curvature=curvature,
     )

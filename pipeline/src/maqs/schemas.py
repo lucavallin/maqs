@@ -1,8 +1,8 @@
-"""JSON Schema validation for manifest.json and sources.json.
+"""JSON Schema validation for manifest.json, sources.json and regions.yaml.
 
 The schemas in config/schemas/ are the single source of truth. One rule they cannot state,
 min_zoom <= max_zoom on a tile source, is checked here after schema validation, for sources
-and for nothing else.
+and for nothing else; config.py checks the rules of regions.yaml that the schema cannot state.
 """
 
 from __future__ import annotations
@@ -23,16 +23,18 @@ SCHEMAS_DIR = Path(__file__).resolve().parents[3] / "config" / "schemas"
 class SchemaError(ValueError):
     """A document violates its schema; `path` locates the offending value."""
 
-    def __init__(self, path: str, message: str) -> None:
-        """`path` is the JSON pointer to the offending value, `message` what is wrong with it."""
+    def __init__(self, path: str, message: str, parts: tuple[str | int, ...] = ()) -> None:
+        """`path` is the JSON pointer to the offending value, `parts` its keys and indexes,
+        `message` what is wrong with it."""
         super().__init__(f"{path}: {message}")
         self.path = path
+        self.parts = parts
         self.message = message
 
 
 @cache
 def load_schema(name: str) -> dict[str, Any]:
-    """Load `config/schemas/<name>.schema.json` (`manifest` or `sources`)."""
+    """Load `config/schemas/<name>.schema.json` (`manifest`, `sources` or `regions`)."""
     path = SCHEMAS_DIR / f"{name}.schema.json"
     schema: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return schema
@@ -62,18 +64,26 @@ def _ecma_pattern(validator: Any, pattern: str, instance: Any, schema: Any) -> I
 
 
 _Validator = extend(Draft202012Validator, {"pattern": _ecma_pattern})
+# JSON Schema counts 10.0 as an integer, and YAML reads `10.0` as a float. An integer of
+# regions.yaml becomes a command argument or an OSM relation id, so there it must be an int.
+_YamlValidator = extend(
+    _Validator,
+    type_checker=_Validator.TYPE_CHECKER.redefine(
+        "integer", lambda _checker, value: isinstance(value, int) and not isinstance(value, bool)
+    ),
+)
 
 
 def validate(instance: object, name: str) -> None:
     """Raise SchemaError for the first violation (deepest path first, then alphabetical)."""
-    validator = _Validator(load_schema(name))
+    validator = (_YamlValidator if name == "regions" else _Validator)(load_schema(name))
     errors = sorted(
         validator.iter_errors(instance),
         key=lambda e: (-len(e.absolute_path), str(list(e.absolute_path)), e.message),
     )
     if errors:
         first = errors[0]
-        raise SchemaError(_pointer(first.absolute_path), first.message)
+        raise SchemaError(_pointer(first.absolute_path), first.message, tuple(first.absolute_path))
     if name == "sources":
         document = cast(dict[str, Any], instance)  # the schema guarantees an object
         for layer, sources in document["layers"].items():

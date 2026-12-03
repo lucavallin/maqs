@@ -305,7 +305,8 @@ flowchart LR
   manifest is assembled from the reports; `release.py` checks every asset
   before anything is published.
 - **Regions** are entries in `config/regions.yaml`, loaded and checked by
-  `pipeline/src/maqs/config.py`. `test` is a small box around Nevegal that builds
+  `pipeline/src/maqs/config.py` and against `config/schemas/regions.schema.json`,
+  which refuses a misspelled key. `test` is a small box around Nevegal that builds
   every layer in under five minutes and is never published.
 
 ### The package
@@ -358,7 +359,7 @@ maqs/
 ├── Tests/                   # the package's tests and the committed test-region fixtures (below)
 ├── Examples/MaqsDemo/       # a small SwiftUI app over the four products (below)
 ├── pipeline/                # the Python data pipeline (below)
-├── config/                  # regions.yaml, sources.json, the JSON Schemas of sources.json and
+├── config/                  # regions.yaml, sources.json, the JSON Schemas of both and of
 │                            #   manifest.json (below)
 ├── scripts/                 # fixture, golden and map-asset generators (below)
 ├── docs/                    # architecture, data format, decisions, specs and plans
@@ -696,7 +697,7 @@ pipeline/
 │   ├── validate.py                # checks every output before it is reported or released
 │   ├── report.py                  # build-report.json
 │   ├── manifest.py                # assembles manifest.json from the reports
-│   ├── schemas.py                 # JSON Schema validation of manifest.json and sources.json
+│   ├── schemas.py                 # JSON Schema validation of manifest.json, sources.json and regions.yaml
 │   ├── release.py                 # pre-publish checks and release notes
 │   ├── map_style.py               # the package's default styles from VersaTiles' styles
 │   └── terrain_golden.py · data_golden.py # the values the Swift tests compare against
@@ -716,7 +717,7 @@ config/
 ├── regions.yaml                   # the curvature road classes, the base packs, and the regions: ids, names,
 │                                  #   boxes, Geofabrik extracts, admin clips, the places' extent, expected counts
 ├── sources.json                   # the online tile providers clients read from main
-└── schemas/                       # manifest.schema.json, sources.schema.json
+└── schemas/                       # manifest.schema.json, regions.schema.json, sources.schema.json
 
 scripts/
 ├── update-fixtures.sh             # rebuilds the test fixtures with the pipeline, the goldens, the bundled
@@ -787,7 +788,7 @@ xcodebuild -scheme Maqs-Package -destination 'platform=iOS Simulator,name=iPhone
 cd pipeline
 uv run pytest -q                                   # unit tests, no network
 uv run pytest --run-network -q                     # plus the live test-region build
-uv run maqs check-config                           # regions.yaml (loaded and checked), sources.json against its schema
+uv run maqs check-config                           # regions.yaml (loaded and checked) and sources.json, each against its schema
 uv run maqs manifest --release data-ci --regions test  # a CI manifest from the test and base builds
 ```
 

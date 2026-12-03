@@ -515,3 +515,84 @@ def test_real_config_carries_places_across_the_borders():
     assert "europe/austria" in triveneto.places_neighbours
     assert cfg.region("test").places_extent == "clip"
     assert "europe/austria" in cfg.geofabrik_extracts()
+
+
+# config/schemas/regions.schema.json refuses what load_config used to ignore or coerce (ADR 0024,
+# change 3); each error names the region or base pack it is in.
+
+
+def test_rejects_a_misspelled_region_key(tmp_path):
+    with pytest.raises(ConfigError) as exc:
+        load_config(write(tmp_path, _region_with("bbox_bordr: 0")))
+    assert str(exc.value) == (
+        "region 'a': Additional properties are not allowed ('bbox_bordr' was unexpected)"
+    )
+
+
+def test_rejects_a_misspelled_top_level_key(tmp_path):
+    with pytest.raises(ConfigError) as exc:
+        load_config(write(tmp_path, MINIMAL.replace("hd_max_zoom: 13", "hd_max_zom: 14")))
+    assert str(exc.value) == (
+        "top level: Additional properties are not allowed ('hd_max_zom' was unexpected)"
+    )
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        pytest.param(
+            ONE_PACK.replace("max_zoom: 10", "max_zom: 10"),
+            "base pack 'p': Additional properties are not allowed ('max_zom' was unexpected)",
+            id="base-pack-key",
+        ),
+        pytest.param(
+            _region_with("osm: { geofabrik: europe/italy/nord-est, extract: x }"),
+            "region 'a': osm: Additional properties are not allowed ('extract' was unexpected)",
+            id="osm-key",
+        ),
+        pytest.param(
+            _region_with("clip: { admins: [43648] }"),
+            "region 'a': clip: Additional properties are not allowed ('admins' was unexpected)",
+            id="clip-key",
+        ),
+        pytest.param(
+            _region_with("places: { extend: bbox }"),
+            "region 'a': places: Additional properties are not allowed ('extend' was unexpected)",
+            id="places-key",
+        ),
+        pytest.param(
+            _region_with("trails: { sources: [osm], priority: 1 }"),
+            "region 'a': trails: Additional properties are not allowed ('priority' was unexpected)",
+            id="trails-key",
+        ),
+        pytest.param(
+            MINIMAL + "curvature:\n  highway: [primary]\n",
+            "curvature: Additional properties are not allowed ('highway' was unexpected)",
+            id="curvature-key",
+        ),
+        pytest.param(
+            _region_with("osm:"),
+            "region 'a': osm: None is not of type 'object'",
+            id="osm-null",
+        ),
+        pytest.param(
+            MINIMAL.replace("base_packs: []", "base_packs:"),
+            "base_packs: None is not of type 'array'",
+            id="base-packs-null",
+        ),
+        pytest.param(
+            MINIMAL.replace("[10.0, 45.0, 11.0, 46.0]", "['10.0', 45.0, 11.0, 46.0]"),
+            "region 'a': bbox[0]: '10.0' is not of type 'number'",
+            id="bbox-string",
+        ),
+        pytest.param(
+            MINIMAL.replace("[10.0, 45.0, 11.0, 46.0]", "[10.0, true, 11.0, 46.0]"),
+            "region 'a': bbox[1]: True is not of type 'number'",
+            id="bbox-boolean",
+        ),
+    ],
+)
+def test_the_schema_refuses(tmp_path, text, message):
+    with pytest.raises(ConfigError) as exc:
+        load_config(write(tmp_path, text))
+    assert str(exc.value) == message

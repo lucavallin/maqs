@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from maqs.config import MAX_ID_LENGTH
 from maqs.schemas import SCHEMAS_DIR, SchemaError, load_schema, validate
@@ -94,7 +95,7 @@ SOURCES = json.loads((ROOT / "config" / "sources.json").read_text(encoding="utf-
 
 
 def test_schema_files_exist_and_are_draft_2020_12():
-    for name in ("manifest", "sources"):
+    for name in ("manifest", "sources", "regions"):
         schema = load_schema(name)
         assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
         assert (SCHEMAS_DIR / f"{name}.schema.json").exists()
@@ -103,6 +104,21 @@ def test_schema_files_exist_and_are_draft_2020_12():
 def test_valid_manifest_and_sources_pass():
     validate(MANIFEST, "manifest")
     validate(SOURCES, "sources")
+
+
+REGIONS = yaml.safe_load((ROOT / "config" / "regions.yaml").read_text(encoding="utf-8"))
+
+
+def test_the_real_regions_yaml_passes():
+    validate(REGIONS, "regions")
+
+
+def test_an_integer_in_regions_yaml_is_not_a_float():
+    # JSON Schema counts 1.0 as an integer; regions.yaml's integers become command arguments.
+    with pytest.raises(SchemaError) as exc:
+        validate(broken(REGIONS, ["regions", 0, "bbox_border"], 0.0), "regions")
+    assert exc.value.path == "/regions/0/bbox_border", exc.value.message
+    assert exc.value.parts == ("regions", 0, "bbox_border")
 
 
 def test_ci_release_tag_is_valid_but_latest_is_not():

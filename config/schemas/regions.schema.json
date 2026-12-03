@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/lucavallin/maqs/main/config/schemas/regions.schema.json",
+  "title": "maqs regions configuration (config/regions.yaml)",
+  "$comment": "Shape, enums and ranges. pipeline/src/maqs/config.py keeps the defaults, the id rule (pattern, length, reserved ids; ADR 0030), unique ids, the base packs' region references and the rules that span fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "regions"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "hd_max_zoom": { "type": "integer", "minimum": 13 },
+    "curvature": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "highways": { "$ref": "#/$defs/strings" },
+        "exclude_surfaces": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "base_packs": { "type": "array", "items": { "$ref": "#/$defs/basePack" } },
+    "regions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/region" } }
+  },
+  "$defs": {
+    "id": { "type": "string" },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "extract": { "type": "string", "minLength": 1 },
+    "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+    "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+    "rowRange": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
+    "region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "bbox"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": {
+          "type": "object",
+          "required": ["it", "en"],
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "bbox": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            { "$ref": "#/$defs/longitude" },
+            { "$ref": "#/$defs/latitude" },
+            { "$ref": "#/$defs/longitude" },
+            { "$ref": "#/$defs/latitude" }
+          ]
+        },
+        "bbox_border": { "type": "integer", "minimum": 0 },
+        "fixture": { "type": "boolean" },
+        "hd_max_zoom": { "type": "integer", "minimum": 13 },
+        "osm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["geofabrik"],
+          "properties": { "geofabrik": { "$ref": "#/$defs/extract" } }
+        },
+        "clip": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "admin": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } }
+          }
+        },
+        "places": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "extent": { "enum": ["clip", "bbox"] },
+            "neighbours": { "type": "array", "items": { "$ref": "#/$defs/extract" } }
+          }
+        },
+        "trails": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sources"],
+          "properties": {
+            "sources": { "type": "array", "minItems": 1, "items": { "enum": ["osm"] } }
+          }
+        },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trails": { "$ref": "#/$defs/rowRange" },
+            "places": { "$ref": "#/$defs/rowRange" },
+            "curvature_segments": { "$ref": "#/$defs/rowRange" }
+          }
+        }
+      }
+    },
+    "basePack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "regions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "regions": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "max_zoom": { "type": "integer", "minimum": 0, "maximum": 14 }
+      }
+    }
+  }
+}
