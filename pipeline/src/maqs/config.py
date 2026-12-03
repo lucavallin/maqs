@@ -167,7 +167,8 @@ def _parse_bbox(raw: list, where: str) -> Bbox:
 
 
 def _check_id(kind: str, value: str) -> str:
-    if not ID_RE.match(value):
+    # fullmatch: with match, the pattern's $ would accept one trailing newline.
+    if not ID_RE.fullmatch(value):
         raise ConfigError(f"{kind} id {value!r} must match {ID_RE.pattern}")
     if len(value) > MAX_ID_LENGTH:
         raise ConfigError(f"{kind} id {value!r} must have at most {MAX_ID_LENGTH} characters")

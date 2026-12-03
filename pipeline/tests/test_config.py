@@ -134,6 +134,13 @@ def test_rejects_bad_id(tmp_path):
         load_config(write(tmp_path, MINIMAL.replace("id: a", "id: Bad_Id")))
 
 
+def test_rejects_an_id_with_a_trailing_newline(tmp_path):
+    # Python's $ also matches just before a final newline; the manifest schema would refuse the id
+    # only at release time, and PackID.isValidID on every client.
+    with pytest.raises(ConfigError, match=r"id 'a\\n' must match"):
+        load_config(write(tmp_path, MINIMAL.replace("id: a", 'id: "a\\n"')))
+
+
 LONGEST_ID = "a" * 64
 
 
