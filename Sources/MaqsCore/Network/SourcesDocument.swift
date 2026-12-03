@@ -67,6 +67,18 @@ enum SourcesDocument {
         return components.user == nil && components.password == nil
     }
 
+    /// The template's braces, read in order, are exactly `{z}`, `{x}` and `{y}`.
+    private static func hasEachPlaceholderOnceInOrder(_ template: String) -> Bool {
+        let bytes = Array(template.utf8)
+        let braces = bytes.indices.filter { bytes[$0] == UInt8(ascii: "{") || bytes[$0] == UInt8(ascii: "}") }
+        guard braces.count == 6 else { return false }
+        return zip(stride(from: 0, to: braces.count, by: 2), "zxy".utf8).allSatisfy { pair, name in
+            let open = braces[pair]
+            return bytes[open] == UInt8(ascii: "{") && braces[pair + 1] == open + 2 && bytes[open + 1] == name
+                && bytes[open + 2] == UInt8(ascii: "}")
+        }
+    }
+
     private static func convert(_ sources: [Document.Source], layer: String, kind: Kind) throws -> [TileSource] {
         if sources.isEmpty { throw SourcesError.invalid("\(layer): must not be empty") }
         return try sources.enumerated().map { index, source in
@@ -92,6 +104,16 @@ enum SourcesDocument {
             // and a prepend mark the `{` after it.
             let authority = source.tiles.utf8.dropFirst("https://".utf8.count).prefix { $0 != UInt8(ascii: "/") }
             if authority.contains(UInt8(ascii: "{")) { throw fail("tiles", "must have no { in its host") }
+            // The gateway matches the rest of a template literally, while a tile URL carries a line break, a `{`
+            // or a `}` percent-encoded, and it takes a URL whose placeholders repeat for no tile, so it would
+            // never route such a template's tiles either (ADR 0031). Scalars and bytes: CR LF is one Character,
+            // and a combining mark joins the `}` before it into one.
+            if source.tiles.unicodeScalars.contains(where: { "\n\r\u{2028}\u{2029}".unicodeScalars.contains($0) }) {
+                throw fail("tiles", "must have no line break")
+            }
+            guard hasEachPlaceholderOnceInOrder(source.tiles) else {
+                throw fail("tiles", "must have {z}, {x} and {y} once each, in that order, and no other { or }")
+            }
             let probe = ["{z}", "{x}", "{y}"].reduce(source.tiles) { $0.replacingOccurrences(of: $1, with: "0") }
             guard isPlainHTTPS(probe) else { throw fail("tiles", urlReason) }
             guard isPlainHTTPS(source.tilejson), let tilejson = URL(string: source.tilejson) else { throw fail("tilejson", urlReason) }

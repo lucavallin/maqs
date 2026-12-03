@@ -216,6 +216,34 @@ import MaqsTestSupport
         .init(name: "# joined to an enclosing mark", layer: "terrain",
               change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}#\u{20DD}" },
               message: "terrain.[0].tiles: must have no ? or #"),
+        // The gateway matches a template literally, while a tile URL carries a line break
+        // percent-encoded, so it would never route these either (ADR 0031). CR LF is one Character.
+        .init(name: "LF after {y}", layer: "basemap", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}\n" },
+              message: "basemap.[0].tiles: must have no line break"),
+        .init(name: "CR LF after {y}", layer: "terrain", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}\r\n.webp" },
+              message: "terrain.[0].tiles: must have no line break"),
+        .init(name: "U+2028 before {x}", layer: "landcover", change: { $0["tiles"] = "https://t.example/{z}/\u{2028}{x}/{y}" },
+              message: "landcover.[0].tiles: must have no line break"),
+        .init(name: "U+2029 before {z}", layer: "basemap", change: { $0["tiles"] = "https://t.example/\u{2029}{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have no line break"),
+        // The gateway takes a URL whose placeholders repeat for no tile, and a tile URL carries any
+        // other { or } percent-encoded, so it would never route these (ADR 0031).
+        .init(name: "{z} twice", layer: "basemap", change: { $0["tiles"] = "https://t.example/{z}/{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        .init(name: "{y} again after {y}", layer: "terrain", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}/{y}.webp" },
+              message: "terrain.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        .init(name: "placeholders out of order", layer: "landcover", change: { $0["tiles"] = "https://t.example/{x}/{z}/{y}" },
+              message: "landcover.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        .init(name: "another placeholder in the path", layer: "basemap", change: { $0["tiles"] = "https://t.example/{s}/{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        .init(name: "a stray }", layer: "terrain", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}}" },
+              message: "terrain.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        .init(name: "a stray {", layer: "landcover", change: { $0["tiles"] = "https://t.example/{{z}/{x}/{y}" },
+              message: "landcover.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        // A combining mark makes one Character with the } before it, hiding that {z} from a search by Character.
+        .init(name: "a repeated {z} joined to a combining mark", layer: "basemap",
+              change: { $0["tiles"] = "https://t.example/{z}\u{301}/{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
         .init(name: "tilejson with credentials", layer: "terrain", change: { $0["tilejson"] = "https://u@t.example/tiles.json" },
               message: "terrain.[0].tilejson: must be an https URL with a host and no credentials"),
         .init(name: "tilejson without host", layer: "basemap", change: { $0["tilejson"] = "https:///tiles.json" },
@@ -284,6 +312,15 @@ import MaqsTestSupport
     func placeholdersAfterHost(_ tiles: String) throws {
         let data = try bundledData(layer: "basemap") { $0["tiles"] = tiles }
         #expect(try SourcesDocument.decode(data).basemap.first?.tiles == tiles)
+    }
+
+    @Test("a tiles template with text before, between and after its placeholders is accepted", arguments: [
+        "https://t.example/v1/{z}-{x}/{y}@2x.webp",
+        "https://t.example/{z}/{x}/{y}.png",
+    ])
+    func textAroundPlaceholders(_ tiles: String) throws {
+        let data = try bundledData(layer: "terrain") { $0["tiles"] = tiles }
+        #expect(try SourcesDocument.decode(data).terrain.first?.tiles == tiles)
     }
 
     @Test("a corrupt cached file falls back to the bundled copy and a refresh overwrites it without If-None-Match")

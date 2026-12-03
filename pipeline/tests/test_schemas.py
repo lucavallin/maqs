@@ -376,16 +376,57 @@ def test_a_tiles_template_with_a_query_or_fragment_is_rejected(tiles):
 )
 @pytest.mark.parametrize(
     "template",
-    ["/{t}{{z}}/{{x}}/{{y}}", "/{{z}}/{t}{{x}}/{{y}}", "/{{z}}/{{x}}/{t}{{y}}"],
-    ids=["before {z}", "before {x}", "before {y}"],
+    [
+        "/{t}{{z}}/{{x}}/{{y}}",
+        "/{{z}}/{t}{{x}}/{{y}}",
+        "/{{z}}/{{x}}/{t}{{y}}",
+        "/{{z}}/{{x}}/{{y}}{t}",
+        "/{{z}}/{{x}}/{{y}}{t}.webp",
+    ],
+    ids=["before {z}", "before {x}", "before {y}", "at the end", "after {y}"],
 )
 def test_a_tiles_template_with_a_line_terminator_is_rejected(template, terminator):
-    # ECMA-262's `.` stops at all four and Python's only at LF (ADR 0024, change 2).
+    # ECMA-262's `.` stops at all four and Python's only at LF (ADR 0024, change 2). After {y}
+    # too: the map's tile gateway would never match a tile URL to such a template, since a URL
+    # carries the terminator percent-encoded (ADR 0031).
     tiles = BASEMAP_TILES + template.format(t=terminator)
     doc = broken(SOURCES, ["layers", "basemap", 0, "tiles"], tiles)
     with pytest.raises(SchemaError) as exc:
         validate(doc, "sources")
     assert exc.value.path == "/layers/basemap/0/tiles", exc.value.message
+
+
+@pytest.mark.parametrize(
+    "tiles",
+    [
+        "https://t.example/{z}/{z}/{x}/{y}",
+        "https://t.example/{z}/{x}/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}/{y}",
+        "https://t.example/{z}/{x}/{y}{z}.webp",
+        "https://t.example/{s}/{z}/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}@{ratio}",
+        "https://t.example/{z}/{x}/{y}}",
+        "https://t.example/{{z}/{x}/{y}",
+    ],
+    ids=[
+        "{z} twice",
+        "{x} twice",
+        "{y} twice",
+        "{z} again after {y}",
+        "another placeholder before {z}",
+        "another placeholder after {y}",
+        "a stray }",
+        "a stray {",
+    ],
+)
+def test_a_tiles_template_with_a_repeated_placeholder_or_another_brace_is_rejected(tiles):
+    # The map's tile gateway takes a URL whose placeholders repeat for no tile, and matches the
+    # rest of a template literally, where a tile URL carries `{` and `}` percent-encoded, so it
+    # would never route such a template's tiles (ADR 0031).
+    doc = broken(SOURCES, ["layers", "terrain", 0, "tiles"], tiles)
+    with pytest.raises(SchemaError) as exc:
+        validate(doc, "sources")
+    assert exc.value.path == "/layers/terrain/0/tiles", exc.value.message
 
 
 def schema_patterns(node: object) -> list[str]:
