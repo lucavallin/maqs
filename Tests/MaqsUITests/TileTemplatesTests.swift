@@ -57,6 +57,19 @@ import Testing
             == TileRequest(layer: .basemap, z: 14, x: 8710, y: 5850))
     }
 
+    /// sources.json allows every character a URL path keeps as written and `%` with two hex digits (ADR 0031); the
+    /// gateway must route a template made of them, through the URL it makes and the one NSURL makes for MapLibre.
+    @Test func routesATemplateOfEveryCharacterSourcesJSONAllows() throws {
+        let template = "https://t.example/A-Z_a.z~!$&'()*+,;=:@/%2F%7e%41/{z}-{x}_{y}%41.webp"
+        let templates = TileTemplates(basemap: template, terrain: nil)
+        let tile = TileRequest(layer: .basemap, z: 14, x: 8710, y: 5850)
+        let url = try #require(templates.url(for: tile))
+        #expect(url.absoluteString == "https://t.example/A-Z_a.z~!$&'()*+,;=:@/%2F%7e%41/14-8710_5850%41.webp")
+        #expect(templates.request(for: url) == tile)
+        let viaNSURL = try #require(NSURL(string: url.absoluteString) as URL?)
+        #expect(templates.request(for: viaNSURL) == tile)
+    }
+
     @Test func aMissingTerrainTemplateMatchesNothingForTerrain() {
         let templates = TileTemplates(basemap: versatiles.basemap, terrain: nil)
         #expect(request(templates, "https://tiles.versatiles.org/tiles/elevation/12/2177/1462") == nil)

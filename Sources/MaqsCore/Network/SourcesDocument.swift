@@ -67,6 +67,41 @@ enum SourcesDocument {
         return components.user == nil && components.password == nil
     }
 
+    /// The bytes RFC 3986 keeps as written in a path, besides `%` with two hex digits: letters, digits, `-._~`, the
+    /// sub-delimiters `!$&'()*+,;=`, `:`, `@` and `/`. Foundation and NSURL keep each of them (probed 2026-12-03).
+    private static let pathBytes = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/".utf8)
+
+    /// The template is ASCII, and its path, from the first `/` after the scheme's, holds only `pathBytes`, `%` with two
+    /// hex digits, and the placeholders, which `hasEachPlaceholderOnceInOrder` has already checked.
+    private static func keepsItsPathAsWritten(_ template: String) -> Bool {
+        let bytes = Array(template.utf8)
+        guard bytes.allSatisfy({ $0 < 0x80 }),
+              var index = bytes.indices.dropFirst("https://".utf8.count).first(where: { bytes[$0] == UInt8(ascii: "/") })
+        else { return false }
+        func isHex(_ offset: Int) -> Bool {
+            index + offset < bytes.count && Character(UnicodeScalar(bytes[index + offset])).isHexDigit
+        }
+        while index < bytes.count {
+            switch bytes[index] {
+            case UInt8(ascii: "{"): index += 3
+            case UInt8(ascii: "%"):
+                guard isHex(1), isHex(2) else { return false }
+                index += 3
+            case let byte where pathBytes.contains(byte): index += 1
+            default: return false
+            }
+        }
+        return true
+    }
+
+    /// No placeholder is followed by a digit or another placeholder. Every `}` closes a placeholder by now.
+    private static func separatesItsPlaceholders(_ template: String) -> Bool {
+        let bytes = Array(template.utf8)
+        return zip(bytes, bytes.dropFirst()).allSatisfy { byte, next in
+            byte != UInt8(ascii: "}") || !(next == UInt8(ascii: "{") || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(next))
+        }
+    }
+
     /// The template's braces, read in order, are exactly `{z}`, `{x}` and `{y}`.
     private static func hasEachPlaceholderOnceInOrder(_ template: String) -> Bool {
         let bytes = Array(template.utf8)
@@ -113,6 +148,15 @@ enum SourcesDocument {
             }
             guard hasEachPlaceholderOnceInOrder(source.tiles) else {
                 throw fail("tiles", "must have {z}, {x} and {y} once each, in that order, and no other { or }")
+            }
+            // Likewise any character a URL path does not keep as written (RFC 3986), which NSURL, through which
+            // MapLibre makes its requests, percent-encodes; and the gateway reads a placeholder's digits greedily, so
+            // a digit or placeholder right after one runs into it (ADR 0031).
+            guard keepsItsPathAsWritten(source.tiles) else {
+                throw fail("tiles", "must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}")
+            }
+            guard separatesItsPlaceholders(source.tiles) else {
+                throw fail("tiles", "must have no digit or placeholder right after {z}, {x} or {y}")
             }
             let probe = ["{z}", "{x}", "{y}"].reduce(source.tiles) { $0.replacingOccurrences(of: $1, with: "0") }
             guard isPlainHTTPS(probe) else { throw fail("tiles", urlReason) }

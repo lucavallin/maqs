@@ -533,3 +533,70 @@ def test_ids_of_65_characters_are_refused(path, where):
 
 def test_the_manifest_schema_caps_ids_at_the_config_limit():
     assert load_schema("manifest")["$defs"]["id"]["maxLength"] == MAX_ID_LENGTH
+
+
+# The map's tile gateway matches the rest of a template literally against a tile URL's path, which
+# Foundation (and so MapLibre, through NSURL) writes percent-encoded wherever RFC 3986 does not keep
+# a character as it is: a space, a non-ASCII letter, a `%` without two hex digits. And it reads a
+# placeholder's digits greedily, so a digit or placeholder right after one runs into it. Either
+# way it would claim no tile of such a template (ADR 0031).
+@pytest.mark.parametrize(
+    "tiles",
+    [
+        "https://t.example/a b/{z}/{x}/{y}",
+        "https://t.example/café/{z}/{x}/{y}",
+        "https://t.example/́{z}/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}\t",
+        'https://t.example/"{z}"/{x}/{y}',
+        "https://t.example/<{z}>/{x}/{y}",
+        "https://t.example/a|b\\c^d`e/{z}/{x}/{y}",
+        "https://t.example/[{z}]/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}\x7f",
+        "https://t.example/a%zz/{z}/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}%4",
+        "https://t.example/100%/{z}/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}2x.png",
+        "https://t.example/{z}0/{x}/{y}",
+        "https://t.example/{z}{x}/{y}",
+        "https://t.example/{z}/{x}{y}",
+    ],
+    ids=[
+        "space",
+        "non-ASCII letter",
+        "combining mark after the host's /",
+        "tab",
+        "double quote",
+        "angle brackets",
+        "other unsafe ASCII",
+        "square brackets",
+        "DEL",
+        "% without hex digits",
+        "% cut short",
+        "% at a segment's end",
+        "digit after {y}",
+        "digit after {z}",
+        "{x} right after {z}",
+        "{y} right after {x}",
+    ],
+)
+def test_a_tiles_template_the_gateway_cannot_route_is_rejected(tiles):
+    doc = broken(SOURCES, ["layers", "basemap", 0, "tiles"], tiles)
+    with pytest.raises(SchemaError) as exc:
+        validate(doc, "sources")
+    assert exc.value.path == "/layers/basemap/0/tiles", exc.value.message
+
+
+@pytest.mark.parametrize(
+    "tiles",
+    [
+        "https://t.example/A-Z_a.z~!$&'()*+,;=:@/%2F%7e%41/{z}/{x}/{y}",
+        "https://t.example/{z}-{x}_{y}.webp",
+        "https://t.example/v1/{z}/{x}/{y}@2x.png",
+        "https://t.example/{z}/{x}/{y}%41",
+    ],
+    ids=["every path character", "one segment", "text after {y}", "an escape after {y}"],
+)
+def test_a_tiles_template_of_url_path_characters_is_accepted(tiles):
+    # Each character RFC 3986 keeps in a path, and % with two hex digits, which Foundation and
+    # NSURL keep as written (probed 2026-12-03), so the gateway matches them literally.
+    validate(broken(SOURCES, ["layers", "basemap", 0, "tiles"], tiles), "sources")

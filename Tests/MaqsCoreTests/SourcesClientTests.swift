@@ -244,6 +244,29 @@ import MaqsTestSupport
         .init(name: "a repeated {z} joined to a combining mark", layer: "basemap",
               change: { $0["tiles"] = "https://t.example/{z}\u{301}/{z}/{x}/{y}" },
               message: "basemap.[0].tiles: must have {z}, {x} and {y} once each, in that order, and no other { or }"),
+        // The gateway matches the rest of a template literally, while NSURL, through which MapLibre makes its
+        // requests, writes these characters percent-encoded in a tile URL, and the gateway reads a
+        // placeholder's digits greedily, so a digit or placeholder right after one runs into it (ADR 0031).
+        .init(name: "a space in the path", layer: "basemap", change: { $0["tiles"] = "https://t.example/a b/{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "a non-ASCII letter in the path", layer: "terrain", change: { $0["tiles"] = "https://t.example/caf\u{E9}/{z}/{x}/{y}" },
+              message: "terrain.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "a combining mark after the host's /", layer: "basemap", change: { $0["tiles"] = "https://t.example/\u{301}{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "a non-ASCII host", layer: "landcover", change: { $0["tiles"] = "https://t\u{E9}.example/{z}/{x}/{y}" },
+              message: "landcover.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "angle brackets in the path", layer: "basemap", change: { $0["tiles"] = "https://t.example/<{z}>/{x}/{y}" },
+              message: "basemap.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "a % without hex digits", layer: "terrain", change: { $0["tiles"] = "https://t.example/a%zz/{z}/{x}/{y}" },
+              message: "terrain.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "a % cut short at the end", layer: "basemap", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}%4" },
+              message: "basemap.[0].tiles: must be ASCII, with only letters, digits, -._~!$&'()*+,;=:@/ and %XX in its path besides {z}, {x} and {y}"),
+        .init(name: "a digit after {y}", layer: "basemap", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}2x.png" },
+              message: "basemap.[0].tiles: must have no digit or placeholder right after {z}, {x} or {y}"),
+        .init(name: "a digit after {z}", layer: "terrain", change: { $0["tiles"] = "https://t.example/{z}0/{x}/{y}" },
+              message: "terrain.[0].tiles: must have no digit or placeholder right after {z}, {x} or {y}"),
+        .init(name: "{x} right after {z}", layer: "landcover", change: { $0["tiles"] = "https://t.example/{z}{x}/{y}" },
+              message: "landcover.[0].tiles: must have no digit or placeholder right after {z}, {x} or {y}"),
         .init(name: "tilejson with credentials", layer: "terrain", change: { $0["tilejson"] = "https://u@t.example/tiles.json" },
               message: "terrain.[0].tilejson: must be an https URL with a host and no credentials"),
         .init(name: "tilejson without host", layer: "basemap", change: { $0["tilejson"] = "https:///tiles.json" },
@@ -314,6 +337,8 @@ import MaqsTestSupport
     @Test("a tiles template with text before, between and after its placeholders is accepted", arguments: [
         "https://t.example/v1/{z}-{x}/{y}@2x.webp",
         "https://t.example/{z}/{x}/{y}.png",
+        "https://t.example/A-Z_a.z~!$&'()*+,;=:@/%2F%7e%41/{z}/{x}/{y}",
+        "https://t.example/{z}/{x}/{y}%41",
     ])
     func textAroundPlaceholders(_ tiles: String) throws {
         let data = try bundledData(layer: "terrain") { $0["tiles"] = tiles }
