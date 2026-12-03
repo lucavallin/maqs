@@ -1,5 +1,7 @@
 # Pipeline skeleton and tile layers (Phase 1, plan 1)
 
+> **Historical record.** Written on 2026-10-08 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-08 · **Status:** approved design, awaiting implementation plan · **Depends on:** `docs/BRIEF.md` (amended), ADRs 0001, 0003–0008.
 
 ## Goal

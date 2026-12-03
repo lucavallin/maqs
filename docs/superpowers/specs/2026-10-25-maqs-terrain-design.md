@@ -1,5 +1,7 @@
 # Swift package, sub-project 2: `MaqsTerrain` — design
 
+> **Historical record.** Written on 2026-10-25 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-25 · **Status:** approved by the owner 2026-10-26
 **Brief:** `docs/BRIEF.md` § Phase 4, MaqsTerrain · **Builds on:** ADR 0008 (terrain API shape, online opt-out, privacy), 0011 (the pipeline's sampling and ascent rules), 0012 (`sources.json`), 0014 (`MaqsCore`; the open question of how `MaqsTerrain` gets online provider values)
 

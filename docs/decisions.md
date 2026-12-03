@@ -298,7 +298,7 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 
 ## 0010 — Geometry encoding and the Python libraries for the data layers
 
-**Date:** 2026-10-15 · **Status:** accepted
+**Date:** 2026-10-15 · **Status:** accepted; amended 2026-12-03: build vs adopt for the PMTiles reader, the polyline codec and the geometry helpers, and Pillow 13.0.0 (*Amendment*, below)
 
 **Context.** The brief asks for one compact geometry encoding for every layer, encoded polyline or float32 blobs, chosen by ADR. Size matters most for curvature: ADR 0008 wants the curvature file for the three launch regions under 30 MB so apps can bundle it. The Swift package decodes every geometry it reads on the device, with system frameworks only. The data layers also need two things the CLIs do not do: assembling hiking relations from their member ways (`osmium export` skips route relations, ADR 0001) and reading terrain tiles for ascent and descent.
 
@@ -314,6 +314,12 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 - shapely: nothing needs it. osmium cuts by polygon, and the geometry the layers use (distances, circles, resampling) is a few functions in `geometry.py`.
 
 **Consequences.** `MaqsData` decodes polyline6 and splits trail geometry on `;`; the worked example in `data-format.md` is ready-made test data. The Swift products link nothing new. The pipeline goes from two direct runtime dependencies (`click`, `pyyaml`) to four. ADR 0008's curvature size result is in ADR 0011.
+
+**Amendment (2026-12-03): build vs adopt for the PMTiles reader, the polyline codec and the geometry helpers; Pillow 13.0.0.** The pipeline keeps its own code for all three. The packages were read on PyPI and in their sources on 2026-12-02 (ADR 0022, rows 5, 7–9, 14 and 15).
+- PMTiles reader: PyPI `pmtiles` 3.8.1 (BSD-3-Clause, uploaded 2026-09-16, no dependencies) inflates every directory with `gzip.decompress` and no cap, reads varints of any length, checks no offset against the file or its section, and inflates metadata with no cap. `pmtiles_header.py` and `pmtiles_reader.py` cap and bounds-check all of that, and `validate.py` reads the header and metadata of every archive through `pmtiles_header.py` before a release, so the package would weaken the release gate, and wrapping it would mean adding every check back. Exit cost had it been adopted: about 300 lines, mirrored by the Swift reader in `MaqsPMTiles`.
+- Polyline codec: `polyline` 2.0.5 (MIT, 2026-11-09) rounds half away from zero, while `encode_polyline` rounds half to even, as Python's `round` does and as the Swift test encoder (`Polyline6Encoder`) copies. For a million random latitudes between 45° and 47°, given as OSM stores them, the two differ in about 5 % of values, by 1e-6° (0.11 m), so a switch would change every released geometry, the fixtures and `data-golden.json`, to save 44 lines. The Swift packages (raphaelmor/Polyline, gis-tools) also round half away from zero, and their decoders accept input cut off in the middle of a value. No test pins the rounding of a tie yet: 46.1234565 encodes as `_{c~vA` half to even and as `a{c~vA` half away from zero.
+- Geometry helpers: `haversine` 2.9.0 (2024-11-28) uses the same radius and formula but had no commit after 2025-04-24, which fails the maintenance bar of ADR 0022; pyproj and geographiclib solve distances on an ellipsoid, which the format does not use; no package computes the three-point circle in the pipeline's local plane, and `data-golden.json` ties the Python and Swift versions together.
+- Pillow: `pipeline/uv.lock` holds 13.0.0 (released 2026-10-16) since 9a933ff (2026-10-28). The "12.3.0" above, and its date, are as of 2026-10-15. ADR 0023 lists the pipeline's dependencies as of 2026-12-03.
 
 ---
 
@@ -406,7 +412,7 @@ How the bytes split between tables and indexes has not been measured. The decisi
 
 ## 0012 — Manifest, sources and the compatibility rule
 
-**Date:** 2026-10-16 · **Status:** accepted (owner decision 2026-10-16); the open question on the online opt-out of ADR 0008 is closed by 0014 (an app-side setting, `onlineTiles`)
+**Date:** 2026-10-16 · **Status:** accepted (owner decision 2026-10-16); the open question on the online opt-out of ADR 0008 is closed by 0014 (an app-side setting, `onlineTiles`); amended 2026-12-03: what MaqsCore does with an unreadable layer, and the ECMA dot (*Amendment*, below)
 
 **Context.** Phase 2 of the brief defines the two files every client reads: `manifest.json`, one per data release, and `config/sources.json` on `main`. Shipped apps parse both, and an app on someone's phone keeps reading new releases for months without an update, so the two formats are a public API. Each layer's schema will change on its own schedule, and some changes will come before the Swift package (Phase 4) exists. The manifest also has to list the base pack (ADR 0007) and give each layer's OSM date separately, because the VersaTiles basemap lags Geofabrik by months (ADR 0004).
 
@@ -448,11 +454,15 @@ How the bytes split between tables and indexes has not been measured. The decisi
 - A `dist/` built before the versioned names is rebuilt, not reused: `maqs manifest` refuses its reports.
 - The curvature size question (ADR 0011) is unaffected.
 
+**Amendment (2026-12-03): what `MaqsCore` does with an unreadable layer, and the ECMA dot.** Two statements above do not hold as written.
+- The first decision bullet says that "a layer it cannot read is unavailable while the others keep working". That holds for the catalog: a layer offered only in versions the package cannot read is listed as unreadable, and the pack's other layers stay in the catalog. It does not hold for installs. `MaqsCore` refuses to install or update a pack, before any request, while any layer the app configured is unreadable (`DownloadError.layerUnreadable` from `Installer.plan`, pinned by `InstallerTests.unreadable`). So once a carry-over window closes, an older app keeps the files it has installed and installs or updates none of that pack's layers. Step 3 of the compatibility rule in `docs/data-format.md` now says so. Making the refusal per layer, so that the readable layers still install, is a behaviour change left to the owner.
+- The bullet on ECMA-262 patterns says that the schemas and `maqs/schemas.py` work around the differences with Python's `re`. They do for `\d` (the schemas spell `[0-9]`) and for a final `$`, but not for `.`. In ECMA-262 it matches no line terminator (LF, CR, U+2028, U+2029); in Python's `re` it matches everything but LF, and `schemas.py` leaves it as it is. So the `tiles` pattern of `sources.schema.json` accepts a template with a CR or a U+2028 before its `{y}`, which an ECMA-262 validator rejects; checked through `maqs.schemas.validate` on 2026-12-03, where an LF there is rejected. ADR 0024 proposes two ways to close the gap.
+
 ---
 
 ## 0013 — Release workflow
 
-**Date:** 2026-10-16 · **Status:** accepted (owner decision 2026-10-16); amended 2026-12-02: Dependabot version updates, locked uv syncs in the gate workflows and exact pins for the gate tools (*Amendment*, below)
+**Date:** 2026-10-16 · **Status:** accepted (owner decision 2026-10-16); amended 2026-12-02: Dependabot version updates, locked uv syncs in the gate workflows and exact pins for the gate tools (*Amendment*, below); amended 2026-12-03: verified tool installs (*Amendment*, below)
 
 **Context.** Phase 3 of the brief asks for `build-maps.yml`: a monthly cron and a manual dispatch with optional `region` and `layers` inputs, one job that downloads the Geofabrik extract and shares it, a matrix job per region, and a final job that assembles `manifest.json`, creates the `data-YYYY-MM` release with `gh`, uploads every asset and marks the release latest. Re-running a month must replace its assets. The release is the production endpoint: every installed app reads `releases/latest/download/manifest.json`, so a month that failed halfway must never become latest. ADR 0012 adds two requirements. The new manifest is assembled with the latest published one as `--previous`, and the files that carried entries name stay online.
 
@@ -538,11 +548,13 @@ Not done yet: pinning uv itself with `[tool.uv] required-version`, read by every
 
 Checked with uv 0.11.3 on 2026-12-02, on a copy of `pipeline/` whose `pyproject.toml` no longer matched its lock: `uv sync --frozen` exits 0, `uv sync --locked` and `UV_LOCKED=1 uv sync` exit 1, and `UV_LOCKED=1 uv sync --frozen` exits 2. Read on 2026-11-27: GitHub's list of Dependabot ecosystems (`swift` and `uv` supported), its guide to keeping actions up to date (`github-actions` with directory `/`), its changelog of 2022-10-31 (the version comment of a SHA pin is updated with the SHA), its Actions security guide (no Dependabot alerts for actions pinned to a SHA), and uv's sync and environment docs (`--locked`, `--frozen`, `UV_LOCKED`).
 
+**Amendment (2026-12-03): verified tool installs.** On Ubuntu, `pipeline/bootstrap.sh` checks each download against a pinned SHA-256 before it installs it (`fetch_verified`: the versatiles `.deb` and the go-pmtiles tarball, one pin per architecture) and each source clone against a pinned commit (`clone_at`: libosmium, osmium-tool and tippecanoe). Those binaries build the published data, and the tools cache keeps them across runs, so a replaced asset or a moved tag would otherwise go straight into a release. The pins were read from GitHub on 2026-12-02: the asset digests from the releases, the commits from the tags. versatiles stays on the `.deb` with GitHub's digest; its tarball comes with a `.sha256` from the same release, but whether the two install the same thing was not compared. The tools-cache key in `pipeline.yml` also hashes `bootstrap.sh`, so a pull request that changes a pin misses the cache and runs the verified install in its smoke job. `pipeline/tests/test_tool_pins.py` keeps the versions equal in `bootstrap.sh`, `tools.PINS` and the `TOOLS_KEY` of both workflows, and `test_bootstrap.py` runs the two helpers against a matching digest, a wrong digest and a moved tag. Not done, because both change the release workflow and need a reviewed change: the tools-cache key in `build-maps.yml` does not hash `bootstrap.sh`, so its legs no longer reuse the entry `pipeline.yml` writes on `main` and may install the tools again; and `TOOLS_KEY` does not name libosmium, so a libosmium bump alone leaves the key of `build-maps.yml` unchanged.
+
 ---
 
 ## 0014 — `MaqsCore`: one entry point, manifest-driven discovery, verified installs
 
-**Date:** 2026-10-16 · **Status:** accepted (owner decisions 2026-10-16); the open question of decision 5 on how `MaqsTerrain` receives the online provider values is closed by 0015 (its own `OnlineTerrainSource`), and for `MaqsUI` by 0017 (it depends on `MaqsCore`); file protection amended by 0016, which also amends the consequence that an open file stays readable (true for the PMTiles archives, not for the SQLite files `MaqsData` reads); warnings as errors moved from `Package.swift` to the CI commands by 0018
+**Date:** 2026-10-16 · **Status:** accepted (owner decisions 2026-10-16); the open question of decision 5 on how `MaqsTerrain` receives the online provider values is closed by 0015 (its own `OnlineTerrainSource`), and for `MaqsUI` by 0017 (it depends on `MaqsCore`); file protection amended by 0016, which also amends the consequence that an open file stays readable (true for the PMTiles archives, not for the SQLite files `MaqsData` reads); warnings as errors moved from `Package.swift` to the CI commands by 0018; amended 2026-12-03: build vs adopt for the document cache, file hashing and the atomic install, and records checked on read (*Amendment*, below)
 
 **Context.** Phase 4 of the brief is the Swift package. It is built in four sub-projects, in this order: the package skeleton with `MaqsCore`, then `MaqsTerrain`, then `MaqsData`, then `MaqsUI` with the demo app. This ADR covers the first: `Package.swift`, `swift.yml`, the test fixtures and `MaqsCore`. Besides downloads and storage, the package discovers regions. It reads what the latest data release offers from `releases/latest/download/manifest.json`, never through the GitHub REST API, and tells the app. Two documents cross a trust boundary on the way in: the manifest decides which files land on the user's disk, and `sources.json` decides which hosts the app talks to.
 
@@ -623,11 +635,17 @@ On iOS the app forwards `application(_:handleEventsForBackgroundURLSession:compl
 - Decided before `v0.1.0` (sub-project 4): persisting install intents, or exposing pending transfers, so that the app need not remember them; an explicit `Codable` shape for `PackID` in `pack.json`; a public `MaqsState` initializer for SwiftUI previews; a `PackState` that keeps the installed pack visible while it updates or after a failed update; that `remove` of a bundled pack leaves in place a downloaded record with the same id; and that `remove` does not cancel a background transfer restored after a relaunch that no caller has joined.
 - Deferred to later sub-projects: power-loss durability (no `fsync`); a `downloading` state for a background transfer the system reconnects after a relaunch, which today shows only when `install` is called again; and caching in `onlineSources`, which reads the `sources.json` file on every call, so `MaqsUI` should read it once rather than per tile.
 
+**Amendment (2026-12-03): build vs adopt for the document cache, file hashing and the atomic install; records checked on read.** `MaqsCore` keeps its own code for all three (ADR 0022, rows 21, 30 and 31). Apple's documentation was read on 2026-12-02.
+- The cache of `manifest.json` and `sources.json` stays `CachedDocument`: the document, its ETag and its fetch date under Application Support, replaced only by a document that passed its checks. `URLCache` stores whatever 2xx arrives, and the system may evict it at any time. The HTTP session, though, is a copy of `URLSessionConfiguration.default`, whose `urlCache` is "the shared URL cache object", so the app's `URLCache.shared` keeps the documents as well. A probe on 2026-12-02 (a local server answering with an ETag and `Cache-Control: max-age=300`; macOS 27, Swift 6.4.2) showed the effect: a second `.useProtocolCachePolicy` request with `If-None-Match` set by hand, as `HTTPClient` sends it, got a 200 from the cache without reaching the server, and with `urlCache = nil` the server answered 304. So `RefreshPolicy.always` can be answered from the app's cache while the server's `max-age` runs. Proposed, not done: `urlCache = nil` on the HTTP session's copy of the configuration ("To disable caching, set this property to `nil`").
+- Files are hashed with CryptoKit in streaming 1 MiB reads (`FileHash`), and since December 2026 each read drains its own autorelease pool, so memory stays near one chunk however large the file. Rejected: hashing a memory-mapped `Data`, because a file truncated while mapped raises SIGBUS instead of a typed error.
+- Installs stay a `rename(2)` and `.atomic` writes. Rejected: `FileManager.replaceItemAt(_:withItemAt:backupItemName:options:)`, whose documentation promises no data loss but not atomicity; on failure the original can be left at a temporary location.
+- Since December 2026 `PackStore.record(for:)` checks `pack.json` every time it reads it. The record must decode, name its own pack, and name only file names and SHA-256 digests that the manifest's rules accept, because they become path components and the file may come back from a device restore; otherwise it is `corruptRecord`. A layer with a missing file, or a file whose size differs from the record, is left out of the installed pack (`presentLayers(of:)`), and a pack with no layer left is not installed. This changes the read side only; the format is unchanged, and ADR 0029 proposes a versioned one.
+
 ---
 
 ## 0015 — `MaqsTerrain`: elevation, profiles and line of sight
 
-**Date:** 2026-10-26 · **Status:** accepted (owner decisions 2026-10-24 to 2026-10-26); the question it leaves open for `MaqsUI` is closed by 0017; the PMTiles reader moved to the internal target `MaqsPMTiles` by 0017, with this product's public API unchanged; amended 2026-10-30: `.hidden` also carries the horizon (*Amendment*, below); amended 2026-11-26: a horizon panorama (*Amendment*, below); amended 2026-12-02: the tile cache empties under memory pressure, and a call's memory per position (*Amendment*, below)
+**Date:** 2026-10-26 · **Status:** accepted (owner decisions 2026-10-24 to 2026-10-26); the question it leaves open for `MaqsUI` is closed by 0017; the PMTiles reader moved to the internal target `MaqsPMTiles` by 0017, with this product's public API unchanged; amended 2026-10-30: `.hidden` also carries the horizon (*Amendment*, below); amended 2026-11-26: a horizon panorama (*Amendment*, below); amended 2026-12-02: the tile cache empties under memory pressure, and a call's memory per position (*Amendment*, below); amended 2026-12-03: build vs adopt for the reader, gzip, geodesy, tile math, the limiter, the tile cache and image decoding, and the package paragraph (*Amendment*, below)
 
 **Context.** `MaqsTerrain` is the second of the four sub-projects of Phase 4 (ADR 0014). It answers how high the ground is at any coordinate, from the terrain archives of installed regions or from VersaTiles' online tiles outside them. It uses neither MapLibre nor `MaqsCore`, so an app that needs only elevation links this product alone. Line of sight sets the requirements: from where the user stands, which of the peaks around them can they see? `MaqsData` will supply the candidate peaks along a bearing, and `MaqsTerrain` decides which of them are visible. It is the only use that needs sight lines across many tiles. Spot elevations, routes and grids (ADR 0008) use the same sampler. ADR 0014 left open how the product receives the online provider values, because `TileSource` is a `MaqsCore` type.
 
@@ -739,11 +757,21 @@ The target of about 2 s for a full look on local data is met on macOS and missed
 - Not verified: whether the cool-down and the cap suit VersaTiles' real limit; the device and release-build timings; and the peak memory on older iPhones with the 64 MiB default, which is a parameter. The demo app (sub-project 4) measures the last two.
 - Still open from ADR 0014: whether `MaqsUI` depends on `MaqsCore`, and how it receives the online provider values.
 
+**Amendment (2026-12-03): build vs adopt for the reader, gzip, geodesy, tile math, the limiter, the tile cache and image decoding; the package paragraph.** The comparisons were made on 2026-12-02 against Apple's documentation and SDK headers and against the packages' sources (ADR 0022, rows 1, 3, 10, 16, 25, 32 and 33).
+- PMTiles reader: no Apple API reads PMTiles; MapLibre reads them internally, exposes no tile read and is iOS only. Rejected packages: pmtiles-swift (MIT OR Apache-2.0; 0.1.0 and 0.2.0, both of 2026-10-06) returns tiles "still compressed as stored" and would be a second Swift dependency, in two products; sfomuseum/swift-pmtiles does not parse PMTiles; ImmersiveMap's reader has `package` access, and its `PMTiles` product exposes only a writer; protomaps' `pmtiles.hpp` throws C++ exceptions, which Swift cannot catch, and checks no offset against the file. The reader stays.
+- Gzip: switching `Gzip.swift` to the system zlib (`internal import zlib`, windowBits 15 + 16) is proposed. It would take about 110 hand-written lines out of a parser of untrusted bytes, find the exact end of the stream, and accept exactly what the pipeline's `zlib.decompressobj(wbits=31)` accepts. That is stricter than today: a 200,000-case fuzz found 2,261 members that today's code accepts and zlib refuses and none the other way, and today's code still checks each of them against its CRC. Against it: the SDK's libz (1.2.12) cannot be pinned, the call needs C pointer interop, and CI's Xcode 26.6 was not tried. It contradicts the brief's "gzip via Compression" for the PMTiles reader, so the owner decides. Meanwhile the reader takes the last 8 bytes of a member as its trailer when they match, before it scans (since December 2026; the output is byte-identical on 237 real tiles); a CRC over the raw bytes is the remaining fallback if zlib is declined.
+- Geodesy: `CLLocation.distance(from:)` differs from the sphere the format documents (radius 6,371,008.8 m) by up to 2.9e-3 of the distance; Turf uses a radius of 6,373,000 m; gis-tools matches the sphere but would be a second dependency, in two products. `MaqsData` and `MaqsTerrain` keep their own copies (`Geometry/Geodesy.swift`, `Geodesy/Geodesy.swift`), because the products share no code; a third copy would justify an internal target, by ADR. The two copies do not name each other yet.
+- Web Mercator tile math (`WebMercator`, and `TileRouter.tileBox` in `MaqsUI`): gis-tools clamps the latitude and maps 180° to the last column, where the sampling rule of [`data-format.md`](data-format.md#elevation-sampling) gives no elevation from 85.05° on and wraps the longitude into [−180°, 180°). Ours stays.
+- `AsyncLimiter`: `httpMaximumConnectionsPerHost` does not limit requests over HTTP/2 ("HTTP/2 and later run multiple requests over a single connection and thus ignore this property") and cannot skip a queued request after a 429; `OperationQueue` is not async; a task group bounds one call, while the limit applies to the provider across calls. groue/Semaphore (MIT, 0.1.0, last commit 2024-07-28) fails the maintenance bar of ADR 0022, and swift-async-algorithms has no limiter. Ours stays.
+- `TileCache`: `NSCache`'s `totalCostLimit` "is not a strict limit", its eviction order "is not guaranteed", and Swift 6 refuses it as `Sendable` ("conformance of 'NSCache<KeyType, ObjectType>' to 'Sendable' is unavailable", `swiftc -typecheck` in Swift 6 mode with Swift 6.4.2 and the macOS 27.2 SDK, 2026-12-03). nicklockwood/LRUCache 1.3.0 (MIT) had no commit in the 90 days before 2026-12-02, puts a lock under an actor and would be this product's first dependency. The cache stays, and it empties under memory pressure (the 2026-12-02 amendment above).
+- Image decoding stays ImageIO, restricted to PNG and WebP by signature and `CGImageSourceGetType` since December 2026 (ADR 0025). `kCGImageSourceAllowableTypes` would do the same from iOS and macOS 27, so it waits for that deployment floor; `CGImageSourceSetAllowableTypes` is process-wide and can be set once, which a package must not do for its app.
+- The *Package* paragraph above no longer holds in two points: since ADR 0017 `MaqsTerrain` depends on the internal target `MaqsPMTiles`, and Compression and Synchronization moved there with the reader. `Sources/MaqsTerrain` imports Foundation, CoreLocation, CoreGraphics, ImageIO, os and `MaqsPMTiles`.
+
 ---
 
 ## 0016 — `MaqsData`: trails, places and roads from the installed files
 
-**Date:** 2026-10-27 · **Status:** accepted (owner decisions 2026-10-26); amends ADR 0014 on file protection
+**Date:** 2026-10-27 · **Status:** accepted (owner decisions 2026-10-26); amends ADR 0014 on file protection; amended 2026-12-03: build vs adopt for the SQLite wrapper and FTS5 quoting (*Amendment*, below)
 
 **Context.** `MaqsData` is the third of the four sub-projects of Phase 4 (ADR 0014). It reads the three SQLite layers of installed regions, on the device and with no network. Three uses set the requirements: the corners coming up while a ride is recorded, the places that lie along a sight line (their `ele` feeds `MaqsTerrain`'s visibility query, ADR 0015), and finding a hiking trail by its number or name. Map-matching stays with the app (ADR 0008). The design is in `docs/superpowers/specs/2026-10-26-maqs-data-design.md`.
 
@@ -831,11 +859,15 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 **Amendment (2026-11-27): places by name.** `Places.search(_:kinds:limit:)` finds places through `places_fts`, which every places file already carries. Each word of the text must be a word of the name, the last only its beginning, in any of its columns (`name` and the four languages), so `drei zin` finds a place whose German name is Drei Zinnen. Case and accents are ignored by the index's own tokenizer (`unicode61 remove_diacritics 2`). That tokenizer keeps `ß`, which has no decomposition, so a word with `ss` or `ß` is searched in both spellings: `grossglockner` finds Großglockner, and Triveneto's places hold 281 names with `ß`. The words are quoted the way trail search quotes them, the last one a prefix, and FTS5 rejecting an expression is no match, while a damaged index still throws; the two searches share that rule (`FullText`), so trail search gains the two spellings too. Results come highest `rank_score` first, ties by the lower id, each place once across files, from the first file; `kinds` filters, and `limit` is 1...500 (50 by default). There are no tiers and no distance order, unlike trail search: a place has no number to match exactly, and the caller knows where its user is and can order by distance itself. No schema or data change. Measured with the `sqlite3` CLI on Triveneto's places file from `data-2026-11` (43,610 places) on a Mac: about 9 ms for a single letter that matches 10,702 places, under 1 ms for a whole name.
 
+**Amendment (2026-12-03): build vs adopt for the SQLite wrapper and FTS5 quoting.** `MaqsData` keeps both (ADR 0022, rows 28 and 29; GRDB's sources and documentation read on 2026-12-02).
+- The wrapper (`Store/SQLite.swift`: open, prepare, bind, step) stays ours. GRDB 7.12.1 is healthy (MIT, the system SQLite, no remote packages, Swift 6 language mode), but it would be a second third-party Swift package, linked into `MaqsData` and so into every app that uses it, against the one-dependency budget and the independence of the products, to replace about 180 lines. What GRDB is for (records, migrations, its query interface, observation, pools) a read-only reader of fixed files does not need, and it would open the `immutable=1` URI only through Apple's `SQLITE_USE_URI` build option (seen on macOS 27 and the iOS 27 simulator, unverified on iOS 18). Leaving it later would mean rewriting every query of `Trails`, `Places` and `Roads`.
+- FTS5 quoting stays `FullText`. GRDB's `FTS5Pattern` uses other tokenizer and prefix rules, has no ß/ss rule (the 2026-11-27 amendment above) and creates throwaway in-memory databases, and it needs GRDB.
+
 ---
 
 ## 0017 — `MaqsUI`: the map, the tile gateway and the demo app
 
-**Date:** 2026-10-29 · **Status:** accepted (owner decisions 2026-10-28, look decisions 2026-10-29); closes the question ADR 0014 left open for `MaqsUI`; puts ADR 0007's base pack in use; amended 2026-11-25: long press, ranked markers, lines in several stretches and markers for VoiceOver (*Amendment*, below); amended 2026-12-02: the compiler enforces the MapLibre boundary (*Amendment*, below)
+**Date:** 2026-10-29 · **Status:** accepted (owner decisions 2026-10-28, look decisions 2026-10-29); closes the question ADR 0014 left open for `MaqsUI`; puts ADR 0007's base pack in use; amended 2026-11-25: long press, ranked markers, lines in several stretches and markers for VoiceOver (*Amendment*, below); amended 2026-12-02: the compiler enforces the MapLibre boundary (*Amendment*, below); amended 2026-12-03: MapLibre 7.x, its privacy manifest and the network delegate (*Amendment*, below)
 
 **Context.** `MaqsUI` is the last of the four sub-projects of Phase 4 (ADR 0014): a SwiftUI map over MapLibre Native that shows the basemap online or from installed regions, draws what an app hands it and credits the sources it shows. Three uses set the requirements: a ride, where the map follows the rider and the recorded track grows behind them; a hike, where a trail picked from the trails layer is drawn in the accent deep in valleys with no signal; and a sight line, a great-circle line along a bearing with the places along it as markers and the stretches out of sight drawn differently. The logic behind each (recording, the sight-line maths, search) stays in the app. The brief asks for the switching strategy between downloaded files and online tiles as an ADR. MapLibre's SwiftPM binary is iOS only (ADR 0003). The design is in `docs/superpowers/specs/2026-10-28-maqs-ui-design.md`, and [`docs/architecture.md`](architecture.md#map) describes the result.
 
@@ -939,6 +971,19 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 - **Not verified:** the long press with real touches (the tests call the handler and check the recognizer's settings), and VoiceOver on a device.
 
 **Amendment (2026-12-02): the compiler enforces the MapLibre boundary.** `MaqsUI` imports MapLibre with `internal import` (SE-0409), as it imports `MaqsPMTiles`, CryptoKit, Network and Synchronization, so a public declaration that names one of their types no longer compiles ("uses an internal type"). That covers what the line-based checks of the `guards` job of `swift.yml` can miss, such as a public signature split over several lines. A module takes the most permissive import of a dependency across its files, and the compiler refuses a plain import beside the internal ones ("ambiguous implicit access level"): only an explicit `public import` could make the dependency public again. The line-based checks stay as a backstop. Built with Xcode 27.2 (Swift 6.4.2) for macOS and the iOS simulator; CI's Xcode 26.6 has not built it yet.
+
+**Amendment (2026-12-03): MapLibre 7.x, its privacy manifest and the network delegate.**
+- **MapLibre 7.x, reviewed on 2026-12-02** from MapLibre's iOS changelog and its sources at `ios-v6.31.0` and `ios-v7.1.0`. 6.31.0 (2026-09-11) is the last 6.x release; 7.0.0 (2026-10-28) and 7.1.0 (2026-11-25) are stable, so the pinned line gets no more fixes. What 7.x changes here: the minimum iOS rises to 15.5, below the package's 18; the changelog removes no API `MaqsUI` uses (15 `MLN` symbols and `NSPredicate(mglJSONObject:)`), and Swift keeps `import MapLibre`; the headers still carry no concurrency annotations, so the `@preconcurrency` conformance stays; the ambient cache keeps `user_version` 6 and the same migrations, so devices need no migration; `interpolateExpiration` and the 429 path are unchanged, so the gateway's answers without expiry and its pause still hold, except that 7.1.0 retries at once when a `Retry-After` time has already passed (what MapLibre does with VersaTiles' `Retry-After: 1`, ADR 0001's amendment, was not checked at either version); raster-dem tiles load at the rounded zoom, which changes which terrain tiles hillshade asks for, so the gateway's counter tests must run again; and the release zip grows from 10,312,052 to 166,524,092 bytes, which every CI job without a package cache downloads at each resolve. Not verified: 7.1.0's privacy manifest in the shipped slices, its signature, the size it adds to an app, and whether it links with CI's Xcode 26.6. The choice is the owner's, before v0.1.0 and the device walk, so that the walk checks the version that ships: an update ADR that moves the range to `"7.1.0"..<"8.0.0"`, amends the brief (which pins below 7.0.0) and runs the simulator leg on Xcode 26.6, the demo build and a fresh resolve of both `Package.resolved` files; or a dated "stay on 6.31.0 until …".
+- **The 6.31.0 binary, verified on 2026-12-03** in the resolved package:
+
+  | Fact | Verified value | Source |
+  |---|---|---|
+  | Privacy manifest | one `PrivacyInfo.xcprivacy` in each slice (`ios-arm64`, `ios-arm64_x86_64-simulator`); both pass `plutil -lint` and say the same: `NSPrivacyTracking` false, no tracking domains, no collected data types, and the accessed API types FileTimestamp (`C617.1`), SystemBootTime (`35F9.1`) and UserDefaults (`CA92.1`) | `.build/artifacts/maplibre-gl-native-distribution/MapLibre/MapLibre.xcframework/*/MapLibre.framework/PrivacyInfo.xcprivacy` |
+  | Signature | no `_CodeSignature` in the XCFramework or in either framework: neither the XCFramework nor its slices are signed | `find .build/artifacts/maplibre-gl-native-distribution -name _CodeSignature` finds nothing |
+  | Checksum and revision | the distribution's `Package.swift` names `ios-v6.31.0/MapLibre.dynamic.xcframework.zip` with checksum `de3aaa435dd86768b06d90245e630d068dd7eef1491afae7217d1654c52c462a`, which SwiftPM checks on download; the root `Package.resolved` and the demo's pin revision `13e41ab3d77ff5113e7e5d4ee87803b1f81f5683` | `.build/checkouts/maplibre-gl-native-distribution/Package.swift`; both `Package.resolved` files |
+
+- **The gateway, not MapLibre's network delegate** (ADR 0022, row 22). `MLNNetworkConfigurationDelegate` can change a request (`willSendRequest:`) but not answer one, and its `delegate` property and `sessionForNetworkConfiguration:` are marked `:nodoc:` in the shipped `MLNNetworkConfiguration.h` ("experimental, likely to be removed or changed"); `MLNOfflineStorageDelegate` only rewrites a URL. None of them can serve a tile from an installed archive without a network request, so the `URLProtocol` gateway stays. 7.0.0's plugin API adds custom style layer types only.
+- **Lines and markers stay GeoJSON** (ADR 0022, rows 47 and 49). `LineFeatures` and `MarkerFeatures` build GeoJSON in plain Swift, tested on macOS, and `MLNShape(data:)` parses it. Native `MLN…Feature` objects would skip the JSON text, but the code and its tests would become iOS and simulator only, and MapLibre still converts every coordinate on the main actor. The Swift half took 11.7 ms for a 10,000-point track (on an M1 Pro Mac, not a device); the MapLibre half was not measured. Since December 2026 the map view skips a marker update whose keys and selection equal those it last applied, and forgets them at each style load (`MaqsMapView+Coordinator.swift`). Native features come only after a device measurement of a 10,000-point track shows `MLNShape(data:)` dominating. MapLibre itself stays (ADR 0023): no Apple renderer draws Shortbread vector tiles or reads PMTiles, and MapKit is excluded.
 
 ## 0018 — Warnings as errors from the CI commands, not from `Package.swift`
 
@@ -1060,3 +1105,337 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 - **Merging land cover into the basemap file:** one file per region again, but VersaTiles ships two containers and draws them as two sources; merging vector tiles is a tool and a format of our own to maintain.
 - **A basemap version bump:** Shortbread 1.1 needs none by its own policy, and a bump would carry `basemap.v1` files for a release with nothing to gain.
 - **No land cover:** the map below z10 would be flat background with OSM's few fills, and VersaTiles' own styles draw it.
+
+---
+
+## 0022 — Build vs adopt review, December 2026
+
+**Date:** 2026-12-03 · **Status:** accepted (the 51 keep verdicts); proposed (the switches, removals and the update of rows 1, 36, 42, 46, 48, 56 and 58, each the owner's decision); rows 38 and 49 are contested and keep the status quo
+
+**Context.** The package uses Apple's frameworks and one third-party package, MapLibre (ADRs 0003, 0017), and the pipeline a few Python packages and four CLIs (ADRs 0001, 0010, 0012, 0013). Most of the hand-written general-purpose code had never been compared with an Apple API or a package, and several dependencies had no recorded licence, upkeep or exit cost. Between 2026-11-27 and 2026-12-02 each such subject was weighed in both directions: Apple's frameworks and the Swift and Python standard libraries first, then the packages that do the same job, against the local code. Each verdict then met an argument for the opposite verdict. Package facts (licence, latest release, upkeep, dependencies) were read from PyPI, GitHub, the Swift Package Index and Apple's developer documentation on 2026-12-02 unless a row or an amendment says otherwise; probes ran on macOS 27 with Swift 6.4.2. A package meets the maintenance bar when it had a commit or a release in the 90 days before it was read. A verdict whose opposite argument found a decisive flaw, or on which two reviews disagreed, is contested and keeps the status quo.
+
+**Decision.** One row per subject: 51 keep ours, 7 switch, adopt, remove or update, 2 contested. "State" is the state on 2026-12-03: "done" names the file that shows it, "recorded" the ADR that holds the comparison, and "open" what is left and why. A dash means nothing is left to do.
+
+| # | Subject | Verdict | Reason | Would change it | State |
+|---|---|---|---|---|---|
+| 1 | Gzip member parsing, trailer scan, CRC-32 (`MaqsPMTiles/Gzip.swift`) | switch to the system zlib (proposed) | about 110 hand-written lines leave a parser of untrusted bytes; zlib finds the exact end of the stream and accepts what the pipeline's `zlib` accepts | — | open: contradicts the brief's "gzip via Compression", so the owner decides; CI's Xcode 26.6 not tried (ADR 0015 amendment) |
+| 2 | Gzip trailer fast path | keep ours | output byte-identical on 237 real tiles, and Compression stays | row 1 adopted, which replaces it | done: `Gzip.swift` tries the last 8 bytes before it scans; a CRC over the raw bytes is not done |
+| 3 | Swift PMTiles v3 reader (`MaqsPMTiles`) | keep ours | no Apple API; pmtiles-swift returns tiles still compressed; ImmersiveMap's reader has `package` access; `pmtiles.hpp` throws C++ exceptions | a maintained Swift reader with caps, typed errors and inflated tiles | recorded: ADR 0015 amendment |
+| 4 | Varints and Hilbert tile ids | keep ours | no Apple LEB128 or Hilbert API; a few dozen bounded lines | such an Apple API | — |
+| 5 | Python `pmtiles_header.py`, `pmtiles_reader.py` | keep ours | PyPI `pmtiles` has no caps or bounds checks, so the release gate would be weaker | the package gaining caps and bounds checks | recorded: ADR 0010 amendment |
+| 6 | Test `PMTilesWriter`, `GzipMember` | keep ours | builds hostile archives on demand; third-party test dependencies are barred | that rule changing | — |
+| 7 | Polyline6 decoder (Swift) | keep ours | the packages accept truncated input; ours has typed errors and range checks | a package with typed errors and range checks | recorded: ADR 0010 amendment |
+| 8 | Polyline6 test encoder (Swift) | keep ours | the packages round half away from zero; the pipeline rounds half to even | a package rounding half to even | recorded: ADR 0010 amendment |
+| 9 | Polyline codec (Python) | keep ours | `polyline` 2.0.5 would move about 5 % of vertices by 1e-6° and force new fixtures and golden files, to save 44 lines | `polyline` rounding half to even | recorded: ADR 0010 amendment; open: no test pins the rounding of a tie |
+| 10 | Geodesy, two Swift copies (`MaqsData`, `MaqsTerrain`) | keep ours | `CLLocation.distance` differs from the documented sphere by up to 2.9e-3; the packages use other radii or add a dependency to two products | a third copy (then an internal target, by ADR) | recorded: ADR 0015 amendment; open: the two copies do not name each other |
+| 11 | Nearest point, point along a line (`MaqsData`) | keep ours | within 0.56 % of the pipeline's `along_m` on one vertex pair; the packages differ more | a package closer to `along_m` | — |
+| 12 | Destination and intermediate point (`MaqsTerrain`) | keep ours | no CoreLocation API; MapKit is excluded | such a CoreLocation API | — |
+| 13 | Coordinate validity | keep the explicit `isFinite` check | Apple documents only the ranges for `CLLocationCoordinate2DIsValid`; NaN reaching MapLibre is a crash Swift cannot catch | Apple documenting NaN | done: one check in `MaqsUI`, `isOnEarth` (`GeoJSONInput.swift`) |
+| 14 | Python haversine, length, resampling, vertex merge | keep ours | `haversine` fails the maintenance bar; pyproj and geographiclib solve an ellipsoid the format does not use | the format moving to an ellipsoid | recorded: ADR 0010 amendment |
+| 15 | Three-point circle (Swift and Python) | keep ours | tied by `data-golden.json`; no package uses the pipeline's local plane | the golden tie going | recorded: ADR 0010 amendment |
+| 16 | Web Mercator tile math (Swift), `TileRouter.tileBox` | keep ours | gis-tools clamps the latitude and maps 180° to the last column, against the sampling rule of `data-format.md` | a package that follows that rule | recorded: ADR 0015 amendment |
+| 17 | Web Mercator tile math (Python, two copies) | keep ours; `terrain_hd.py` to reuse `lonlat_to_pixel` | `mercantile` fails the maintenance bar; `morecantile` pulls in four packages | ADR 0024's change 6, which removes `terrain_hd.py`'s copy | open: `terrain_hd.py` keeps its own copy |
+| 18 | Bounding boxes | keep ours | a public type shared by the products would break their independence | an ADR that shares a type across products | — |
+| 19 | `DownloadSession` | keep ours | async URLSession runs no background session; Background Assets needs an app extension; Alamofire supports no background session; Tiercel is iOS only and Swift 5 | async URLSession gaining background sessions | done: `countOfBytesClientExpectsToReceive` set on every task; open: resume data read through `URLError.downloadTaskResumeData` |
+| 20 | Background-session hand-off | keep ours; a `@MainActor` UIKit entry; SwiftUI's `BackgroundTask.urlSession` after the device walk | removes `nonisolated(unsafe)` from apps; the SwiftUI path is unverified on a real relaunch | the device walk | open: a public API change, the owner's (ADR 0017) |
+| 21 | Manifest and `sources.json` cache against `URLCache.shared` | keep `CachedDocument`; set `urlCache = nil` | a probe showed a `.always` refresh answered from the shared cache | — | recorded: ADR 0014 amendment; open: `urlCache = nil` |
+| 22 | Tile gateway (`URLProtocol`) | keep ours | MapLibre's network delegate is `:nodoc:` and cannot answer a request; the 7.x plugin API covers style layers only | a public MapLibre hook that answers requests | recorded: ADR 0017 amendment |
+| 23 | `RateLimitPause`, `CoolDown` | keep ours; add a `Retry-After` floor | swift-async-algorithms has no backoff; a retry per call is the tight loop ADRs 0014 and 0015 reject | a provider `Retry-After` above 60 s | open: the floor is a code change (ADR 0001 amendment) |
+| 24 | Online terrain disk cache | keep Apple's `URLCache` | a third-party disk cache would rebuild `URLCache` | — | open: a way to clear it is a public API change |
+| 25 | `AsyncLimiter` | keep ours | `httpMaximumConnectionsPerHost` limits connections, not requests over HTTP/2, and cannot skip queued requests after a 429; groue/Semaphore fails the maintenance bar | an Apple request limiter | recorded: ADR 0015 amendment |
+| 26 | `Connectivity.updates()` over `NWPathMonitor` | keep ours | how long the monitor's own iteration lives is undocumented, and its iterator is not `Sendable` | Apple documenting both | — |
+| 27 | Test `StubServer`, `StubGate` | keep ours | OHHTTPStubs and Mocker fail the maintenance bar and register globally; Replay has no delays, transport errors or gate | the test-dependency rule changing | — |
+| 28 | SQLite wrapper and binding | keep ours | GRDB is healthy but breaks the dependency budget and product independence, for about 180 lines | the budget allowing GRDB in `MaqsData` | recorded: ADR 0016 amendment |
+| 29 | FTS5 query quoting | keep ours | GRDB's `FTS5Pattern` has other tokenizer and prefix rules and no ß/ss rule, and creates throwaway databases | GRDB adopted, and matching | recorded: ADR 0016 amendment |
+| 30 | SHA-256 file verification | keep CryptoKit, streaming | a mapped `Data` turns a truncated file into a SIGBUS | — | recorded: ADR 0014 amendment; done: one autorelease pool per 1 MiB read (`FileHash.swift`) |
+| 31 | Atomic install, `pack.json`, sweep | keep `rename(2)` and `.atomic` writes | `replaceItemAt` promises no data loss but not atomicity | an Apple atomic-replace API | recorded: ADR 0014 amendment |
+| 32 | Decoded terrain tile LRU (`TileCache`) | keep ours; add the memory-pressure source | `NSCache`'s limit is not strict, its order is not guaranteed, and it is not `Sendable`; LRUCache fails the maintenance bar | `NSCache` gaining a strict byte limit, LRU order and `Sendable` | done: ADR 0015's 2026-12-02 amendment |
+| 33 | Terrarium image decoding | keep ImageIO; signature plus `CGImageSourceGetType`; `kCGImageSourceAllowableTypes` once the floor is 27 | the allow-list key exists only from iOS and macOS 27; `CGImageSourceSetAllowableTypes` is process-wide | the deployment floor reaching 27 | done: `TerrariumDecoder.swift` (ADR 0025) |
+| 34 | Pipeline SQLite output | keep the standard library's `sqlite3` | sqlite-utils brings 7 runtime requirements | — | — |
+| 35 | Pipeline terrarium decoding and tile LRU | keep Pillow and `OrderedDict`; `formats=("WEBP", "PNG")` | no standard-library WebP decoder; `lru_cache` on a method holds `self` | a standard-library WebP decoder | done: `terrain_sampler.py` (ADR 0025) |
+| 36 | Pipeline file hashing | switch to `hashlib.file_digest` (proposed) | the same digests and speed (probed); one helper for two loops | — | open: ADR 0024, change 1 |
+| 37 | `tools.py` subprocess helper | keep ours | plumbum and sh check no pins and would save about 25 lines | a library that checks pins | done: tool output read as UTF-8 with replacement (`tools.py`) |
+| 38 | `schemas.py` ECMA pattern handling | contested: status quo | `.` already differs (a CR or U+2028 passes); regress is one more compiled dependency; low severity | the owner choosing option A or B | open: ADR 0024, change 2; ADR 0012 amendment |
+| 39 | `map_style.py` | keep ours | `@versatiles/style` brings Node and npm for a script run a few times a year | style generation needing more | — |
+| 40 | click CLI | keep click | an `argparse` rewrite costs more than dropping a package with no dependencies saves; typer is heavier | — | open: three `python -m` generators still use `argparse` |
+| 41 | PyYAML, the `regions.yaml` format | keep; 6.0.4 with the move to Python 3.15 | `tomllib` would still need PyYAML for the tests; strictyaml fails the maintenance bar | — | open: 6.0.3 stays locked until that move |
+| 42 | `regions.yaml` validation | adopt the existing jsonschema with a `regions.schema.json` (proposed) | one validation mechanism; misspelled keys refused | — | open: ADR 0024, change 3 |
+| 43 | `manifest.py` assembly, atomic JSON writes | keep ours | atomicwrites is archived; two copies do not justify a helper | a third copy | open: `write_report` (`report.py`) leaves its `.tmp` when the write fails and does not pass `allow_nan=False`, which `write_manifest` has passed since 2026-10-16; `write_manifest` also leaves its `.tmp` |
+| 44 | `cache.py` download cache | keep ours (urllib), hardened | pooch re-hashes every file and needs a sidecar request | — | done: https only, the final URL checked (`cache.py`, ADR 0025) |
+| 45 | `report.py`, `validate.py`, `release.py` | keep ours | pydantic would be a second validation mechanism | — | — |
+| 46 | Build backend hatchling | remove; uv's `uv_build` once uv is pinned (proposed) | ends the unhashed backend fetch in the release job | — | open: ADR 0024, change 4; the uv pin first |
+| 47 | MapLibre Native | keep | no Apple renderer draws Shortbread vector tiles or reads PMTiles; MapKit is excluded | such an Apple renderer | recorded: ADR 0023 |
+| 48 | MapLibre 6.31.0 to 7.1.x | update before v0.1.0, or record "stay on 6.31.0 until …" | 6.x has stopped; no Swift API change; both MapLibre traps of ADR 0017 hold at 7.1.0 | the owner's choice | open: ADR 0017 amendment |
+| 49 | Lines and markers as GeoJSON | contested: status quo plus the marker guard | native features skip the JSON text but move the tests to the simulator; the MapLibre half is unmeasured | a device measurement where `MLNShape(data:)` dominates | done: the marker guard (`MaqsMapView+Coordinator.swift`); open: the switch (ADR 0017 amendment) |
+| 50 | pyosmium | keep; 4.3.2 with the move to Python 3.15 | no standard-library PBF reader | — | open: 4.3.1 stays locked until that move |
+| 51 | jsonschema | keep; jsonschema-rs as the alternative | jsonschema-rs is 0.x and would change the error objects; fastjsonschema lacks draft 2020-12 | jsonschema-rs 1.0 | recorded: ADR 0023 |
+| 52 | pytest | keep; pin `==`; `minversion = "9.0"` | — | — | done: `pipeline/pyproject.toml` (ADR 0013's 2026-12-02 amendment) |
+| 53 | ruff | keep; pin `==` | ruff promotes rules in minor releases | — | done: as row 52 |
+| 54 | versatiles CLI | keep; check the Ubuntu install by digest | the `.deb` has only GitHub's digest | the tarball compared | done: `bootstrap.sh` checks the `.deb` against a pinned SHA-256 (ADR 0013 amendment) |
+| 55 | osmium-tool | keep; GPL-3.0 in a separate process | pyosmium has no `smart` or `complete_ways` extract | pyosmium gaining them | recorded: ADR 0023 |
+| 56 | Clip polygon `.poly` writer | adopt osmium's own OSM-file `--polygon` input (proposed) | about 45 lines and one osmium run less | — | open: the four real clips not compared; ADR 0024, change 5 |
+| 57 | tippecanoe | keep 2.79.0; dated review | 2.80–2.82 are untagged, and maqs feeds it only its own GeoJSON | a tagged release after 2.79.0 | recorded: ADR 0023 |
+| 58 | pmtiles CLI (go-pmtiles) | remove; build `terrain-hd` with versatiles (proposed) | one pinned tool fewer per CI leg, as ADR 0004 intended | a failed live equivalence run (then it stays) | open: needs a live run; ADR 0024, change 6 |
+| 59 | Dependency records | keep everything; write the inventory | — | — | recorded: ADR 0023 |
+| 60 | Demo sight-line maths | keep the demo's own in-sight test, not `Terrain.visibility` | `visibility` is quadratic (about 750 times the samples) and agrees only with `targetClearance: 0` | a public in-sight helper in `MaqsTerrain` | done: the pure part in `SightLine.swift`, which imports no UI framework |
+
+The plans for the rows that are not "keep ours" are in other records:
+- Row 1, gzip through the system zlib: ADR 0015's 2026-12-03 amendment.
+- Rows 36, 38, 42, 46, 56 and 58, the pipeline's infrastructure: ADR 0024, which names the owner's decision in each.
+- Rows 48, MapLibre 7.x, and 49, lines and markers: ADR 0017's 2026-12-03 amendment.
+
+**Consequences.**
+- This review adds and removes no dependency. The comparisons are recorded in the 2026-12-03 amendments to ADRs 0010, 0014, 0015, 0016 and 0017 and in ADRs 0023 and 0024.
+- Open, because no part of the review could check them:
+  - CI's Xcode 26.6 (Swift 6.3.3) for the Swift code the review proposed: the zlib reader, the `@MainActor` hand-off, the memory-pressure source and the ImageIO check (the last two landed in December 2026, tested locally with Xcode 27.2);
+  - MapLibre 7.1.0: linking with Xcode 26.6, its privacy manifest in each slice, and the size it adds to an app;
+  - the cost of `MLNShape(data:)` on a device, for today's GeoJSON path and for native features;
+  - SwiftUI's `BackgroundTask.urlSession` on a real relaunch;
+  - versatiles reading Mapterhorn's archives (row 58) and the cuts of the four real regions (row 56), which both need the network;
+  - GitHub's `Cache-Control` on `raw.githubusercontent.com` and on the release redirect;
+  - whether all of VersaTiles' elevation tiles are lossless WebP (`VP8L`); the `test` region's are (ADR 0015).
+
+---
+
+## 0023 — Dependency inventory
+
+**Date:** 2026-12-03 · **Status:** accepted
+
+**Context.** ADRs 0001, 0010, 0012, 0013 and 0017 brought in the dependencies one at a time. No ADR lists them all, several have no recorded licence, upkeep or exit cost, and ADR 0010 quoted a Pillow version the lock no longer holds. ADR 0022 weighed each against Apple's frameworks, the standard libraries and local code. This is the inventory: one entry per direct dependency, with what it does here, the alternatives, its licence and upkeep, what it brings with it, how much of it is used and what leaving it would cost. Versions are as of 2026-12-03; the exact ones live in `Package.resolved`, `pipeline/uv.lock` and `PINS` in `pipeline/src/maqs/tools.py`. Releases and upkeep were read from PyPI, GitHub and the vendors' release pages on 2026-12-02.
+
+**Decision.** Keep every dependency below, except the two whose removal ADR 0024 proposes, hatchling and go-pmtiles.
+
+*The Swift package.*
+- **MapLibre Native**, `maplibre-gl-native-distribution` (`Package.swift`, `"6.31.0"..<"7.0.0"`; 6.31.0 resolved, revision `13e41ab3d77ff5113e7e5d4ee87803b1f81f5683`). It draws the map in `MaqsUI`, on iOS only (ADRs 0001, 0003, 0017). Alternatives: MapKit's `MKTileOverlay` draws bitmap tiles only, so it cannot style Shortbread vector tiles or read PMTiles, and the owner ruled MapKit out on 2026-10-07; rendering tiles ourselves is out of scope. BSD-2-Clause. Upkeep: active, last push 2026-12-01; 6.31.0 (2026-09-11) is the last 6.x release and 7.1.0 the newest (ADR 0017's 2026-12-03 amendment). Platforms: iOS device and simulator slices, no macOS (ADR 0003). Swift 6: the headers carry no concurrency annotations, so `MaqsUI` adopts the map view's delegate with `@preconcurrency` and makes every call on the main actor (ADR 0017). Used: 15 distinct `MLN` symbols and `NSPredicate(mglJSONObject:)`; six files import it, all under `Sources/MaqsUI/Map/`, each with `internal import`, so no public declaration can name a MapLibre type. Transitive packages: none. Binary: the 6.31.0 zip is 10,312,052 bytes; the size it adds to an app is unverified, because that needs an app size report from an exported archive. Privacy manifest and signature: ADR 0017's 2026-12-03 amendment. Exit cost: the map view layer of `MaqsUI` rewritten for another renderer; the public API stays, since no public type is a MapLibre type.
+
+*The pipeline's runtime packages* (`pipeline/pyproject.toml`, locked in `pipeline/uv.lock`).
+- **click** 8.5.0 (BSD-3-Clause; 8.5.1, of 2026-11-06, is the newest). The `maqs` command (`cli.py`): one group of eight commands, path checks and the documented exit codes, driven in the tests by `CliRunner`. No dependencies of its own; Pallets, active. Alternative: `argparse`, with the path checks, the exit codes and the test runner written by hand, to drop a package that brings nothing else. Exit cost: that rewrite, moderate. Three `python -m` generators use `argparse` (ADR 0022, row 40).
+- **PyYAML** 6.0.3 (MIT; 6.0.4, of 2026-11-20, is the newest, and only it has Python 3.15 wheels). Reads `config/regions.yaml` with `yaml.safe_load` in `config.py`, its one runtime call; the workflow tests parse YAML too. The standard library reads no YAML, and moving `regions.yaml` to TOML (`tomllib`) would change a documented format and leave PyYAML in the tests. Exit cost: small to moderate.
+- **pyosmium** (`osmium`) 4.3.1 (BSD-2-Clause, on libosmium under BSL-1.0; 4.3.2, of 2026-10-18, is the newest, and only it has Python 3.15 wheels). Reads the OSM data of the trails, places and curvature steps; the tests write their fixtures with it. It brings `requests` and its four dependencies, which only its replication tools use. The standard library reads no PBF, and doing it by hand is a large subsystem. Exit cost: large.
+- **Pillow** 13.0.0 (MIT-CMU; released 2026-10-16, the newest on 2026-12-02). Decodes terrain tiles in `osm/terrain_sampler.py`, as WebP or PNG only (ADR 0025). No dependencies; the standard library has no image decoder. Exit cost: moderate.
+- **jsonschema** 4.26.0 (MIT; the newest, of 2026-01-07). Validates the manifest and `sources.json` against `config/schemas/` (`schemas.py`, ADR 0012). It brings five packages under MIT or PSF licences, among them the compiled `rpds-py`. Alternatives: fastjsonschema implements drafts 04, 06 and 07, not 2020-12; jsonschema-rs 0.64.0 (MIT, 2026-12-01) supports 2020-12 but is pre-1.0, compiled, and replaces the regex engine whose differences `schemas.py` works around. Revisit at jsonschema-rs 1.0. Exit cost: moderate.
+
+*The pipeline's development tools* (the `dev` group).
+- **pytest** `==9.1.1` (MIT; 9.2.0, of 2026-10-27, is the newest) and **ruff** `==0.17.0` (MIT; 0.17.6, of 2026-11-19, is the newest), pinned exactly by ADR 0013's 2026-12-02 amendment. `unittest` lacks the fixtures, the parametrisation and the `--run-network` option the suite uses; ruff is one tool where the alternative is black, flake8 and isort, and it promotes rules in minor releases. Exit cost: large for pytest, small for ruff.
+- **hatchling**, the build backend (`[build-system]`, no version). uv does not lock build requirements, so every `uv sync` that installs `maqs` resolves hatchling (1.33.0, MIT, on 2026-12-02) and its five dependencies without hashes, in the release job too. ADR 0024 proposes uv's bundled `uv_build` instead.
+
+*The pipeline's CLIs* (`PINS`, and `pipeline/bootstrap.sh`, which checks each Ubuntu download and clone: ADR 0013's 2026-12-03 amendment).
+- **versatiles** 5.16.0 (MIT). Cuts the basemap, land cover, terrain and base packs from remote containers (`steps/tiles.py`); the tool of the one provider (ADR 0004). Very active: November 2026 brought 11 releases and 5.17.0 came out on 2026-12-02, so the pin moves often, and Homebrew on macOS installs each new release, so `check-tools` fails locally until the pin follows. Exit cost: large, a change of provider.
+- **osmium-tool** 1.19.1 (GPL-3.0, on libosmium under BSL-1.0). Filters, cuts and merges the Geofabrik extracts (`osm/extract.py`). It runs as a separate process and is never linked into or shipped with anything maqs publishes, so its licence reaches neither the data nor the package. pyosmium has no polygon or bbox extract with osmium's `smart` and `complete_ways` strategies. Exit cost: large.
+- **tippecanoe** 2.79.0 (BSD-2-Clause). Builds the trails and places overlays (`overlay.py`). 2.79.0 (2025-07-24) is its last tag: the changelog on `main` reaches 2.82.0, but 2.80.0, 2.81.0 and 2.82.0 have no tag. Their fixes include memory-safety fixes in its JSON reader, which matter little here, since it reads only the pipeline's own GeoJSON. versatiles cannot tile GeoJSON. Review again when a tag after 2.79.0 appears. Exit cost: large.
+- **go-pmtiles** 1.31.2 (BSD-3-Clause, the newest). Used only for the opt-in `terrain-hd` layer (`steps/terrain_hd.py`), which no publishing run builds. ADR 0024 proposes removing it.
+
+**Consequences.** The exact versions stay in the lockfiles and pins. A major version bump of a dependency listed here adds a dated line to this ADR in the same commit, and a new dependency gets its own ADR. ADR 0010's Pillow line is corrected by its 2026-12-03 amendment.
+
+---
+
+## 0024 — Pipeline infrastructure: what stays ours, and six proposed changes
+
+**Date:** 2026-12-03 · **Status:** accepted (what stays ours); proposed (changes 1–6, each the owner's decision; change 2 is a choice between two options)
+
+**Context.** ADR 0022 weighed the pipeline's own infrastructure (its rows 36–46, 56 and 58) against the Python standard library, the packages the pipeline already uses and other packages. This ADR records the verdicts that keep our code and the plans of the six that would change it. Package facts were read from PyPI, GitHub and the projects' documentation on 2026-12-02; probes ran on that day or, where stated, on 2026-12-03.
+
+**Decisions: what stays ours.**
+- `tools.py`, the one subprocess helper: plumbum 2.0.2 and sh 2.4.0 (both MIT) check no version pin and would save about 25 lines.
+- `map_style.py`: VersaTiles' `@versatiles/style` would bring Node and npm into the repository for a script run a few times a year.
+- The click CLI (ADR 0023).
+- `manifest.py` and its atomic JSON writes: atomicwrites (MIT, last release 2022-07-08) is archived, and two writers do not justify a shared helper.
+- `cache.py`: pooch 1.9.0 (BSD-3-Clause) hashes a cached file again on every use and needs a sidecar request per extract, where `cache.py` trusts a finished download it checked once against Geofabrik's MD5.
+- `report.py`, `validate.py` and `release.py`: pydantic 2.14.4 would be a second validation mechanism beside the JSON Schemas, which are the published source of truth.
+
+**Decisions: proposed changes.**
+1. **File hashing (ADR 0022, row 36).** `validate.sha256` and `cache.md5_of` each read a file in chunks by hand. `hashlib.file_digest` gives the same digests at the same speed (probed on an empty file, a 5 MB file and a 256 MiB file). Plan: tests first, that both functions equal `hashlib` over the bytes of an empty and a multi-chunk file; one helper, `file_hexdigest(path, digest=hashlib.sha256)`, in `cache.py`; both functions kept as one-line callers, MD5 through `lambda: hashlib.md5(usedforsecurity=False)`. `validate.sha256` computes the checksums the manifest publishes, so the change touches the release gate and waits for the owner. Rollback: revert.
+2. **Patterns and the ECMA dot (row 38, contested).** In ECMA-262, which JSON Schema's `pattern` follows, `.` matches no line terminator (LF, CR, U+2028, U+2029); in Python's `re` it matches everything but LF, and `schemas.py` rewrites only a final `$`. So the `tiles` pattern of `config/schemas/sources.schema.json` accepts a template with a CR or a U+2028 before its `{y}`, which an ECMA-262 validator rejects (checked through `maqs.schemas.validate` on 2026-12-03). The severity is low: the file is edited by the maintainer and reviewed, and no harm was shown. Two options, both the owner's:
+   - **A.** Adopt regress 2026.9.1 (MIT, no dependencies, wheels for Python 3.12 and 3.15; Python bindings of the Rust `regress` engine for ECMA regular expressions; check-jsonschema already uses it beside jsonschema) and match with `regress.Regex(pattern).find(instance)` inside `_ecma_pattern`, after tests for a CR and a U+2028 that fail today. It is a new compiled dependency, so it needs its own ADR and `uv lock --upgrade-package regress`, and the real `sources.json` and the fixture manifest must still validate.
+   - **B.** No package: a test over `config/schemas/` that refuses a bare `.`, and a `tiles` pattern that excludes the four line terminators. That changes the schema of a production file, best together with ADR 0031.
+3. **A schema for `regions.yaml` (row 42).** Since December 2026 `config.py` refuses a malformed `osm`, `clip` or name by hand, but it still accepts a misspelled key without a word: with `bbox_bordr` in a region and `hd_max_zom` at the top level, `load_config` accepts the file and ignores both keys (probe, 2026-12-03). Proposed: `config/schemas/regions.schema.json` (draft 2020-12, `additionalProperties: false`), checked with the existing jsonschema right after `yaml.safe_load`. The schema owns shape, enums and ranges; Python keeps the defaults, the reserved ids and the rules that span fields. Plan: tests first, keeping every existing rejection and adding one per new rejection, among them an unknown key at each level; about 15 message assertions change, in their own commit with the reason; `load_config` turns a schema error into a `ConfigError` that names the region; `config.py`, `schemas.py`, `osm/extract.py` and `cli.py` change. A new schema under `config/schemas/` is a reviewed change. Rollback: revert; no data changes.
+4. **uv's own build backend (row 46).** `pyproject.toml` builds `maqs` with hatchling, which uv does not lock, so every `uv sync` resolves hatchling and its five dependencies without hashes, in the release job, which holds `contents: write`, too. uv carries a copy of its `uv_build` backend and uses it when the version fits, and "Hashes are not required for the uv_build backend bundled in uv" (uv's settings reference). A probe with uv 0.11.3 and an empty cache built the wheel offline and the editable install, and `uv.lock` stayed byte-identical. Plan: first pin uv with `[tool.uv] required-version`, read by every `setup-uv` step (ADR 0013's 2026-12-02 amendment lists that pin as not done); then `requires = ["uv_build>=X.Y.Z,<X.(Y+1)"]` on the pinned uv's minor version, `build-backend = "uv_build"`, the `[tool.hatch…]` table removed, and a test that the range matches `required-version`; then check `uv sync --offline`, `uv run maqs --version` (0.1.0) and `uv lock --check`. It edits every workflow that installs uv, `build-maps.yml` included, so it is a reviewed change. Rejected: hatchling with hashed build constraints, six hashed pins that no tool writes. Rollback: three lines.
+5. **The clip polygon (row 56).** `clip_poly` (`osm/extract.py`) runs `osmium getid -r -t` for the admin relations, exports them as GeoJSON and writes a `.poly` file by hand (`_rings`, `write_poly`). `osmium extract --polygon` also reads "An OSM file containing one or more multipolygon or boundary relation together with all the nodes and ways needed", and merges several polygons (osmium-extract manual; the file needs the `.osm.pbf` suffix to be read as one), so the `getid` output can go to `--polygon` as it is: about 45 lines and one osmium run per region less. A failed `getid` exits 1 but still writes a partial file, so it writes to a temporary name and renames it; otherwise a later run would take a shrunken polygon for a cache hit. Plan: an osmium-backed test first, two adjacent boundary relations, one with a hole, and which probe nodes the cut keeps, passing before and after; tests that a fully broken clip fails (osmium exits 2, "No areas found") and that a failed `getid` leaves no clip file. The owner compares the cuts of the four real regions on both versions (node and way ids, or row counts), because the clip decides what the published trails, places and curvature hold; that needs the Geofabrik extracts. Rollback: revert; a stale `clip.poly` in a local cache is ignored.
+6. **No go-pmtiles (row 58).** The pmtiles CLI builds only the opt-in `terrain-hd` layer (`steps/terrain_hd.py`). The pinned versatiles reads `.pmtiles` over HTTPS and merges containers with a bbox and a zoom range, `versatiles merge -o <out>.pmtiles --bbox=… --min-zoom=13 --max-zoom=N <archive URLs>`, and `versatiles probe` inspects them. Removing go-pmtiles takes one pinned tool out of `tools.py`, `bootstrap.sh`, `pipeline.yml` and `build-maps.yml`, as ADR 0004 meant. Condition: one live run on ADR 0009's scratch bbox (11.24,46.0,11.26,46.02, `hd_max_zoom` 13) that gives what ADR 0009 recorded for `pmtiles`: WebP, no tile compression, zoom 13 only, 4 tiles, clustered. If it does not, the tool stays. Every test of `test_steps_terrain_hd.py` is rewritten for versatiles, none dropped, and `terrain_hd.py`'s own tile math (ADR 0022, row 17) goes with the change. The owner may instead drop `terrain-hd` altogether, a product decision (ADR 0009, `data-format.md`, and `MaqsTerrain` reads such files).
+
+**Consequences.** Nothing changes until the owner approves a change, and each lands on its own, with its tests first. Changes 2 (option B) and 3 change what CI accepts in `config/`, change 5 can change which OSM objects a published region holds, and changes 4 and 6 edit the release workflow, so each goes through review. Changes 1 and 4 change no output.
+
+---
+
+## 0025 — What the package accepts from the network
+
+**Date:** 2026-12-03 · **Status:** accepted
+
+**Context.** Three parts of the package read from the network: `MaqsCore` fetches `manifest.json` and `sources.json`, `MaqsTerrain` fetches terrain tiles, and `MaqsUI`'s tile gateway fetches map tiles. The pipeline downloads the Geofabrik extracts. Until December 2026 the manifest and terrain sessions followed a redirect to any host, the tile sessions read bodies of any size, and the terrain decoder handed any bytes to ImageIO. The rules below now hold, and shipped clients keep enforcing them, so a change of provider or host has to fit them. `docs/architecture.md` and `SECURITY.md` describe the same paths.
+
+**Decisions.**
+1. **Manifest and `sources.json`:** a redirect is followed only to an https URL with a host and no user name or password (`Sources/MaqsCore/Network/HTTPSOnlyRedirects.swift`). The host may change, because GitHub answers `releases/latest/download/manifest.json` with a redirect to its asset host. A refused redirect comes back as its 3xx, which the clients report as a network error with that status.
+2. **Tiles:** the terrain session and the gateway's session follow a redirect only to the scheme, host and port of the request it answers (`Sources/MaqsTerrain/Providers/SameOriginRedirects.swift`, and its twin in `Sources/MaqsUI/Gateway/GatewayState.swift`, the gateway's rule since ADR 0017). A refused terrain redirect is `.missing(.networkFailure)`; the gateway hands the 3xx to MapLibre.
+3. **Body caps.** Bytes are counted as they arrive, which also holds for a body URLSession inflates from gzip, and a declared length over the cap is refused before any byte is read. Terrain: 4 MiB per tile and 60 s per request from first to last byte (`OnlineTileProvider`), because a 512 px tile's raw pixels are 1 MiB and its lossless WebP a few hundred KB. A longer body is `.missing(.networkFailure)` and never decoded; a fully read 2xx is still stored in and served from the session's `URLCache`. Gateway: 16 MiB per tile (`GatewayConfiguration.maxTileBytes`), lower than the PMTiles reader's 64 MiB because MapLibre keeps many tile requests in flight and each body is held by the gateway and again by MapLibre, yet still hundreds of times the average basemap tile (about 13 KB gzipped in the Veneto archive, ADR 0009) and over seventy times the largest fixture terrain tile (215 KB, ADR 0015). A longer body fails with `URLError(.dataLengthExceedsMaximum)`, counts as a failure, and is not a connection failure, so no base pack answers it. No provider's largest tile has been measured.
+4. **Terrain tiles decode only from PNG or WebP bytes.** The signature picks the type first, ImageIO gets it as a hint, and `CGImageSourceGetType` must agree before anything decodes (`Sources/MaqsTerrain/Tiles/TerrariumDecoder.swift`). No other ImageIO decoder parses tile bytes, and a lossy format such as JPEG or HEIC cannot decode to wrong heights. The pipeline opens tiles with `formats=("WEBP", "PNG")` and checks the size in the header before it decodes (`pipeline/src/maqs/osm/terrain_sampler.py`). A lossy WebP still decodes on both sides; refusing it is left to the owner.
+5. **The pipeline downloads over https only** and checks the scheme of the final URL after redirects (`download` in `pipeline/src/maqs/cache.py`): urllib follows a redirect to http or ftp, and once TLS is gone the MD5 sidecar from the same host proves nothing.
+
+**Rejected.**
+- `CGImageSourceSetAllowableTypes`: it is process-wide and can be set once, so a package would set it for its whole app.
+- `kCGImageSourceAllowableTypes`: available from iOS and macOS 27 only, and absent from CI's Xcode 26.6.
+- The PMTiles reader's 64 MiB tile cap for network bodies: it bounds files already verified against the manifest, while a body from the network is untrusted.
+- A custom urllib opener: one built with `build_opener` would bypass the tests' guard on `urlopen`.
+
+**Consequences.**
+- A provider whose tiles are larger than the caps, in another image format, or served through a redirect to another host does not work in shipped apps; a change of provider in `sources.json` has to fit these rules.
+- The manifest and `sources.json` may move to another https host through a redirect; any other redirect fails as a network error, and the cached copy stays in use.
+- `Retry-After` is still not read (ADR 0001's 2026-12-03 amendment).
+- Not verified: the changes were tested locally with Xcode 27.2 (Swift 6.4.2); no run on CI's Xcode 26.6 is recorded, and none has run on a device.
+
+---
+
+## 0026 — What `MaqsData` accepts in a layer file
+
+**Date:** 2026-12-03 · **Status:** accepted
+
+**Context.** `MaqsData` opens SQLite files that arrived over the network. `MaqsCore` checks their SHA-256 against the manifest before it installs them, but the reader still treats them as untrusted, as the PMTiles reader treats its archives, because SQLite trusts a file's schema and values. Since December 2026 the open checks of ADR 0016 (decision 9) include three more.
+
+**Decisions.**
+1. **A file that defines a view is `corruptData`** ("the file defines a view"), checked before any layer table is read (`LayerFile.open` in `Sources/MaqsData/Store/LayerFile.swift`). A view named like a table the reader needs, or like an FTS5 shadow table, passes the column checks and then runs its own query, an endless one included, inside the first query. The check is `SELECT 1 FROM sqlite_schema WHERE type LIKE 'view'`. SQLite loads a schema row as a view whenever its stored type, read as text up to the first NUL, is `view` in any ASCII case, and `LIKE` reads it the same way. Probed with Apple's SQLite 3.54, the CLI and the system library, in December 2026: `VIEW`, `View`, a blob and `view` followed by a NUL all load and query as views, and `OpeningTests` writes each of them.
+2. **No value longer than 16 MiB is read or bound** (`SQLITE_LIMIT_LENGTH`, `Connection.maximumValueBytes` in `Sources/MaqsData/Store/SQLite.swift`); Apple's SQLite allows 2 GB. A longer stored value fails with `SQLITE_TOOBIG`, which is `corruptData`, while the row's other columns and the file's other rows still read. A longer argument is `invalidInput` before SQLite sees it.
+3. **`places_fts` is a required table of the places layer**, so a file without it fails at open as `incompatibleFile` instead of failing every search as damaged.
+
+**Rejected.**
+- `pragma_table_list`, which reports the parsed type: it connects every virtual table before it answers, FTS5 reads its `_config` table when it connects, and with an endless view hidden as `places_fts_config` the check hung.
+- `type = 'view'`, `COLLATE NOCASE` and `lower()`: each misses the blob or the NUL spelling.
+
+**Consequences.**
+- The pipeline writes no view, and the longest value in the `test` region is a trail path of 70,465 bytes, over 200 times below the cap. The longest value in a real region has not been measured.
+- `pipeline/src/maqs/validate.py` checks the required tables, not views or value lengths, so only a bug in the pipeline could publish a file every client refuses. A release-gate check for both is open.
+
+---
+
+## 0027 — No privacy manifest in the package's targets
+
+**Date:** 2026-12-03 · **Status:** accepted
+
+**Context.** Apple keeps a list of APIs that code may call only with a reason declared in a privacy manifest (`PrivacyInfo.xcprivacy`) of the target that makes the call: the `stat` family, `getattrlist` and `statfs`, file dates, disk space, the system uptime, `mach_absolute_time`, `UserDefaults` and the active input modes among them. App Store Connect refuses an app that links an undeclared use. Until December 2026 `MaqsPMTiles` read an archive's size with `fstat`, which is on the list, and no target shipped a manifest.
+
+**Decision.** No Maqs target ships a privacy manifest, and the package's code calls no API on the list. `MaqsPMTiles` reads the archive size with `lseek` (`Sources/MaqsPMTiles/PMTilesArchive.swift`); every read is a `pread`, so the moved offset is never used. The `guards` job of `swift.yml` refuses the listed calls anywhere under `Sources` (the step "No required-reason API in the package's sources"), and `test_swift_guards_refuse_required_reason_apis` in `pipeline/tests/test_workflows.py` pins its pattern. If a listed call is ever needed, that target gets its own manifest as a resource and the check is narrowed to the other targets. MapLibre ships its own manifest (ADR 0017's 2026-12-03 amendment).
+
+**Rejected.** `fstat` with a declared reason: the package would ship a manifest only to read a file size.
+
+**Consequences.** An app declares nothing for the package's own code. The guard matches the names in its pattern, so a new file or time API in `Sources` is checked against Apple's list in review as well.
+
+---
+
+## 0028 — File protection for cached documents, resume data and downloads (proposed)
+
+**Date:** 2026-12-03 · **Status:** proposed (changes a storage attribute of files on users' devices; the owner's go-ahead first)
+
+**Context.** ADR 0016 gives Protected Until First User Authentication to `pack.json` and to installed files (`PackStore.write`, `PackStore.moveIntoPlace`), because an app may raise its default data-protection class to Complete, and a file under Complete cannot be read while the phone is locked. The other files `MaqsCore` writes get no class of their own: the cached `manifest.json` and `sources.json` and their `.meta.json` files (`CachedDocument.write` and `touch`, `.atomic` only), the resume data (`DownloadSession`, `.atomic` only), and a finished download, which is moved into `downloads/` with no class. `PackStore.init` creates its folders with no class. The installer reads a finished download or a leftover with `try? FileHash.sha256` (`Installer.verify`, `Installer.reuseLeftover`), so a read error looks like a wrong checksum and the file is deleted. Under an app whose default class is Complete, a background relaunch while the phone is locked then fails three ways: `Maqs.init` cannot read the cached manifest, so the `install` an app repeats after a relaunch throws `noCatalog`; resume data cannot be written, so a transfer starts again from zero; and a finished download cannot be read, counts as a mismatch, and is deleted and downloaded again, up to 1.9 GiB.
+
+**Decision (proposed).**
+- Pass `.completeFileProtectionUntilFirstUserAuthentication` on the four writes: the two in `CachedDocument.write`, the one in `CachedDocument.touch` and the resume data.
+- Set `.protectionKey` on a download right after the move, as a best effort, because setting it while the phone is locked may itself fail.
+- In `verify` and `reuseLeftover`, tell "cannot read" from "wrong bytes": a file that cannot be read is kept for the next attempt instead of deleted, and a failed install reports an existing error case, because a new case would change the public `DownloadError` or `StorageError`.
+- Give the folders the class too, and log a failure, never throw it: CI's macOS runner refuses a class on a directory, which is why the protection tests in `StorageTests` run only where `volumeKeepsProtectionClasses` holds.
+
+**Migration.** No format changes. Existing files take the class at their next write, or `PackStore.init` applies it again at each launch, idempotently, with `try?` and a log line.
+
+**Tests.** macOS only, gated like `StorageTests.installedFileProtection` and `recordProtection`: each write leaves its file Protected Until First User Authentication in a folder set to Complete, and a leftover that cannot be read is kept.
+
+**Rollback.** Revert. Files keep the class they were given, which every reader can read after the first unlock.
+
+**Not verified.** The class of URLSession's temporary download file on a device.
+
+---
+
+## 0029 — Versioned on-disk records (proposed)
+
+**Date:** 2026-12-03 · **Status:** proposed (changes the format of files on users' devices; to decide before the first package tag, v0.1.0)
+
+**Context.** `pack.json` (`PackRecord`, `RecordFile`) and the `.meta.json` files of the cached documents (`CachedDocument.Meta`) use the `Codable` conformance Swift synthesizes, with no version field, and so does `PackID` inside `pack.json`. `pack.json` therefore stores a pack id as `{"region":{"_0":"veneto"}}`, which `StorageTests.goldenRecord` pins and which ADR 0014 left to decide before v0.1.0. The `.meta.json` files store `fetchedAt` as seconds since 2001, the default of a plain `JSONEncoder`, while `pack.json` uses ISO 8601 dates (`PackStore.makeEncoder`), the repository's convention for timestamps. A change to the shape of `pack.json` makes every installed one unreadable (`corruptRecord`). The launch sweep keeps such a pack's files, but `makePlan` treats an unreadable record as nothing installed, so the next install or update of that pack downloads every file again while the old ones stay on disk. An unreadable `.meta.json` loses the cached document, and an offline launch then has no catalog.
+
+**Decision (proposed), before v0.1.0.**
+- `format_version` and explicit `CodingKeys` on `PackRecord`, `RecordFile` and `CachedDocument.Meta`.
+- `PackID` coded as `{"kind":"region","id":"veneto"}`.
+- `fetchedAt` written as ISO 8601.
+
+**Migration.** Today's shape, which has no `format_version`, decodes as version 0, and `fetchedAt` decodes from a number or a string; new fields are read with `decodeIfPresent`, and one golden fixture per shipped shape stays in the tests. An unknown version is a typed error that both the sweep and `makePlan` handle by keeping the files, not by installing again. The number branch of `fetchedAt` goes after a deprecation window. Before the first tag no shipped client has written these files, so the change is cheap now; after it, every shape ever shipped stays readable.
+
+**Rollback.** Before a tag, revert. After a tag, no release drops the reader of an older shape.
+
+---
+
+## 0030 — Region and base-pack ids of at most 64 characters, in the producer and the schema (proposed)
+
+**Date:** 2026-12-03 · **Status:** proposed (changes the published manifest schema; the owner's go-ahead first)
+
+**Context.** `PackID.isValidID` (`Sources/MaqsCore/Public/PackID.swift`) refuses an id longer than 64 characters, and `Manifest.decode` checks every region and base-pack id with it, so one long id makes every client reject the whole manifest and keep its cached one, and an app installed after that release finds no catalog at all. The producer checks only the pattern: `ID_RE` in `pipeline/src/maqs/config.py` and `$defs/id` in `config/schemas/manifest.schema.json`. The longest id today is `friuli-venezia-giulia`, 21 characters.
+
+**Decision (proposed).** `MAX_ID_LENGTH = 64` in `config.py` beside `ID_RE`, with a comment naming `PackID.isValidID` as its twin, so `maqs check-config` refuses a longer region or base-pack id; `"maxLength": 64` on `$defs/id`; and "at most 64 characters" in the **Region.** and **Base pack.** paragraphs of the manifest format in `docs/data-format.md`. The pattern allows ASCII only, so Python's `len` counts what Swift counts. Tests at 64 characters (accepted) and 65 (refused), for a region and a base pack, in `config.py` and in the schema.
+
+**Migration.** None: every published id has at most 21 characters, so every published manifest still validates.
+
+**Rollback.** Revert.
+
+---
+
+## 0031 — The `sources.json` schema as strict as the client (proposed)
+
+**Date:** 2026-12-03 · **Status:** proposed (changes the schema of a production file; a reviewed change)
+
+**Context.** `config/sources.json` on `main` is read by every shipped app. CI checks it against `config/schemas/sources.schema.json`, whose only URL checks are `^https://.*\{z\}.*\{x\}.*\{y\}` for `tiles` and `^https://` for `tilejson`. The client (`SourcesDocument`) is stricter: after putting `0` in place of `{z}`, `{x}` and `{y}`, it requires an https URL with a host and no user name or password. Checked on 2026-12-03 with `maqs.schemas.validate` and a copy of the client's check: a template with credentials (`https://u:p@…`), with an empty host (`https:///{z}/…`) or with `{s}` in the host passes the schema and fails the client, and `{z}` in the host passes both. A `sources.json` that CI accepts can therefore be refused by every shipped app, which keeps its last good copy (`SourcesClient`), so an urgent change of provider would not reach them.
+
+**Decision (proposed).** In `sources.schema.json`, require a lowercase host (`[a-z0-9.-]+`) right after `https://`, with no `{`, `@`, `:` or whitespace in the authority, on `tiles` and `tilejson`; keep the order `{z}`, `{x}`, `{y}`; spell digits `[0-9]`. Add `test_schemas.py` cases for credentials, an empty host, and `{z}` and `{s}` in the host, on both fields. In `SourcesDocument`, also refuse a `{` in the authority of the raw template, before the placeholders are replaced, with a `SourcesClientTests` case. A ban on `?` or `#` needs its own reason and would change both sides together. Option B of ADR 0024's change 2, for the ECMA dot, fits in the same change.
+
+**Migration.** The current `config/sources.json` must still validate; that is checked first. It is a production endpoint, so the change goes through review. Shipped clients are unaffected: they already refuse what the schema would add.
+
+**Rollback.** Revert.
+
+---
+
+## 0032 — Indexes for the stable-key lookups (proposed)
+
+**Date:** 2026-12-03 · **Status:** proposed (adds to the published SQLite layers; the owner's go-ahead first)
+
+**Context.** Three lookups by stable key filter on columns that have no index (`SCHEMAS` in `pipeline/src/maqs/sqlite_out.py`): `Roads.segment(_:)` on `segments.osm_way_id` (through `SegmentRows.lookUp`), `Places.place(_:)` on `places(osm_type, osm_id)` and `Trails.trail(_:)` on `trails(source, source_id)`. Each scans its table: `EXPLAIN QUERY PLAN` shows `SCAN s`, `SCAN p` and `SCAN t`. ADR 0016 measured the way-id scan on Veneto at 2.21 ms median and 4.92 ms p90 (macOS, debug build, so not a budget). The lookups are off the hot paths: map taps and the demo use the row-id lookups `trail(region:featureID:)` and `place(region:featureID:)` on the INTEGER PRIMARY KEY, and `cornersAhead` finds its start segment through the R\*Tree.
+
+**Decision (proposed).** Three statements in `SCHEMAS`:
+
+```sql
+CREATE INDEX segments_way ON segments(osm_way_id);
+CREATE INDEX places_osm ON places(osm_type, osm_id);
+CREATE INDEX trails_source ON trails(source, source_id);
+```
+
+and the same lines in the schema blocks of `docs/data-format.md`, with a "Since which release" paragraph in the form of the one for `junctions`.
+
+**Compatibility.** Additive, so `layer_schema_version` stays 1, by the precedent of `junctions` (ADR 0016). No schema file changes; the SQLite layers have none. Old clients read the new files unchanged: `LayerFile.open` checks for a view, the one metadata row and the tables and columns it reads, and ignores everything else; the files open read-only with `immutable=1`, and SQLite's planner uses an index with no change to the query. Old files keep working and keep scanning. `validate.py` checks the required tables only, so the release gate needs no change.
+
+**Size.** Measured on copies of the `test` fixtures on 2026-12-03 (SQLite 3.54.0, the index created and then `VACUUM`): one 4 KiB page per index, curvature 188,416 → 192,512 bytes (+2.2 %), places 40,960 → 45,056 (+10.0 %), trails 126,976 → 131,072 (+3.2 %), and each plan becomes `SEARCH … USING INDEX`. Estimated for Triveneto, from synthetic tables with its row counts and keys of the same shapes (221,044 segments and 8,686 trails, ADR 0011; 43,610 places, ADR 0020): about 2.9 MB, 0.8 MB and 0.25 MB. The curvature file is already over ADR 0008's 30 MB target for bundling (ADR 0011), and this adds to it. A real region was not built.
+
+**Tests.** A `test_sqlite_out.py` case that each index exists; the fixtures regenerated with `scripts/update-fixtures.sh` (about 12 KB more); a `MaqsDataTests` case that each lookup's query plan searches an index on the fixtures.
+
+**Migration.** None on devices: an installed pack gets the indexes with its next update and scans until then.
+
+**Rollback.** Drop the three statements; files with and without the indexes are valid version 1 files.
+
+**Meanwhile.** The DocC of the three lookups could say that they scan their table and point to the row-id lookups. That is a change to the Swift sources, not made yet.
+
+---
+
+## 0033 — The demo installs its requested packs again after a relaunch (proposed)
+
+**Date:** 2026-12-03 · **Status:** proposed (adds on-disk state to the demo app; the owner's go-ahead first)
+
+**Context.** The package does not remember which packs the user asked for, so after a relaunch an app calls `install(_:)` again for every pack it requested that is not installed yet (the DocC of `Maqs` and of `install(_:)` in `Sources/MaqsCore/Maqs.swift`, ADR 0014, the README). The demo does not: `DemoModel.start()` reloads the files and refreshes the online sources and the catalog, but never calls `install`, and its `AppDelegate` only hands the background session's events to `Maqs`. `Maqs.init` builds `state.packs` from installed records only, so after a relaunch a background download that is still running, or that finished while the app was not running, shows "Not downloaded" in `RegionsSheet`, and the release walk never exercises the path the package documents. No bytes are lost: the next tap joins the transfer, or reuses the finished file after its size and hash check (`InstallerTests.corruptLeftover`, `validLeftover`).
+
+**Decision (proposed).**
+1. One `UserDefaults.standard` key, `requestedPacks`, holding an array of strings `region:<id>` and `base:<id>`. Strings, not the `Codable` shape `PackID` synthesizes, which ADR 0029 proposes to change. The demo installs regions only today (`RegionsSheet`, `MapScreen`).
+2. `DemoModel.install(_:)` adds the id before its task starts.
+3. The id is dropped when that `install` returns or throws, including on `DownloadError.cancelled` and on the errors `Maqs` throws before it registers an install (`noCatalog`, `notInCatalog`, `layerUnreadable`), and in `remove(_:)`. An entry that does not parse is dropped.
+4. At the end of `start()`, after `refreshCatalog(policy: .ifStale)`, `install(_:)` runs for each stored id.
+
+**Caveat.** While no install is queued, `refreshCatalog` deletes the downloads whose SHA-256 the new manifest no longer lists (`pruneDownloads(keeping:)`). When the refresh at launch brings a newer release whose file for a layer has another SHA-256, the finished download of the old file is deleted before the install runs again, and that layer downloads again, in its new version; a file the new manifest lists with the same SHA-256 is kept and reused after its size and hash check. Installing before the refresh would plan against the cached manifest, install the older file and then offer an update, so the order stays as written.
+
+**README.** A walk step, added with the code and not before: "Relaunch. Start downloading `friuli-venezia-giulia`, stop the app from Xcode and launch it again: the row shows the download's progress again, or Installed."
+
+**Privacy.** The key holds the region ids the user chose, no position.
+
+**Tests.** The demo has one target, the app itself, so the walk step is the check; `InstallerTests` covers the package side.
+
+**Migration.** None: a missing key is an empty list, and a build without the change ignores the key.
+
+**Rollback.** Revert. A stale key is harmless, and `removeObject(forKey:)` removes it.

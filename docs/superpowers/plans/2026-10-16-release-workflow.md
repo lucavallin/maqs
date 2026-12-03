@@ -1,5 +1,7 @@
 # Release Workflow Implementation Plan
 
+> **Historical record.** Written on 2026-10-16 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add `build-maps.yml`, the monthly/dispatch workflow that downloads the Geofabrik extract once, builds every region and the base pack in a matrix, assembles and validates `manifest.json`, and publishes the `data-YYYY-MM` release marked latest — never a partial latest, safe re-runs, pinned actions, default token only — plus the three small CLI commands that keep its logic testable.

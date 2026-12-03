@@ -1,5 +1,7 @@
 # Release workflow (Phase 3) — design
 
+> **Historical record.** Written on 2026-10-16 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-16 · **Status:** approved in conversation; spec under review
 **Brief:** `docs/BRIEF.md` § Phase 3 · **Builds on:** ADR 0004 (one provider), ADR 0007/0009 (base pack, fixtures), ADR 0012 (manifest, carry-over, `maqs manifest`)
 

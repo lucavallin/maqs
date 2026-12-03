@@ -24,7 +24,7 @@ cover, terrain, trails, places, curvature) and the bundled base packs. The
 latest release is `data-2026-12`, with four regions. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0021).
+behind it (ADRs 0001–0033).
 
 | | |
 |---|---|
@@ -64,7 +64,7 @@ behind it (ADRs 0001–0021).
 
 ## Data releases
 
-A GitHub Actions workflow, [`build-maps.yml`](.github/workflows/build-maps.yml), builds every region at 03:00 UTC on the 1st of each month and publishes a GitHub Release tagged `data-YYYY-MM`, marked latest. Each release holds a `manifest.json`, the base pack files, and the files of every region in `config/regions.yaml` except the `test` fixture. The latest release is `data-2026-11`; the first was `data-2026-10`. Clients read `https://github.com/lucavallin/maqs/releases/latest/download/manifest.json`, which lists each file with its size, its SHA-256 and a URL pinned to its release. The online tile sources are in [`config/sources.json`](config/sources.json), which clients read from `main`. A client picks the files it can read by the [compatibility rule](docs/data-format.md#compatibility-rule).
+A GitHub Actions workflow, [`build-maps.yml`](.github/workflows/build-maps.yml), builds every region at 03:00 UTC on the 1st of each month and publishes a GitHub Release tagged `data-YYYY-MM`, marked latest. Each release holds a `manifest.json`, the base pack files, and the files of every region in `config/regions.yaml` except the `test` fixture. The first release was `data-2026-10`. Clients read `https://github.com/lucavallin/maqs/releases/latest/download/manifest.json`, which lists each file with its size, its SHA-256 and a URL pinned to its release. The online tile sources are in [`config/sources.json`](config/sources.json), which clients read from `main`. A client picks the files it can read by the [compatibility rule](docs/data-format.md#compatibility-rule).
 
 To run the workflow by hand, for example after a failed month:
 
@@ -225,7 +225,7 @@ struct MapScreen: View {
 }
 ```
 
-Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so.
+Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so.
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
@@ -248,11 +248,12 @@ xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo -desti
 Before a package release, walk through it by hand on a simulator and on a device:
 
 1. Online map. The map opens over Friuli-Venezia Giulia with VersaTiles tiles, the credits at the bottom. The buttons at the top right show and follow your location and turn the map north. The first tap on the location button brings up the system's permission prompt, which the app asks for.
-2. Download a region. Regions lists the latest data release. Download `friuli-venezia-giulia` and watch the progress in its row. Its basemap, terrain, trails and places come to 230,320,216 bytes (about 230 MB) in `data-2026-10`, read from the live manifest on 2026-10-29. When the map's centre is over a region that is not installed, a banner offers it.
+2. Download a region. Regions lists the latest data release. Download `friuli-venezia-giulia` and watch the progress in its row. Its basemap, land cover, terrain, trails and places download, and the row shows their size from the live manifest (about 230 MB in `data-2026-10`, which had no land cover). When the map's centre is over a region that is not installed, a banner offers it.
 3. Airplane mode. On a device with the region installed, turn on airplane mode. The offline banner appears, and inside the region the map still draws everything from the downloaded files; outside it, you only see what the map cached earlier. The simulator shares the Mac's network and cannot go offline by itself. Launch it there with the argument `-onlineTiles NO` instead: the package then hands out no online source, and the map draws only from the installed files.
 4. Trail search. Trails searches the installed regions by number, name or place. The trail you pick is drawn in the accent colour and shown whole. Tap a trail on the map to open its record.
 5. Places along a bearing. Sight line starts at the map's centre. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
 6. Elevation profile. The same sheet charts the ground along the line.
+7. Accessibility. On the device, repeat steps 1, 4 and 5 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
 
 ## Architecture
 
@@ -302,8 +303,8 @@ flowchart LR
   a `build-report.json`: what was built, from what, with which tools. The
   manifest is assembled from the reports; `release.py` checks every asset
   before anything is published.
-- **Regions** are entries in `config/regions.yaml`, checked against
-  `config/schemas/` on load. `test` is a small box around Nevegal that builds
+- **Regions** are entries in `config/regions.yaml`, loaded and checked by
+  `pipeline/src/maqs/config.py`. `test` is a small box around Nevegal that builds
   every layer in under five minutes and is never published.
 
 ### The package
@@ -332,7 +333,7 @@ flowchart TB
 | `MaqsCore` | system frameworks only: Foundation, CryptoKit, Observation, Synchronization, os |
 | `MaqsTerrain` | Foundation, CoreLocation, CoreGraphics, ImageIO, os; and `MaqsPMTiles` |
 | `MaqsData` | system frameworks only: Foundation, SQLite3, CoreLocation, os |
-| `MaqsUI` | MapLibre Native (the only module in `Sources/` that imports it, enforced in CI); `MaqsCore` and `MaqsPMTiles`; Foundation, SwiftUI, UIKit, CoreLocation, Network, CryptoKit, Synchronization, os |
+| `MaqsUI` | MapLibre Native (the only module in `Sources/` that imports it, enforced in CI); `MaqsCore` and `MaqsPMTiles`; Foundation, SwiftUI, UIKit, Observation, CoreGraphics, CoreLocation, Network, CryptoKit, Synchronization, os |
 | `MaqsPMTiles` | internal target, `package` access only: Foundation, Compression, Synchronization |
 
 Dependencies point one way. `MaqsTerrain` and `MaqsData` import nothing from
@@ -356,7 +357,8 @@ maqs/
 ├── Tests/                   # the package's tests and the committed test-region fixtures (below)
 ├── Examples/MaqsDemo/       # a small SwiftUI app over the four products (below)
 ├── pipeline/                # the Python data pipeline (below)
-├── config/                  # regions.yaml, sources.json and their JSON Schemas (below)
+├── config/                  # regions.yaml, sources.json, the JSON Schemas of sources.json and
+│                            #   manifest.json (below)
 ├── scripts/                 # fixture, golden and map-asset generators (below)
 ├── docs/                    # architecture, data format, decisions, specs and plans
 ├── .github/workflows/       # swift.yml, pipeline.yml, build-maps.yml (see Continuous integration)
@@ -423,7 +425,8 @@ MaqsCore/
 │   ├── Catalog.swift              # what the latest release offers, filtered to the app's layers, against what
 │   │                              #   is installed
 │   ├── PackSummary.swift          # one region or base pack as the catalog shows it
-│   ├── PackStatus.swift           # an installed pack against the latest release: current, update, unreadable
+│   ├── PackStatus.swift           # an installed pack against the latest release: not installed, installed,
+│   │                              #   update available, partially installed
 │   ├── LayerAvailability.swift    # what the latest release offers for one layer of one pack
 │   ├── Attribution.swift          # a credit the data requires, from the manifest
 │   └── BoundingBox.swift          # a WGS 84 box, longitude first as in the data files
@@ -501,6 +504,7 @@ MaqsData/
 │   ├── LayerFile.swift            # opening a layer file and checking its metadata, tables and schema version
 │   └── FullText.swift             # the FTS5 rule both searches share: quoted words, the last a prefix, ss and ß
 ├── Logging.swift
+├── MaqsData.docc/MaqsData.md      # the DocC landing page: what the module reads, and its public types by topic
 └── Public/                        # the value types the readers return
     ├── Trail.swift · TrailSummary.swift · TrailID.swift · TrailDifficulty.swift · GeometryStatus.swift
     ├── Place.swift · PlaceID.swift · PlaceKind.swift · PlaceInCone.swift · BearingCone.swift · QueryArea.swift
@@ -541,7 +545,9 @@ MaqsUI/
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it
 │   ├── MapNetwork.swift           # MapLibre's network set-up, once per process, before the first map view
-│   ├── MapInputs.swift            # an archive's zoom range and bounds, from its header
+│   ├── MapInputs.swift            # the online sources and installed packs turned into the style's templates, the
+│   │                              #   gateway's routing table, the overlay sources and the credit inputs; each
+│   │                              #   archive's zoom range and bounds
 │   ├── ProvidedLocationManager.swift # the location the app passes itself (.provided); never asks permission
 │   └── Connectivity+Monitor.swift # connectivity from NWPathMonitor
 ├── Gateway/
@@ -549,12 +555,14 @@ MaqsUI/
 │   │                              #   base pack when the network cannot answer
 │   ├── GatewayState.swift         # the decisions: templates, whether online is allowed, the pause
 │   ├── TileRouter.swift           # which installed file serves a tile
-│   ├── TileTemplates.swift        # the tile layers MapLibre asks for
+│   ├── TileTemplates.swift        # which requests are tiles, of which layer, by exact template match; each
+│   │                              #   tile's URL
 │   └── RateLimitPause.swift       # the pause after a 429
 ├── Style/
 │   ├── StyleAssembler.swift       # the one style JSON the map loads: base style, sources, overlays, content
 │   ├── MapPalette.swift           # the package's own colours, light and dark, for the style and the markers
-│   ├── StyleInputs.swift          # tile templates and their limits
+│   ├── StyleInputs.swift          # what the assembler takes besides the base style: tile templates, overlay
+│   │                              #   files, the content style
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
 ├── Content/
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
@@ -678,7 +686,8 @@ pipeline/
 │   ├── curvature/score.py · step.py # per-vertex radius, per-way score, corners; the layer
 │   ├── sqlite_out.py              # the three SQLite schemas and the one way they are written
 │   ├── overlay.py                 # tippecanoe: GeoJSONSeq in, MVT PMTiles out
-│   ├── pmtiles_header.py · pmtiles_reader.py # reading the archives back to validate them
+│   ├── pmtiles_header.py · pmtiles_reader.py # the archive header and metadata, read to validate outputs;
+│   │                              #   tile lookup for the terrain sampler and its golden file
 │   ├── validate.py                # checks every output before it is reported or released
 │   ├── report.py                  # build-report.json
 │   ├── manifest.py                # assembles manifest.json from the reports
@@ -714,10 +723,10 @@ scripts/
 docs/
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
-├── decisions.md                   # ADRs 0001–0021 in one file
-└── superpowers/                   # one dated spec and plan per piece: pipeline skeleton, data layers,
-                                   #   manifest and config formats, MaqsCore, release workflow, MaqsTerrain,
-                                   #   MaqsData, MaqsUI
+├── decisions.md                   # ADRs 0001–0033 in one file
+└── superpowers/                   # historical: one dated spec and plan per piece of work, as written before it
+                                   #   was built: pipeline skeleton, data layers, manifest and config formats,
+                                   #   MaqsCore, release workflow, MaqsTerrain, MaqsData, MaqsUI
 
 .github/workflows/
 ├── swift.yml                      # the package: guards, macOS, iOS Simulator and the demo build
@@ -773,7 +782,7 @@ xcodebuild -scheme Maqs-Package -destination 'platform=iOS Simulator,name=iPhone
 cd pipeline
 uv run pytest -q                                   # unit tests, no network
 uv run pytest --run-network -q                     # plus the live test-region build
-uv run maqs check-config                           # regions.yaml and sources.json against their schemas
+uv run maqs check-config                           # regions.yaml (loaded and checked), sources.json against its schema
 uv run maqs manifest --release data-ci --regions test  # a CI manifest from the test and base builds
 ```
 
@@ -815,13 +824,30 @@ Outputs go to `dist/<region>/` at the repository root, even when you run from `p
 - **Swift:** the compiler is the linter: warnings as errors from the command
   line, strict concurrency. There is no SwiftLint or SwiftFormat here.
 - **CI guards** (`swift.yml`'s `guards` job) check what a compiler cannot:
-  - MapLibre is imported only by `MaqsUI` and its test target;
+  - MapLibre is imported only by `MaqsUI` and its test target, inside `MaqsUI`
+    only by the map view layer under `Map/`, and no public declaration names a
+    MapLibre type;
+  - no ViewModel type or file and no Combine-era observation
+    (`ObservableObject`, `@Published` and the like) in the package, its tests
+    or the demo;
   - no package source calls an API on Apple's required-reason list, since no
     target ships a privacy manifest;
+  - a scan of the whole tree finds no module importing another that the
+    module graph does not allow, no SQLite import in `MaqsCore`, no `public`
+    declaration in `MaqsPMTiles`, no `try!`, `@testable import`, provider URL
+    or `api.github.com` in the package or the demo, no `URLSession.shared` in
+    the package, no `invalidateAmbientCache` or `MLNMapView(frame:)`, no
+    XCTest, no Swift file over 1,000 code lines, no warning flag, `unsafeFlags`
+    or isolation setting, no language-mode downgrade to Swift 5 and no exact,
+    branch or revision requirement in `Package.swift`, no `shell=True` in the
+    pipeline or `scripts/`, no `subprocess` outside `tools.py` in the
+    pipeline's source (`pipeline/src/maqs/`), no token-shaped secret and no
+    TODO or FIXME without an issue link;
   - the bundled `sources.json` is a byte copy of `config/sources.json`;
   - `MaqsTerrain` and `MaqsCore` carry the same version;
   - the fixtures stay under their size cap;
-  - no binary data outside the fixtures and the bundled glyphs;
+  - no `.pmtiles`, `.sqlite` or `.pbf` file outside the fixtures, except the
+    bundled glyphs;
   - the demo's `Package.resolved` pins the same MapLibre version and revision
     as the root's;
   - `pipeline/bootstrap.sh` and `scripts/*.sh` pass `shellcheck`;
@@ -861,8 +887,9 @@ month and opens a pull request for each outdated dependency of the Swift
 package, the pipeline and the workflows' actions; none is merged
 automatically. A Swift update changes only the root `Package.resolved`:
 resolve the demo's again in the same pull request
-([Building & testing](#building--testing)). Read the release notes of a new
-`astral-sh/setup-uv` major before merging it.
+([Building & testing](#building--testing)). A MapLibre update also runs the
+checks in [`CONTRIBUTING.md`](CONTRIBUTING.md#updating-maplibre). Read the
+release notes of a new `astral-sh/setup-uv` major before merging it.
 
 ## Releasing
 
@@ -886,6 +913,21 @@ agree. A breaking format change bumps the layer's `layer_schema_version`, and a
 release can carry both versions side by side: a client takes the newest entry it
 can read and ignores what it does not know (the compatibility rule in
 `docs/data-format.md`).
+
+Before a version is tagged:
+
+1. Walk through the demo app by hand, steps 1–7 of [Demo app](#demo-app), on a
+   simulator and on a device.
+2. Profile a Release build of the demo on a physical iPhone: Time Profiler with
+   its Hangs instrument and the SwiftUI instrument over the walk's map steps;
+   Allocations over a full sight-line look and a region install, for the peak
+   memory and the behaviour under a memory warning; Power Profiler with the map
+   idle and while panning. The simulator shows none of these realistically.
+3. Record the device, the OS, the build and the results in a dated amendment to
+   ADR 0017, until the package has a changelog.
+
+None of the device steps has run yet: the map has not been on a real device
+(ADR 0017, *Not verified*).
 
 ## Network & privacy
 
@@ -934,14 +976,20 @@ is installed.
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
   manifest, `sources.json` and the compatibility rule.
-- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0021 in one file: the
+- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0033 in one file: the
   Phase 0 verification, Mapterhorn terrain, MaqsUI and macOS, VersaTiles as the
   one provider, road curvature, trail sources, the base pack, the consuming apps'
   requirements, regions, geometry encoding, the data-layer formulas, the
   manifest, the release workflow, then one per module (MaqsCore, MaqsTerrain,
   MaqsData, MaqsUI) with their amendments, warnings as errors, towns and cities,
-  places across the border, and land cover as its own layer.
-- `docs/superpowers/` — one dated spec and plan per piece of work.
+  places across the border, land cover as its own layer, the build vs adopt
+  review, the dependency inventory, pipeline infrastructure, what the package
+  accepts from the network, what `MaqsData` accepts in a layer file, no privacy
+  manifest in the package, and six proposed changes to what is stored or
+  published (file protection, versioned records, the id length, the
+  `sources.json` schema, lookup indexes, the demo's remembered downloads).
+- `docs/superpowers/` — historical: one dated spec and plan per piece of work,
+  as written before it was built.
 
 ## Known limits
 

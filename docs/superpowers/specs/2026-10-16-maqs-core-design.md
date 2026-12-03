@@ -1,5 +1,7 @@
 # Swift package, sub-project 1: skeleton and `MaqsCore` — design
 
+> **Historical record.** Written on 2026-10-16 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-16 · **Status:** approved in conversation; spec under review
 **Brief:** `docs/BRIEF.md` § Phase 4 · **Builds on:** ADR 0003 (platforms), 0007 (base pack), 0008 (online opt-out, privacy), 0012 (manifest, compatibility rule), 0013 (what a client may assume about a release)
 

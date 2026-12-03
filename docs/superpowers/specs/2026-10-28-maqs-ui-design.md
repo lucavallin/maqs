@@ -1,5 +1,7 @@
 # Swift package, sub-project 4: `MaqsUI` and the demo app — design
 
+> **Historical record.** Written on 2026-10-28 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-28 · **Status:** draft, for the owner's review
 **Brief:** `docs/BRIEF.md` § Phase 4, MaqsUI and Demo · **Builds on:** ADR 0001 (MapLibre facts), 0003 (iOS only), 0004 (VersaTiles), 0007 (base pack), 0008 (privacy, the `onlineTiles` opt-out), 0012 (`sources.json`), 0014 (`MaqsCore`), 0015 (`MaqsTerrain`; the online etiquette copied here), 0016 (`MaqsData`; overlay feature ids)
 

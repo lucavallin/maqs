@@ -1,5 +1,7 @@
 # Data Layers Implementation Plan
 
+> **Historical record.** Written on 2026-10-15 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add the trails, places and curvature layers to the pipeline: per-region SQLite indexes (FTS5 + R*Tree), trail and place overlay tiles, built from the Geofabrik extract each region names, validated, counted and reported like the tile layers, with the `test` region still under 5 minutes.

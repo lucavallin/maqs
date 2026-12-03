@@ -1,5 +1,7 @@
 # Pipeline Skeleton and Tile Layers Implementation Plan
 
+> **Historical record.** Written on 2026-10-08 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A `uv`-managed Python pipeline that builds, validates and reports the basemap, terrain, optional terrain-hd and bundled base-pack PMTiles for any region in `config/regions.yaml`, identically on macOS and `ubuntu-latest`, with the `test` region building in under 5 minutes.

@@ -377,7 +377,7 @@ A client knows which `layer_schema_version`s it can read for each layer. When it
 
 1. Checks `manifest_version`. An unknown value is a typed error: the client rejects the whole manifest and keeps using the last one it cached.
 2. For each region and layer, takes the first entry whose `layer_schema_version` it can read. Entries are sorted highest first, so that is the newest version it understands. For trails and places it takes both files of that version, the SQLite file and the overlay.
-3. Treats a layer with no readable entry as not available in that region. That is a typed error for that layer only: the other layers work, and the client can tell the user to update.
+3. Treats a layer with no readable entry as not available in that region, and the client can tell the user to update. `MaqsCore` lists such a layer as unreadable and keeps the pack's other layers in the catalog, but refuses to install or update the pack while any configured layer is unreadable, and leaves the installed files as they are (ADR 0012, *Amendment 2026-12-03*).
 4. Ignores fields and layer keys it does not know, and any entry whose `role` it does not know.
 
 A new `kind` value in the places layer keeps its `layer_schema_version`: it adds rows, not columns, and a client reads a kind it does not know as other (`MaqsData`'s `.other`), which it can still filter on.
@@ -514,7 +514,7 @@ Every SQLite file:
 
 - smaller than 1.9 GiB;
 - opens read-only and `PRAGMA integrity_check` answers `ok`;
-- every table of its layer exists: `metadata`, `trails`, `trails_fts`, `trails_rtree`; `metadata`, `places`, `places_fts`, `places_rtree`; `metadata`, `segments`, `corners`, `segments_rtree`, `corners_rtree`;
+- every table of its layer exists: `metadata`, `trails`, `trails_fts`, `trails_rtree`; `metadata`, `places`, `places_fts`, `places_rtree`; `metadata`, `segments`, `corners`, `junctions`, `segments_rtree`, `corners_rtree`;
 - `metadata` has exactly one row, its `layer` and `region` match the step and the region, and its `schema_version` is the layer's `layer_schema_version` (1 for all three today);
 - the row counts of the counted tables are recorded, and a count outside the region's `expect` range in `config/regions.yaml` fails the step (`trails` for the `trails` table, `places` for `places`, `curvature_segments` for `segments`; `corners` has no range). A region without an `expect` entry records its counts unchecked. A table with zero rows logs a warning, also when zero is inside the range;
 - its SHA-256 recorded.
@@ -523,7 +523,7 @@ Base packs must also be under 15 MB (15,000,000 bytes). For every `fixture: true
 
 `maqs check-config` checks the configuration. It loads `config/regions.yaml` with the checks listed in [`docs/architecture.md`](architecture.md); an invalid file exits 1. It validates `config/sources.json` against `config/schemas/sources.schema.json` and then checks `min_zoom` ≤ `max_zoom` on every source. With `--manifest <path>` it also validates that manifest against `config/schemas/manifest.schema.json`. A schema violation exits 2 and names the file and the JSON Pointer of the offending value, for example `manifest.json: /regions/0/layers/trails/0/url: …`; when there are several, it reports the deepest.
 
-Validation follows JSON Schema draft 2020-12, where `pattern` is an ECMA-262 regular expression. Python's `re` differs from it in two places the schemas would hit. `\d` matches any Unicode digit, so the patterns spell digits `[0-9]`. `$` also matches before a final newline, so `pipeline/src/maqs/schemas.py` makes a pattern's final `$` match only at the end of the string. A validator that hands the patterns to Python's `re` unchanged accepts a value ending in a newline that maqs rejects.
+Validation follows JSON Schema draft 2020-12, where `pattern` is an ECMA-262 regular expression. Python's `re` differs from it in three places the schemas would hit. `\d` matches any Unicode digit, so the patterns spell digits `[0-9]`. `$` also matches before a final newline, so `pipeline/src/maqs/schemas.py` makes a pattern's final `$` match only at the end of the string. A validator that hands the patterns to Python's `re` unchanged accepts a value ending in a newline that maqs rejects. `.` matches no line terminator in ECMA-262 (LF, CR, U+2028, U+2029) and every character but LF in Python, and `schemas.py` does not change it, so the `tiles` pattern of `sources.schema.json` accepts a template with a CR or a U+2028 before its `{y}`, which an ECMA-262 validator rejects; ADR 0024 proposes how to close the gap.
 
 `maqs manifest` checks in code what the schema cannot express:
 

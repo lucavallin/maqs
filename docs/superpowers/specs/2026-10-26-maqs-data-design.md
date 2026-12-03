@@ -1,5 +1,7 @@
 # Swift package, sub-project 3: `MaqsData` — design
 
+> **Historical record.** Written on 2026-10-26 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-26 · **Status:** draft, for the owner's review
 **Brief:** `docs/BRIEF.md` § Phase 4, MaqsData · **Builds on:** ADR 0006 (trail sources), 0008 (corner alert, shared corner formula, privacy), 0010 (polyline6), 0011 (data-layer formulas and measurements), 0014 (`MaqsCore`; read-only immutable opening; amended here for file protection), 0015 (`MaqsTerrain`; the line-of-sight targets)
 

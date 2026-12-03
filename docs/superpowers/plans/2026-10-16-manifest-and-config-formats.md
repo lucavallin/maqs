@@ -1,5 +1,7 @@
 # Manifest and Config Formats Implementation Plan
 
+> **Historical record.** Written on 2026-10-16 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give the pipeline versioned, schema-validated `manifest.json` and `config/sources.json` formats with a written compatibility rule, the `maqs manifest` and `maqs check-config` commands that produce and check them, and versioned output file names, so Phase 3's workflow only calls commands and Phase 4's Swift reader has a fixed contract.

@@ -1,5 +1,7 @@
 # Data layers: trails, places, curvature (Phase 1, plan 2)
 
+> **Historical record.** Written on 2026-10-15 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 **Date:** 2026-10-15 · **Status:** approved design, awaiting implementation plan · **Depends on:** plan 1 (`2026-10-08-pipeline-skeleton-and-tile-layers-design.md`), `docs/BRIEF.md` items 3–6, ADRs 0005, 0006, 0008, 0009.
 
 ## Goal

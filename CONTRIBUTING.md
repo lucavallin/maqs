@@ -1,6 +1,6 @@
 # Contributing
 
-[`README.md`](README.md) explains what this repository does. [`CLAUDE.md`](CLAUDE.md), under Commands, lists every command with a one-line description.
+[`README.md`](README.md) explains what this repository does. Its [*Building & testing*](README.md#building--testing), [*Build a region locally*](README.md#build-a-region-locally) and [*Linting, formatting & checks*](README.md#linting-formatting--checks) sections list the everyday commands, each with a comment; [`docs/architecture.md`](docs/architecture.md#pipeline-pipeline) lists every `maqs` command and its options.
 
 ## Pipeline
 
@@ -14,7 +14,7 @@ uv run pytest -q                 # unit tests, no network
 uv run ruff check . && uv run ruff format --check .
 ```
 
-A new region is one entry in `config/regions.yaml`; the README says when the release workflow needs an edit as well. A new map provider or trail source needs an ADR in `docs/decisions.md` first.
+A new region is one entry in `config/regions.yaml`; the release workflow downloads every Geofabrik extract it names, so no workflow edit is needed (ADR 0020). A new map provider or trail source needs an ADR in `docs/decisions.md` first.
 
 ## Swift package
 
@@ -27,6 +27,17 @@ xcodebuild -scheme Maqs-Package -destination 'platform=iOS Simulator,name=iPhone
 Any installed simulator works for the last command (`xcrun simctl list devices available`). The scheme is `Maqs-Package` because the package has several library products (with one it would be `Maqs`); `xcodebuild -list` shows which. Swift Testing also prints an XCTest summary that says "Executed 0 tests"; the real counts are on the `Test run with N tests` lines, one per test target (`MaqsUITests`, `MaqsTerrainTests`, `MaqsPMTilesTests`, `MaqsDataTests`, `MaqsCoreTests`). The tests that draw a map run only on the simulator. Without `-collect-test-diagnostics never`, a test that times out costs about ten more minutes of diagnostics. The README's [*Demo app*](README.md#demo-app) section has the command that builds the demo app, which CI builds too.
 
 The tests read the `test` region's outputs from `Tests/MaqsTestSupport/Fixtures/`. When the pipeline's outputs or `config/sources.json` change, regenerate them with `scripts/update-fixtures.sh`, which needs the pipeline tools and takes a few minutes, and commit the result. The script fails when the fixtures exceed 8 MB, and so does `swift.yml`. Never edit a fixture by hand.
+
+## Updating MapLibre
+
+MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Package.swift` allows `"6.31.0"..<"7.0.0"`; a new major version needs an ADR before the range moves. When `Package.resolved` moves MapLibre, by a Dependabot pull request or `swift package update maplibre-gl-native-distribution`, the same change:
+
+1. Reads MapLibre's iOS release notes for every version in between.
+2. Resolves the demo's `Package.resolved` again, as the README's [*Building & testing*](README.md#building--testing) says; `swift.yml` fails while the two pins differ.
+3. Checks the privacy manifests. `find .build/artifacts -name PrivacyInfo.xcprivacy` lists one per slice of the XCFramework (`ios-arm64` and `ios-arm64_x86_64-simulator` at 6.31.0). Run `plutil -lint` on each, and compare `plutil -convert json -o - <file>` with what ADR 0017 records for the previous version.
+4. Checks the signature: `find .build/artifacts/maplibre-gl-native-distribution -name _CodeSignature` lists a `_CodeSignature` folder when the XCFramework or a slice is signed (6.31.0 has neither). SwiftPM checks the downloaded zip against the checksum in `.build/checkouts/maplibre-gl-native-distribution/Package.swift`.
+5. Runs the iOS Simulator tests (above) and builds the demo app ([*Demo app*](README.md#demo-app)).
+6. Records the new version, its privacy manifest, its signature and its checksum in a dated amendment to ADR 0017.
 
 ## Pull requests
 

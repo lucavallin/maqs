@@ -20,4 +20,5 @@ The demo (`Examples/MaqsDemo/MaqsDemo.xcodeproj`) has its own `Package.resolved`
    done
    ```
 4. Build the demo: `xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`, and grep the output for `": error:"`.
-5. Commit both `Package.resolved` files with the `Package.swift` change; the commit body names the MapLibre version and that the demo was re-resolved.
+5. If the MapLibre version changed, run the other checks of `CONTRIBUTING.md`, *Updating MapLibre*: the release notes, each slice's privacy manifest, the signature and the simulator leg. Record the new values in a dated amendment to ADR 0017 in `docs/decisions.md`.
+6. Commit both `Package.resolved` files and the ADR 0017 amendment, if there is one, with the `Package.swift` change; the commit body names the MapLibre version and that the demo was re-resolved.

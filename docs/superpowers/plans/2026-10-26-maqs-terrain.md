@@ -1,5 +1,7 @@
 # `MaqsTerrain` Implementation Plan
 
+> **Historical record.** Written on 2026-10-26 before the work was built, and kept as written: its status, steps, paths and facts are not kept up to date. The code, `docs/architecture.md`, `docs/data-format.md` and `docs/decisions.md` describe what exists now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add the `MaqsTerrain` product: a defensive PMTiles v3 reader, terrarium decoding through ImageIO, elevation sampling identical to the pipeline's, great-circle profiles with curvature and refraction, a line-of-sight visibility query, and a rate-limit-aware online tile path with bounded caches.
