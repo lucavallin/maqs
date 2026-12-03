@@ -15,7 +15,7 @@
     "base": { "type": "array", "items": { "$ref": "#/$defs/basePack" } }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "id": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
     "layerName": { "enum": ["basemap", "landcover", "terrain", "terrain-hd", "trails", "places", "curvature"] },
     "attribution": {
       "type": "object",

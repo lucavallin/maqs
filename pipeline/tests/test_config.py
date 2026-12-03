@@ -124,6 +124,30 @@ def test_rejects_bad_id(tmp_path):
         load_config(write(tmp_path, MINIMAL.replace("id: a", "id: Bad_Id")))
 
 
+LONGEST_ID = "a" * 64
+
+
+def test_accepts_a_region_and_a_base_pack_id_of_64_characters(tmp_path):
+    text = MINIMAL.replace("id: a", f"id: {LONGEST_ID}").replace(
+        "base_packs: []", f"base_packs:\n  - {{ id: {LONGEST_ID}, regions: [{LONGEST_ID}] }}"
+    )
+    cfg = load_config(write(tmp_path, text))
+    assert cfg.region(LONGEST_ID).id == LONGEST_ID
+    assert cfg.base_packs[0].id == LONGEST_ID
+
+
+def test_rejects_a_region_id_of_65_characters(tmp_path):
+    # PackID.isValidID refuses it, so every client would reject the whole manifest (ADR 0030).
+    with pytest.raises(ConfigError, match="region id 'a{65}' must have at most 64 characters"):
+        load_config(write(tmp_path, MINIMAL.replace("id: a", f"id: {'a' * 65}")))
+
+
+def test_rejects_a_base_pack_id_of_65_characters(tmp_path):
+    text = ONE_PACK.replace("id: p", f"id: {'p' * 65}")
+    with pytest.raises(ConfigError, match="base pack id 'p{65}' must have at most 64 characters"):
+        load_config(write(tmp_path, text))
+
+
 def test_rejects_duplicate_id(tmp_path):
     text = (
         MINIMAL

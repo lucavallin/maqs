@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from maqs.config import MAX_ID_LENGTH
 from maqs.schemas import SCHEMAS_DIR, SchemaError, load_schema, validate
 from maqs.validate import SIZE_CAP
 
@@ -423,3 +424,30 @@ def test_the_manifest_schema_caps_bytes_at_the_pipeline_size_cap():
     # schema's maximum inclusive, so the schema admits one byte more; validate.py runs first.
     entry = load_schema("manifest")["$defs"]["entry"]
     assert entry["properties"]["bytes"]["maximum"] == SIZE_CAP
+
+
+def test_ids_of_64_characters_are_valid():
+    longest = "a" * 64
+    doc = broken(MANIFEST, ["regions", 0, "id"], longest)
+    doc["base"][0]["id"] = longest
+    doc["base"][0]["regions"] = [longest]
+    validate(doc, "manifest")
+
+
+@pytest.mark.parametrize(
+    ("path", "where"),
+    [
+        (["regions", 0, "id"], "/regions/0/id"),
+        (["base", 0, "id"], "/base/0/id"),
+        (["base", 0, "regions", 0], "/base/0/regions/0"),
+    ],
+)
+def test_ids_of_65_characters_are_refused(path, where):
+    # PackID.isValidID refuses them, so every client would reject the whole manifest (ADR 0030).
+    with pytest.raises(SchemaError) as exc:
+        validate(broken(MANIFEST, path, "a" * 65), "manifest")
+    assert exc.value.path == where, exc.value.message
+
+
+def test_the_manifest_schema_caps_ids_at_the_config_limit():
+    assert load_schema("manifest")["$defs"]["id"]["maxLength"] == MAX_ID_LENGTH

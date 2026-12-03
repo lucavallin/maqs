@@ -16,6 +16,10 @@ import yaml
 Bbox = tuple[float, float, float, float]
 
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+# The client's twin is PackID.isValidID (Sources/MaqsCore): a longer region or base-pack id makes
+# every client reject the whole manifest (ADR 0030). ID_RE allows ASCII only, so len() counts what
+# Swift counts.
+MAX_ID_LENGTH = 64
 # `maqs build --region` keywords; a region or base pack with one of these ids could not be named.
 RESERVED_IDS = frozenset({"all", "base"})
 SUPPORTED_SCHEMA_VERSION = 1
@@ -175,6 +179,8 @@ def _parse_bbox(raw: object, where: str) -> Bbox:
 def _check_id(kind: str, value: object) -> str:
     if not isinstance(value, str) or not ID_RE.match(value):
         raise ConfigError(f"{kind} id {value!r} must match {ID_RE.pattern}")
+    if len(value) > MAX_ID_LENGTH:
+        raise ConfigError(f"{kind} id {value!r} must have at most {MAX_ID_LENGTH} characters")
     if value in RESERVED_IDS:
         raise ConfigError(f"{kind} id '{value}' is reserved")
     return value

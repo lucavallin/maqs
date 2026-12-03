@@ -1364,7 +1364,7 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ## 0030 — Region and base-pack ids of at most 64 characters, in the producer and the schema
 
-**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); implemented 2026-12-03
 
 **Context.** `PackID.isValidID` (`Sources/MaqsCore/Public/PackID.swift`) refuses an id longer than 64 characters, and `Manifest.decode` checks every region and base-pack id with it, so one long id makes every client reject the whole manifest and keep its cached one, and an app installed after that release finds no catalog at all. The producer checks only the pattern: `ID_RE` in `pipeline/src/maqs/config.py` and `$defs/id` in `config/schemas/manifest.schema.json`. The longest id today is `friuli-venezia-giulia`, 21 characters.
 
