@@ -205,14 +205,8 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         let resumed = state.withLock { $0.transfer(for: downloadTask)?.resumed } ?? true
         // An error body is not the file; didCompleteWithError reports the status.
         guard Self.isSuccess(status: status, resumed: resumed) else { return }
-        let destination = layout.downloadURL(fileName: key)
         do {
-            let fileManager = FileManager.default
-            try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fileManager.fileExists(atPath: destination.path(percentEncoded: false)) {
-                try fileManager.removeItem(at: destination)
-            }
-            try fileManager.moveItem(at: location, to: destination)
+            try Self.moveFinishedDownload(from: location, to: layout.downloadURL(fileName: key))
             state.withLock { _ = $0.movedTaskIDs.insert(downloadTask.taskIdentifier) }
         } catch {
             logger.error("could not keep the download of \(key, privacy: .public)")
@@ -348,14 +342,36 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         }
     }
 
+    /// Moves a finished download from URLSession's temporary file to `destination`, replacing any file there, then
+    /// marks it Protected Until First User Authentication, so the installer can hash it after a background relaunch on
+    /// a locked phone even when the app's default class is Complete (ADR 0028). A move keeps the file's own class, so
+    /// the folder's does not help. Marking is best effort: it can fail while the phone is locked, and a download the
+    /// installer cannot read is kept for its next attempt, never deleted.
+    static func moveFinishedDownload(from location: URL, to destination: URL) throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fileManager.fileExists(atPath: destination.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: destination)
+        }
+        try fileManager.moveItem(at: location, to: destination)
+        do {
+            try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                          ofItemAtPath: destination.path(percentEncoded: false))
+        } catch {
+            let nsError = error as NSError
+            logger.error("protection not set on the download \(destination.lastPathComponent, privacy: .public): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+        }
+    }
+
     private static func isPropertyListDictionary(_ data: Data) -> Bool {
         (try? PropertyListSerialization.propertyList(from: data, format: nil)) is [String: Any]
     }
 
+    /// Readable once the phone has been unlocked once, so a transfer that fails on a locked phone can still resume.
     private static func keepResumeData(_ data: Data, at url: URL) {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
             logger.error("could not keep resume data \(url.lastPathComponent, privacy: .public)")
         }

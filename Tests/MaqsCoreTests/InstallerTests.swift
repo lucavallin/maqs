@@ -198,6 +198,50 @@ import MaqsTestSupport
         #expect(!server.requests.contains { $0.url?.lastPathComponent.hasPrefix("test-trails") == true })
     }
 
+    /// Makes a file unreadable, as Complete data protection does while the phone is locked: its size still reads.
+    func setReadable(_ readable: Bool, _ url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: readable ? 0o644 : 0o000], ofItemAtPath: url.path(percentEncoded: false))
+    }
+
+    @Test("a leftover download that cannot be read is kept and fails the install without a request; the next install reuses it")
+    func unreadableLeftover() async throws {
+        let entries = try manifest.testEntries(.trails)
+        for entry in entries {
+            try FileManager.default.copyItem(at: try Fixtures.url("test/\(entry.file)"), to: downloadURL(entry))
+            server.route(entry.url, status: 500, body: Data())
+        }
+        let locked = downloadURL(entries[0])
+        try setReadable(false, locked)
+        defer { try? setReadable(true, locked) }
+        await #expect(throws: DownloadError.network(statusCode: nil)) { try await run(try plan([.trails])) }
+        #expect(exists(locked))
+        #expect(!server.requests.contains { $0.url == entries[0].url })
+        try expectNothingInstalled()
+
+        try setReadable(true, locked)
+        try await run(try plan([.trails]))
+        #expect(try store.record(for: id)?.files[.trails]?.count == 2)
+        #expect(server.requests.isEmpty)
+    }
+
+    @Test("a download that cannot be read when it is verified is kept and fails the install; the next install uses it")
+    func unreadableDownload() async throws {
+        let plan = try plan([.trails])
+        let urls = plan.jobs.map { downloadURL($0.entry) }
+        defer { for url in urls { try? setReadable(true, url) } }
+        await #expect(throws: DownloadError.network(statusCode: nil)) {
+            try await installer.run(plan, progress: { _ in }, onVerifying: { for url in urls { try? setReadable(false, url) } })
+        }
+        for url in urls { #expect(exists(url)) }
+        try expectNothingInstalled()
+
+        let requests = server.requests.count
+        for url in urls { try setReadable(true, url) }
+        try await run(plan)
+        #expect(try store.record(for: id) == plan.record)
+        #expect(server.requests.count == requests)
+    }
+
     // MARK: Updates
 
     @Test("an update downloads only the changed layer, puts it beside the old file, and sweeps the old file")

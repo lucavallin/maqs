@@ -24,6 +24,19 @@ struct PackStore: Sendable {
         } catch {
             throw StorageError.writeFailed(root.lastPathComponent)
         }
+        // A new file or folder takes the class of the folder it is made in, so this covers what no write names a class
+        // for (ADR 0028). Set at every launch, so the folders of an earlier version take it too. Only logged on
+        // failure: CI's macOS runner refuses a class on any folder, and every file that must be readable while the
+        // phone is locked names its class itself.
+        for directory in [layout.root, layout.packsDirectory, layout.downloadsDirectory] {
+            do {
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                                      ofItemAtPath: directory.path(percentEncoded: false))
+            } catch {
+                let nsError = error as NSError
+                logger.error("protection not set on the folder \(directory.lastPathComponent, privacy: .public): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+            }
+        }
     }
 
     /// The `pack.json` encoding. Sorted keys and ISO 8601 dates keep the file stable and diffable.

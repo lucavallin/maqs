@@ -253,6 +253,91 @@ import MaqsTestSupport
         try store.write(PackRecord(id: id, release: "data-ci", files: [:]))
         #expect(try Self.protection(of: store.layout.recordURL(id)) == .completeUntilFirstUserAuthentication)
     }
+
+    @Test("a cached document and its metadata are readable after first unlock, once written and once touched",
+          .enabled(if: volumeKeepsProtectionClasses, "the volume does not keep a directory's protection class"))
+    func cachedDocumentProtection() throws {
+        let tmp = try TemporaryDirectory()
+        let layout = StorageLayout(root: tmp.url)
+        try Self.setProtection(.complete, at: layout.root)
+        let document = layout.manifest
+        try document.write(data: Data("{}".utf8), meta: .init(etag: "\"e\"", fetchedAt: Date(timeIntervalSince1970: 100)))
+        #expect(try Self.protection(of: document.dataURL) == .completeUntilFirstUserAuthentication)
+        #expect(try Self.protection(of: document.metaURL) == .completeUntilFirstUserAuthentication)
+        // An atomic write makes a new file, which takes the folder's class unless the write names one.
+        try document.touch(fetchedAt: Date(timeIntervalSince1970: 200))
+        #expect(try Self.protection(of: document.metaURL) == .completeUntilFirstUserAuthentication)
+    }
+
+    @Test("resume data is readable after first unlock",
+          .enabled(if: volumeKeepsProtectionClasses, "the volume does not keep a directory's protection class"))
+    func resumeDataProtection() throws {
+        let tmp = try TemporaryDirectory()
+        let layout = StorageLayout(root: tmp.url)
+        try FileManager.default.createDirectory(at: layout.downloadsDirectory, withIntermediateDirectories: true)
+        try Self.setProtection(.complete, at: layout.downloadsDirectory)
+        let session = DownloadSession(configuration: .ephemeral, userAgent: "T Maqs/0", layout: layout)
+        let other = URLSession(configuration: .ephemeral)
+        let orphan = other.downloadTask(with: URL(string: "https://github.com/dl/lost.bin")!)
+        orphan.taskDescription = "lost.bin"
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled,
+                            userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
+        session.urlSession(other, task: orphan, didCompleteWithError: error)
+        #expect(try Self.protection(of: layout.resumeDataURL(fileName: "lost.bin")) == .completeUntilFirstUserAuthentication)
+        orphan.cancel()
+    }
+
+    @Test("a finished download is readable after first unlock",
+          .enabled(if: volumeKeepsProtectionClasses, "the volume does not keep a directory's protection class"))
+    func finishedDownloadProtection() throws {
+        let tmp = try TemporaryDirectory()
+        let layout = StorageLayout(root: tmp.url)
+        try FileManager.default.createDirectory(at: layout.downloadsDirectory, withIntermediateDirectories: true)
+        try Self.setProtection(.complete, at: layout.downloadsDirectory)
+        // URLSession's temporary file in Complete: a move keeps a file's own class.
+        let location = tmp.url.appending(path: "download.tmp")
+        try Data("bytes".utf8).write(to: location)
+        try Self.setProtection(.complete, at: location)
+        let destination = layout.downloadURL(fileName: "k.bin")
+        try DownloadSession.moveFinishedDownload(from: location, to: destination)
+        #expect(try String(contentsOf: destination, encoding: .utf8) == "bytes")
+        #expect(try Self.protection(of: destination) == .completeUntilFirstUserAuthentication)
+    }
+
+    @Test("the store sets the root, packs and downloads folders readable after first unlock",
+          .enabled(if: volumeKeepsProtectionClasses, "the volume does not keep a directory's protection class"))
+    func folderProtection() throws {
+        let tmp = try TemporaryDirectory()
+        let layout = StorageLayout(root: tmp.url.appending(path: "Maqs", directoryHint: .isDirectory))
+        let folders = [layout.root, layout.packsDirectory, layout.downloadsDirectory]
+        for folder in folders {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Self.setProtection(.complete, at: folder)
+        }
+        _ = try PackStore(root: layout.root)
+        for folder in folders {
+            #expect(try Self.protection(of: folder) == .completeUntilFirstUserAuthentication, "\(folder.lastPathComponent)")
+        }
+    }
+
+    @Test("a folder that refuses a protection class does not stop the store")
+    func refusedFolderProtection() throws {
+        let tmp = try TemporaryDirectory()
+        let layout = StorageLayout(root: tmp.url)
+        let folders = [layout.packsDirectory, layout.downloadsDirectory]
+        // An immutable folder refuses a class (EBADF, macOS 27), as CI's macOS runner refuses one on any folder.
+        for folder in folders {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: folder.path(percentEncoded: false))
+        }
+        defer {
+            for folder in folders {
+                try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: folder.path(percentEncoded: false))
+            }
+        }
+        let store = try PackStore(root: layout.root)
+        #expect(store.layout.root == layout.root)
+    }
     #endif
 
     private static func setProtection(_ type: FileProtectionType, at url: URL) throws {

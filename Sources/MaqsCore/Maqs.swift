@@ -183,8 +183,10 @@ public actor Maqs {
     /// - Throws: ``MaqsError/download(_:)``: `noCatalog` before any catalog is loaded; `notInCatalog` when the catalog
     ///   does not list the pack, the pack offers none of the configured layers, or its id is not valid (nothing is
     ///   written, the state is unchanged); `layerUnreadable`; a size, checksum or network failure (the pack becomes
-    ///   ``PackState/failed(_:)``); `cancelled` after ``cancelInstall(_:)`` (the pack returns to installed if it was,
-    ///   else not installed).
+    ///   ``PackState/failed(_:)``), the last also for a finished download that cannot be read yet, as under Complete
+    ///   data protection while the phone is locked, which is kept for the next call (``remove(_:)`` deletes it, should
+    ///   it never become readable); `cancelled` after
+    ///   ``cancelInstall(_:)`` (the pack returns to installed if it was, else not installed).
     ///   ``MaqsError/storage(_:)`` when the files cannot be moved into place. Whatever was installed before stays.
     public func install(_ pack: PackID) async throws {
         try await startInstall(pack)?.value

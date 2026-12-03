@@ -1325,7 +1325,7 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ## 0028 — File protection for cached documents, resume data and downloads
 
-**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); implemented 2026-12-03
 
 **Context.** ADR 0016 gives Protected Until First User Authentication to `pack.json` and to installed files (`PackStore.write`, `PackStore.moveIntoPlace`), because an app may raise its default data-protection class to Complete, and a file under Complete cannot be read while the phone is locked. The other files `MaqsCore` writes get no class of their own: the cached `manifest.json` and `sources.json` and their `.meta.json` files (`CachedDocument.write` and `touch`, `.atomic` only), the resume data (`DownloadSession`, `.atomic` only), and a finished download, which is moved into `downloads/` with no class. `PackStore.init` creates its folders with no class. The installer reads a finished download or a leftover with `try? FileHash.sha256` (`Installer.verify`, `Installer.reuseLeftover`), so a read error looks like a wrong checksum and the file is deleted. Under an app whose default class is Complete, a background relaunch while the phone is locked then fails three ways: `Maqs.init` cannot read the cached manifest, so the `install` an app repeats after a relaunch throws `noCatalog`; resume data cannot be written, so a transfer starts again from zero; and a finished download cannot be read, counts as a mismatch, and is deleted and downloaded again, up to 1.9 GiB.
 

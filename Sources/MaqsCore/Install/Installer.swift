@@ -63,8 +63,9 @@ struct Installer: Sendable {
         return Plan(id: id, release: release, jobs: jobs, record: PackRecord(id: id, release: release, files: files))
     }
 
-    /// Runs `plan`. Throws `DownloadError` for a transfer, size, checksum or cancellation failure and `StorageError`
-    /// when a file cannot be moved or the record written; in every case the installed pack is the one before the call.
+    /// Runs `plan`. Throws `DownloadError` for a transfer, size, checksum or cancellation failure or a download that
+    /// cannot be read, and `StorageError` when a file cannot be moved or the record written; in every case the
+    /// installed pack is the one before the call.
     ///
     /// `progress` gets the bytes received over every file, from several threads, and once more with the final count
     /// when every download has finished.
@@ -131,12 +132,12 @@ struct Installer: Sendable {
         logger.info("installed \(plan.id.directoryName, privacy: .public): \(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes")
     }
 
-    /// Reuses a completed file in `downloads/` when its size and hash match; otherwise downloads it, resuming when
-    /// the session kept resume data.
+    /// Reuses a completed file in `downloads/` when its size and hash match, and throws when it cannot be read;
+    /// otherwise downloads it, resuming when the session kept resume data.
     private func fetch(_ job: FileJob, progress: @escaping @Sendable (Int64) -> Void) async throws {
         if Task.isCancelled { throw DownloadError.cancelled }
         let destination = store.layout.downloadURL(fileName: job.key)
-        if reuseLeftover(job, at: destination) {
+        if try reuseLeftover(job, at: destination) {
             progress(job.entry.bytes)
             return
         }
@@ -156,11 +157,12 @@ struct Installer: Sendable {
         }
     }
 
-    /// Whether a file already at `url` is the job's bytes. One that is not is deleted, so a failed download leaves
-    /// nothing to hash again next time.
-    private func reuseLeftover(_ job: FileJob, at url: URL) -> Bool {
+    /// Whether a file already at `url` is the job's bytes. One of another size or digest is deleted, so a failed
+    /// download leaves nothing to hash again next time. One that cannot be read throws, through ``digest(of:file:)``,
+    /// and is kept: downloading it again would replace it.
+    private func reuseLeftover(_ job: FileJob, at url: URL) throws -> Bool {
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return false }
-        if Self.size(of: url) == job.entry.bytes, (try? FileHash.sha256(of: url)) == job.entry.sha256 {
+        if Self.size(of: url) == job.entry.bytes, try digest(of: url, file: job.entry.file) == job.entry.sha256 {
             logger.info("reusing the download of \(job.entry.file, privacy: .public)")
             return true
         }
@@ -168,7 +170,8 @@ struct Installer: Sendable {
         return false
     }
 
-    /// Size first, so a short or long file is never hashed; a file that cannot be read counts as a mismatch.
+    /// Size first, so a short or long file is never hashed. A file of another size or digest is deleted; one that
+    /// cannot be read is kept (``digest(of:file:)``).
     private func verify(_ job: FileJob) throws {
         let url = store.layout.downloadURL(fileName: job.key)
         guard Self.size(of: url) == job.entry.bytes else {
@@ -176,10 +179,25 @@ struct Installer: Sendable {
             discard(url, file: job.entry.file)
             throw DownloadError.sizeMismatch(file: job.entry.file)
         }
-        guard (try? FileHash.sha256(of: url)) == job.entry.sha256 else {
+        guard try digest(of: url, file: job.entry.file) == job.entry.sha256 else {
             logger.error("checksum mismatch: \(job.entry.file, privacy: .public)")
             discard(url, file: job.entry.file)
             throw DownloadError.checksumMismatch(file: job.entry.file)
+        }
+    }
+
+    /// The SHA-256 of a download. A file that cannot be read, as under Complete data protection while the phone is
+    /// locked, may well be the right bytes, so it is kept for the next attempt rather than deleted and downloaded again
+    /// (up to 1.9 GiB; ADR 0028). The install fails with `network(statusCode: nil)`, the case already reported for a
+    /// download the session could not move into `downloads/`, because a new case would change the public
+    /// `DownloadError`.
+    private func digest(of url: URL, file: String) throws -> String {
+        do {
+            return try FileHash.sha256(of: url)
+        } catch {
+            let nsError = error as NSError
+            logger.error("cannot read the download of \(file, privacy: .public), kept for the next attempt: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+            throw DownloadError.network(statusCode: nil)
         }
     }
 
