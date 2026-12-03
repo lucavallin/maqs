@@ -16,6 +16,27 @@ def test_sha256_matches_hashlib(tmp_path):
     assert sha256(p) == hashlib.sha256(b"maqs" * 1000).hexdigest()
 
 
+@pytest.mark.parametrize(
+    ("data", "digest"),
+    [
+        pytest.param(
+            b"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", id="empty"
+        ),
+        # 3 MiB and 256 bytes: several reads at any buffer size, and a short last one.
+        pytest.param(
+            bytes(range(256)) * 12289,
+            "679361bf172a2b2f3d48919ee7b2b6fea9cf6e351005736ac7274ac8fde4e0f2",
+            id="multi-chunk",
+        ),
+    ],
+)
+def test_sha256_gives_the_digest_shasum_gives(tmp_path, data, digest):
+    # The manifest publishes these digests and clients check downloads against them.
+    p = tmp_path / "f"
+    p.write_bytes(data)
+    assert sha256(p) == digest
+
+
 def test_valid_basemap_passes_and_reports(tmp_path):
     p = write_pmtiles(
         tmp_path / "x-basemap.pmtiles",

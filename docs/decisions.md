@@ -1257,6 +1257,8 @@ The plans for the rows that are not "keep ours" are in other records:
 
 **Consequences.** Nothing changes until the owner approves a change, and each lands on its own, with its tests first. Changes 2 (option B) and 3 change what CI accepts in `config/`, change 5 can change which OSM objects a published region holds, and changes 4 and 6 edit the release workflow, so each goes through review. Changes 1 and 4 change no output.
 
+**2026-12-03:** change 1 is implemented: `validate.sha256` and `cache.md5_of` call `file_hexdigest` in `cache.py`, on `hashlib.file_digest`.
+
 **Implemented (2026-12-03): change 2, option B,** together with ADR 0031. No pattern under `config/schemas/` has a bare `.` (`test_no_schema_pattern_has_a_bare_dot` in `pipeline/tests/test_schemas.py`), and the `tiles` pattern spells `[^\n\r\u2028\u2029]` where it had `.`, so a CR, LF, U+2028 or U+2029 before `{y}` fails in Python as in ECMA-262. No dependency was added.
 
 ---

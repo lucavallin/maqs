@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from maqs.cache import file_hexdigest
 from maqs.config import RowRange
 from maqs.pmtiles_header import Header, PMTilesError, read_header, read_metadata
 from maqs.sqlite_out import SCHEMA_VERSION, open_readonly, table_names
@@ -82,12 +82,8 @@ class OutputInfo:
 
 
 def sha256(path: Path) -> str:
-    """The file's SHA-256 as lowercase hex, read in 1 MiB chunks."""
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    """The file's SHA-256 as lowercase hex, the digest the manifest publishes."""
+    return file_hexdigest(path)
 
 
 def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:

@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from maqs.cache import TIMEOUT_S, USER_AGENT, FetchError, download, md5_of, parse_md5_sidecar
+from maqs.cache import (
+    TIMEOUT_S,
+    USER_AGENT,
+    FetchError,
+    download,
+    file_hexdigest,
+    md5_of,
+    parse_md5_sidecar,
+)
 
 
 class FakeResponse(io.BytesIO):
@@ -22,6 +30,40 @@ class FakeResponse(io.BytesIO):
 
     def __exit__(self, *exc):
         self.close()
+
+
+# 3 MiB and 256 bytes: several reads at any buffer size, and a short last one.
+MULTI_CHUNK = bytes(range(256)) * 12289
+# From `shasum -a 256` and `md5` over the same bytes, not from hashlib.
+KNOWN = [
+    pytest.param(
+        b"",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "d41d8cd98f00b204e9800998ecf8427e",
+        id="empty",
+    ),
+    pytest.param(
+        MULTI_CHUNK,
+        "679361bf172a2b2f3d48919ee7b2b6fea9cf6e351005736ac7274ac8fde4e0f2",
+        "87655cb9e87a968c3f7254e28db408de",
+        id="multi-chunk",
+    ),
+]
+
+
+@pytest.mark.parametrize(("data", "sha256", "md5"), KNOWN)
+def test_file_hexdigest_gives_the_known_digests(tmp_path, data, sha256, md5):
+    p = tmp_path / "f"
+    p.write_bytes(data)
+    assert file_hexdigest(p) == sha256
+    assert file_hexdigest(p, lambda: hashlib.md5(usedforsecurity=False)) == md5
+
+
+@pytest.mark.parametrize(("data", "sha256", "md5"), KNOWN)
+def test_md5_of_gives_the_known_digest(tmp_path, data, sha256, md5):
+    p = tmp_path / "f"
+    p.write_bytes(data)
+    assert md5_of(p) == md5
 
 
 def test_md5_of_and_sidecar(tmp_path):

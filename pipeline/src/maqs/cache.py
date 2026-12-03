@@ -22,13 +22,16 @@ class FetchError(OSError):
     """A download or an input cut failed; the message says which file and why."""
 
 
-def md5_of(path: Path) -> str:
-    """The file's MD5 as lowercase hex, read in 1 MiB chunks."""
-    digest = hashlib.md5()
+# `hashlib._Hash` is typeshed's name for a hash object; hashlib exports no public one.
+def file_hexdigest(path: Path, digest: Callable[[], hashlib._Hash] = hashlib.sha256) -> str:
+    """The file's digest as lowercase hex, SHA-256 unless `digest` makes another hash object."""
     with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(f, digest).hexdigest()
+
+
+def md5_of(path: Path) -> str:
+    """The file's MD5 as lowercase hex, checked against Geofabrik's `.md5` sidecar for integrity."""
+    return file_hexdigest(path, lambda: hashlib.md5(usedforsecurity=False))
 
 
 def parse_md5_sidecar(text: str) -> str:
