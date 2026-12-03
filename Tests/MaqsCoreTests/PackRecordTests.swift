@@ -57,4 +57,13 @@ import MaqsTestSupport
             try JSONDecoder().decode(PackID.self, from: Data(#"{"kind":"city","id":"belluno"}"#.utf8))
         }
     }
+
+    @Test("a pack id an app saved in the shape Swift synthesized before still decodes")
+    func packIDSynthesizedShape() throws {
+        #expect(try JSONDecoder().decode(PackID.self, from: Data(#"{"region":{"_0":"veneto"}}"#.utf8)) == .region("veneto"))
+        #expect(try JSONDecoder().decode(PackID.self, from: Data(#"{"base":{"_0":"triveneto"}}"#.utf8)) == .base("triveneto"))
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(PackID.self, from: Data(#"{"region":{"_0":"a"},"base":{"_0":"b"}}"#.utf8))
+        }
+    }
 }

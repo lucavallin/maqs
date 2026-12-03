@@ -52,8 +52,8 @@ extension PackRecord {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 0
         switch version {
-        case 0: id = try container.decode(LegacyPackID.self, forKey: .id).id
-        case 1: id = try container.decode(PackID.self, forKey: .id)
+        // PackID decodes version 0's synthesized shape as well as version 1's.
+        case 0, 1: id = try container.decode(PackID.self, forKey: .id)
         default: throw UnsupportedFormatVersion(version: version)
         }
         release = try container.decode(String.self, forKey: .release)
@@ -66,33 +66,5 @@ extension PackRecord {
         try container.encode(id, forKey: .id)
         try container.encode(release, forKey: .release)
         try container.encode(files, forKey: .files)
-    }
-}
-
-/// The id as format version 0 of `pack.json` stores it, the shape Swift synthesizes for ``PackID``:
-/// `{"region":{"_0":"veneto"}}` or `{"base":{"_0":"triveneto"}}`.
-private struct LegacyPackID: Decodable {
-    let id: PackID
-
-    private enum Kind: String, CodingKey {
-        case region = "region"
-        case base = "base"
-    }
-
-    private enum Value: String, CodingKey {
-        case id = "_0"
-    }
-
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.container(keyedBy: Kind.self)
-        guard container.allKeys.count == 1, let kind = container.allKeys.first else {
-            throw DecodingError.dataCorrupted(.init(codingPath: container.codingPath,
-                                                    debugDescription: "expected exactly one of region and base"))
-        }
-        let value = try container.nestedContainer(keyedBy: Value.self, forKey: kind).decode(String.self, forKey: .id)
-        switch kind {
-        case .region: id = .region(value)
-        case .base: id = .base(value)
-        }
     }
 }

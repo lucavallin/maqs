@@ -69,14 +69,44 @@ extension PackID {
         case base
     }
 
-    /// Decodes `{"kind":"region","id":"veneto"}` or `{"kind":"base","id":"triveneto"}`; another kind is a
-    /// `DecodingError`. The id is not checked here: every public entry point checks it before it reaches a path.
+    /// Decodes `{"kind":"region","id":"veneto"}` or `{"kind":"base","id":"triveneto"}`, and also the shape Swift
+    /// synthesized before (`{"region":{"_0":"veneto"}}`), which version 0 of `pack.json` holds and an app may have
+    /// saved; another kind is a `DecodingError`. The id is not checked here: every public entry point checks it
+    /// before it reaches a path.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard container.contains(.kind) else {
+            self = try Self.synthesizedShape(from: decoder)
+            return
+        }
         let id = try container.decode(String.self, forKey: .id)
         switch try container.decode(Kind.self, forKey: .kind) {
         case .region: self = .region(id)
         case .base: self = .base(id)
+        }
+    }
+
+    private enum SynthesizedKind: String, CodingKey {
+        case region = "region"
+        case base = "base"
+    }
+
+    private enum SynthesizedValue: String, CodingKey {
+        case id = "_0"
+    }
+
+    /// The shape Swift synthesizes for the enum: exactly one of `region` and `base`, holding `{"_0": id}`.
+    private static func synthesizedShape(from decoder: any Decoder) throws -> PackID {
+        let container = try decoder.container(keyedBy: SynthesizedKind.self)
+        guard container.allKeys.count == 1, let kind = container.allKeys.first else {
+            throw DecodingError.dataCorrupted(.init(codingPath: container.codingPath,
+                                                    debugDescription: "expected a kind and an id, or exactly one of region and base"))
+        }
+        let id = try container.nestedContainer(keyedBy: SynthesizedValue.self, forKey: kind)
+            .decode(String.self, forKey: .id)
+        switch kind {
+        case .region: return .region(id)
+        case .base: return .base(id)
         }
     }
 
