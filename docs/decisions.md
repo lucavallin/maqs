@@ -1430,7 +1430,7 @@ and the same lines in the schema blocks of `docs/data-format.md`, with a "Since 
 
 ## 0033 — The demo installs its requested packs again after a relaunch
 
-**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); implemented 2026-12-03
 
 **Context.** The package does not remember which packs the user asked for, so after a relaunch an app calls `install(_:)` again for every pack it requested that is not installed yet (the DocC of `Maqs` and of `install(_:)` in `Sources/MaqsCore/Maqs.swift`, ADR 0014, the README). The demo does not: `DemoModel.start()` reloads the files and refreshes the online sources and the catalog, but never calls `install`, and its `AppDelegate` only hands the background session's events to `Maqs`. `Maqs.init` builds `state.packs` from installed records only, so after a relaunch a background download that is still running, or that finished while the app was not running, shows "Not downloaded" in `RegionsSheet`, and the release walk never exercises the path the package documents. No bytes are lost: the next tap joins the transfer, or reuses the finished file after its size and hash check (`InstallerTests.corruptLeftover`, `validLeftover`).
 

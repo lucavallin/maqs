@@ -239,7 +239,7 @@ A custom style needs a vector source named `basemap`, a vector source named `lan
 
 ## Demo app
 
-`Examples/MaqsDemo` is a small SwiftUI app for iOS 18. It uses the four products through the local package and nothing else. Open `Examples/MaqsDemo/MaqsDemo.xcodeproj` in Xcode and run it on a simulator. For a device, pick your own team under Signing, since the project names none, and change the bundle id to one your team can sign. CI builds it and runs its unit tests, `MaqsDemoTests`, which check the sight line's maths:
+`Examples/MaqsDemo` is a small SwiftUI app for iOS 18. It uses the four products through the local package and nothing else. Open `Examples/MaqsDemo/MaqsDemo.xcodeproj` in Xcode and run it on a simulator. For a device, pick your own team under Signing, since the project names none, and change the bundle id to one your team can sign. CI builds it and runs its unit tests, `MaqsDemoTests`, which check the sight line's maths and the strings the demo stores for the packs it installs again after a relaunch:
 
 ```sh
 xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
@@ -250,11 +250,12 @@ Before a package release, walk through it by hand on a simulator and on a device
 
 1. Online map. The map opens over Friuli-Venezia Giulia with VersaTiles tiles, the credits at the bottom. The buttons at the top right show and follow your location and turn the map north. The first tap on the location button brings up the system's permission prompt, which the app asks for.
 2. Download a region. Regions lists the latest data release. Download `friuli-venezia-giulia` and watch the progress in its row. Its basemap, land cover, terrain, trails and places download, and the row shows their size from the live manifest (about 230 MB in `data-2026-10`, which had no land cover). When the map's centre is over a region that is not installed, a banner offers it.
-3. Airplane mode. On a device with the region installed, turn on airplane mode. The offline banner appears, and inside the region the map still draws everything from the downloaded files; outside it, you only see what the map cached earlier. The simulator shares the Mac's network and cannot go offline by itself. Launch it there with the argument `-onlineTiles NO` instead: the package then hands out no online source, and the map draws only from the installed files.
-4. Trail search. Trails searches the installed regions by number, name or place. The trail you pick is drawn in the accent colour and shown whole. Tap a trail on the map to open its record.
-5. Places along a bearing. Sight line starts at the map's centre. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
-6. Elevation profile. The same sheet charts the ground along the line.
-7. Accessibility. On the device, repeat steps 1, 4 and 5 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
+3. Relaunch. Start downloading `friuli-venezia-giulia`, stop the app from Xcode and launch it again: the row shows the download's progress again, or Installed.
+4. Airplane mode. On a device with the region installed, turn on airplane mode. The offline banner appears, and inside the region the map still draws everything from the downloaded files; outside it, you only see what the map cached earlier. The simulator shares the Mac's network and cannot go offline by itself. Launch it there with the argument `-onlineTiles NO` instead: the package then hands out no online source, and the map draws only from the installed files.
+5. Trail search. Trails searches the installed regions by number, name or place. The trail you pick is drawn in the accent colour and shown whole. Tap a trail on the map to open its record.
+6. Places along a bearing. Sight line starts at the map's centre. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
+7. Elevation profile. The same sheet charts the ground along the line.
+8. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
 
 ## Architecture
 
@@ -642,6 +643,7 @@ Examples/MaqsDemo/
 │   ├── Demo.swift                 # the one Maqs, made on first use by the scene or the delegate, and the
 │   │                              #   model, made by the scene alone
 │   ├── DemoModel.swift            # one Maqs, one map, the readers over the installed files, the sheet
+│   ├── RequestedPacks.swift       # the packs asked for whose install has not ended, installed again at launch
 │   ├── MapScreen.swift            # the map and the app's own chrome
 │   ├── DemoSheet.swift            # the sheets
 │   ├── RegionsSheet.swift         # the catalog: download, cancel, remove
@@ -658,7 +660,8 @@ Examples/MaqsDemo/
 │   ├── PackSummary+DisplayName.swift · PlaceKind+DisplayName.swift
 │   └── Logging.swift
 └── MaqsDemoTests/
-    └── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
+    ├── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
+    └── RequestedPacksTests.swift  # the stored pack strings: the format, malformed entries, duplicates
 ```
 
 ### `pipeline/` — the data pipeline
@@ -928,7 +931,7 @@ can read and ignores what it does not know (the compatibility rule in
 
 Before a version is tagged:
 
-1. Walk through the demo app by hand, steps 1–7 of [Demo app](#demo-app), on a
+1. Walk through the demo app by hand, steps 1–8 of [Demo app](#demo-app), on a
    simulator and on a device.
 2. Profile a Release build of the demo on a physical iPhone: Time Profiler with
    its Hangs instrument and the SwiftUI instrument over the walk's map steps;

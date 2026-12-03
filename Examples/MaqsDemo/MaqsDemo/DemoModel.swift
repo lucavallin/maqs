@@ -61,9 +61,10 @@ final class DemoModel {
     // MARK: Start
 
     /// Makes `Terrain` from the cached or bundled `sources.json` and opens the readers over the installed files, then
-    /// refreshes the online sources and the catalog, so the installed regions answer without waiting on the network.
-    /// `Terrain` takes its online source only when it is made, so a refreshed `sources.json` reaches it at the next
-    /// launch. A start cancelled during a refresh runs again with the next scene.
+    /// refreshes the online sources and the catalog, so the installed regions answer without waiting on the network,
+    /// and last installs again the packs whose install had not ended when the app stopped. `Terrain` takes its online
+    /// source only when it is made, so a refreshed `sources.json` reaches it at the next launch. A start cancelled
+    /// during a refresh runs again with the next scene.
     func start() async {
         guard !started else { return }
         started = true
@@ -81,7 +82,18 @@ final class DemoModel {
             logger.error("sources.json not refreshed: \(error.localizedDescription, privacy: .public)")
         }
         await refreshCatalog(policy: .ifStale)
-        if Task.isCancelled { started = false }
+        if Task.isCancelled {
+            started = false
+            return
+        }
+        // The package does not remember the packs asked for (ADR 0033). Each install joins a download still running or
+        // reuses a finished one after its size and hash check. After the refresh, so it plans against the newest
+        // manifest: before it, an install would fetch the cached release's files and then offer an update.
+        let requested = RequestedPacks.load()
+        if !requested.isEmpty {
+            logger.info("installing \(requested.count, privacy: .public) requested packs again")
+        }
+        for pack in requested { install(pack) }
     }
 
     /// `Terrain` with no archives yet, which ``reloadFiles()`` hands it, and the online source of the cached or bundled
@@ -132,7 +144,9 @@ final class DemoModel {
 
     /// Downloads `pack`, then hands the readers the new files. The pack's state shows the progress and the failure of
     /// a download that started; an install refused before it starts leaves the state as it was and shows in `message`.
+    /// The pack stays in ``RequestedPacks`` until this install ends, so ``start()`` asks for it again after a relaunch.
     func install(_ pack: PackID) {
+        RequestedPacks.add(pack)
         // Not stored: the model lives as long as the app, and `cancelInstall` stops the transfer through `Maqs`.
         Task {
             do {
@@ -151,6 +165,8 @@ final class DemoModel {
                     logger.error("install of \(String(describing: pack), privacy: .public) ended: \(error.localizedDescription, privacy: .public)")
                 }
             }
+            // Installed, failed, refused or cancelled: none of them is asked for again at the next launch.
+            RequestedPacks.remove(pack)
             await reloadFiles()
         }
     }
@@ -161,8 +177,10 @@ final class DemoModel {
         Task { await maqs.cancelInstall(pack) }
     }
 
-    /// Deletes `pack`, then hands the readers the files that are left.
+    /// Deletes `pack`, then hands the readers the files that are left. The pack leaves ``RequestedPacks`` first, so a
+    /// relaunch never installs again what the user removed.
     func remove(_ pack: PackID) {
+        RequestedPacks.remove(pack)
         // Not stored: the model lives as long as the app, and a removal runs to its end.
         Task {
             do {
