@@ -37,15 +37,20 @@ def write_pmtiles(
     tile_compression: int = 2,
     internal_compression: int = 2,
     metadata: dict | None = None,
+    raw_metadata: bytes | None = None,
     tile: bytes = b"\x1a\x00",
     tile_id: int = 0,
     bbox: tuple[float, float, float, float] = (12.21, 46.08, 12.29, 46.13),
 ) -> Path:
+    """One tile archive. `raw_metadata`, when given, is written as the metadata instead of
+    `metadata`, for JSON a dict cannot hold, such as a key twice."""
     tile_blob = _compress(tile, tile_compression) if tile_compression != 1 else tile
     # one entry: tile id, run length 1, length, offset encoded as offset+1
     directory = _varint(1) + _varint(tile_id) + _varint(1) + _varint(len(tile_blob)) + _varint(1)
     root = _compress(directory, internal_compression)
-    meta = _compress(json.dumps(metadata or {}).encode(), internal_compression)
+    if raw_metadata is None:
+        raw_metadata = json.dumps(metadata or {}).encode()
+    meta = _compress(raw_metadata, internal_compression)
     root_offset = 127
     meta_offset = root_offset + len(root)
     leaf_offset = meta_offset + len(meta)

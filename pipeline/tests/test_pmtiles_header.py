@@ -132,3 +132,104 @@ def test_rejects_non_object_metadata(tmp_path, payload):
     # the helper writes `metadata or {}`, so bypass falsy values; payloads here are truthy
     with pytest.raises(PMTilesError, match="not a JSON object"):
         read_metadata(p, read_header(p))
+
+
+# Python's json keeps the last of two equal keys, where Foundation's JSONSerialization, which
+# MaqsPMTiles reads the metadata with, keeps the first; so the pipeline would check one value and
+# the apps read another. Swift also counts canonically equivalent spellings as one key.
+@pytest.mark.parametrize("internal_compression", [1, 2], ids=["none", "gzip"])
+@pytest.mark.parametrize(
+    ("raw", "key"),
+    [
+        (b'{"tile_size": 256, "tile_size": 512}', "'tile_size'"),
+        (b'{"vector_layers": [{"id": "a", "fields": {"k": "String", "k": "Number"}}]}', "'k'"),
+        ('{"\u00e9": 1, "e\u0301": 2}'.encode(), repr("e\u0301")),
+        (
+            b'{"' + b"k" * 100 + b'": 1, "' + b"k" * 100 + b'": 2}',
+            "'" + "k" * 39 + "... (102 characters)",
+        ),
+    ],
+    ids=["top level", "nested in a list", "canonically equivalent", "long key shown cut"],
+)
+def test_rejects_metadata_with_a_key_twice_in_one_object(tmp_path, raw, key, internal_compression):
+    p = write_pmtiles(
+        tmp_path / "a.pmtiles", raw_metadata=raw, internal_compression=internal_compression
+    )
+    with pytest.raises(PMTilesError) as exc:
+        read_metadata(p, read_header(p))
+    assert f"metadata has the key {key} twice in one object" in str(exc.value)
+    assert "write each key once" in str(exc.value)
+
+
+# Python's json reads NaN and the infinities, and any number; Foundation's JSONSerialization refuses
+# the whole document over those and over some long or large numbers, so MaqsPMTiles could not open
+# the archive. The last two Foundation reads, but no bound on the value catches every number it
+# refuses, so the rule is on the literal and refuses them too.
+@pytest.mark.parametrize(
+    ("raw", "number"),
+    [
+        (b'{"tile_size": NaN}', "NaN"),
+        (b'{"maxzoom": Infinity}', "Infinity"),
+        (b'{"bounds": [-Infinity, 0, 1, 1]}', "-Infinity"),
+        (b'{"minzoom": 1e999}', "1e999"),
+        (b'{"center": [{"lon": -1e999}]}', "-1e999"),
+        (b'{"scale": 1' + b"0" * 400 + b"}", "1" + "0" * 39 + "... (401 characters)"),
+        (b'{"scale": 1' + b"0" * 200 + b"}", "1" + "0" * 39 + "... (201 characters)"),
+        (b'{"scale": 1.00000000000000001e300}', "1.00000000000000001e300"),
+        (b'{"scale": 0.' + b"0" * 200 + b"}", "0." + "0" * 38 + "... (202 characters)"),
+        (b'{"scale": 1' + b"0" * 38 + b"}", "1" + "0" * 38),
+        (b'{"scale": 1e91}', "1e91"),
+        (b'{"scale": 1e-999}', "1e-999"),
+        (b'{"scale": 1E-0091}', "1E-0091"),
+    ],
+    ids=[
+        "NaN",
+        "Infinity",
+        "-Infinity in a list",
+        "float overflow",
+        "nested",
+        "huge integer",
+        "200 zeros",
+        "18 digits at e300",
+        "zero with 200 zeros",
+        "39 digits",
+        "exponent 91",
+        "exponent -999",
+        "long exponent",
+    ],
+)
+def test_rejects_metadata_with_a_number_the_apps_may_refuse(tmp_path, raw, number):
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    with pytest.raises(PMTilesError) as exc:
+        read_metadata(p, read_header(p))
+    assert f"metadata has the number {number}, which the apps' PMTiles reader may refuse" in str(
+        exc.value
+    )
+    assert "write a finite number of at most 38 digits with an exponent from -90 to 90" in str(
+        exc.value
+    )
+
+
+def test_reads_metadata_with_one_key_in_sibling_objects_and_numbers_at_the_bounds(tmp_path):
+    # Each number at a corner of the rule, every one of which Foundation reads (probed 2026-12-03).
+    raw = (
+        b'{"a": {"k": 1}, "b": {"k": 2}, "max": -'
+        + b"9" * 38
+        + b'e90, "min": 0.'
+        + b"0" * 36
+        + b'1e-90, "zero": 0.'
+        + b"0" * 37
+        + b', "exp": 1E+90, "neg": -0.0, '
+        b'"repr": 0.30000000000000004}'
+    )
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    assert read_metadata(p, read_header(p)) == {
+        "a": {"k": 1},
+        "b": {"k": 2},
+        "max": -float("9" * 38 + "e90"),
+        "min": 1e-127,
+        "zero": 0.0,
+        "exp": 1e90,
+        "neg": -0.0,
+        "repr": 0.30000000000000004,
+    }

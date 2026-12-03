@@ -8,14 +8,27 @@ from __future__ import annotations
 
 import json
 import struct
+import unicodedata
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 
 HEADER_SIZE = 127
 MAX_METADATA_BYTES = 8 * 1024 * 1024
 COMPRESSION = {0: "unknown", 1: "none", 2: "gzip", 3: "brotli", 4: "zstd"}
 TILE_TYPE = {0: "unknown", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "avif", 6: "mlt"}
+# Foundation reads a number of 18 or more digits as an NSDecimalNumber and refuses the whole
+# document when the exponent that leaves falls outside -128 to 127; it read `0.` and 200 zeros, or
+# 1.00000000000000001e300, as no number at all (probed on macOS 27.0.1, 2026-12-03). Which
+# literals take that path is undocumented, so the bound is on the literal: up to 38 digits and an
+# exponent from -90 to 90 keep any such exponent inside the range, and below 18 digits both read
+# the same double.
+MAX_NUMBER_DIGITS = 38
+MAX_NUMBER_EXPONENT = 90
+# A key or number is shown cut to this many characters, so a crafted one of megabytes cannot
+# flood the log and build-report.json.
+MAX_SHOWN = 40
 
 
 class PMTilesError(ValueError):
@@ -92,7 +105,10 @@ def read_metadata(path: Path, header: Header) -> dict:
     """The metadata JSON object, capped at MAX_METADATA_BYTES before and after inflating.
 
     Raises PMTilesError when the metadata is truncated, too large, in an internal compression other
-    than gzip or none, or not a JSON object.
+    than gzip or none, or not a JSON object, and when it holds what the apps' PMTiles reader
+    (Foundation's JSONSerialization) reads differently from Python: a key twice in one object, at
+    any depth, or a number it may refuse (NaN, an infinity, more than MAX_NUMBER_DIGITS digits or
+    an exponent beyond MAX_NUMBER_EXPONENT).
     """
     # Bound the read by the cap and the file size so a hostile length cannot force a huge
     # allocation.
@@ -119,12 +135,82 @@ def read_metadata(path: Path, header: Header) -> dict:
             f"{path}: unsupported internal compression {header.internal_compression}"
         )
     try:
-        metadata = json.loads(raw.decode("utf-8"))
+        metadata = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_object_with_each_key_once,
+            parse_constant=_refuse_constant,
+            parse_float=_readable_float,
+            parse_int=_readable_int,
+        )
+    except _ReadDifferentlyError as exc:
+        raise PMTilesError(f"{path}: metadata {exc}") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise PMTilesError(f"{path}: metadata is not JSON") from exc
     if not isinstance(metadata, dict):
         raise PMTilesError(f"{path}: metadata is not a JSON object")
     return metadata
+
+
+class _ReadDifferentlyError(ValueError):
+    """JSON that Python's json reads one way and Foundation's JSONSerialization, which the apps'
+    PMTiles reader uses, another or not at all."""
+
+
+def _shown(text: str) -> str:
+    return text if len(text) <= MAX_SHOWN else f"{text[:MAX_SHOWN]}... ({len(text)} characters)"
+
+
+def _object_with_each_key_once(pairs: list[tuple[str, object]]) -> dict:
+    # Python keeps the last of two equal keys and Foundation the first (checked 2026-12-03), and
+    # the reader's Swift dictionary also counts two canonically equivalent spellings, such as
+    # U+00E9 and e with U+0301, as one key: NFC makes them equal here too.
+    result: dict = {}
+    seen: set[str] = set()
+    for key, value in pairs:
+        normalized = unicodedata.normalize("NFC", key)
+        if normalized in seen:
+            raise _ReadDifferentlyError(
+                f"has the key {_shown(repr(key))} twice in one object, which Python reads as its "
+                "last value and the apps' PMTiles reader as its first: write each key once"
+            )
+        seen.add(normalized)
+        result[key] = value
+    return result
+
+
+def _unreadable_number(number: str) -> _ReadDifferentlyError:
+    return _ReadDifferentlyError(
+        f"has the number {_shown(number)}, which the apps' PMTiles reader may refuse along with "
+        f"the archive: write a finite number of at most {MAX_NUMBER_DIGITS} digits with an "
+        f"exponent from -{MAX_NUMBER_EXPONENT} to {MAX_NUMBER_EXPONENT}"
+    )
+
+
+def _refuse_constant(name: str) -> NoReturn:
+    # NaN, Infinity and -Infinity, which Python reads and JSON does not have.
+    raise _unreadable_number(name)
+
+
+def _check_number(text: str) -> None:
+    mantissa, _, exponent = text.lower().partition("e")
+    digits = sum(char in "0123456789" for char in mantissa)
+    # The length test comes first, so int() never meets an exponent of thousands of digits.
+    if (
+        digits > MAX_NUMBER_DIGITS
+        or len(exponent) > 4
+        or abs(int(exponent or "0")) > MAX_NUMBER_EXPONENT
+    ):
+        raise _unreadable_number(text)
+
+
+def _readable_float(text: str) -> float:
+    _check_number(text)
+    return float(text)
+
+
+def _readable_int(text: str) -> int:
+    _check_number(text)
+    return int(text)
 
 
 class _InflateLimitError(PMTilesError):

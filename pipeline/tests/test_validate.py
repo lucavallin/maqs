@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 from maqs import validate
+from maqs.places.step import PlacesStep
 from maqs.steps.terrain_hd import TerrainHDStep
-from maqs.steps.tiles import BasemapStep, TerrainStep
+from maqs.steps.tiles import BasemapStep, BasePackStep, LandcoverStep, TerrainStep
+from maqs.trails.step import TrailsStep
 from maqs.validate import Expectation, ValidationError, sha256, validate_output
 from tests.helpers import write_pmtiles
 from tests.step_fixtures import region_ctx
@@ -262,3 +264,89 @@ def test_a_basemap_is_not_held_to_the_terrain_metadata(tmp_path):
         metadata={"tile_schema": "shortbread@1.1"},
     )
     assert validate_output(path, step.expectation(ctx, path)).tile_type == "mvt"
+
+
+TILE_TYPE_CODES = {"mvt": 1, "png": 2, "webp": 4}
+EVERY_ARCHIVE_STEP = pytest.mark.parametrize(
+    "make_step",
+    [
+        lambda ctx: BasemapStep(),
+        lambda ctx: LandcoverStep(),
+        lambda ctx: TerrainStep(),
+        lambda ctx: TerrainHDStep(),
+        lambda ctx: TrailsStep(),
+        lambda ctx: PlacesStep(),
+        lambda ctx: BasePackStep(ctx.config.base_packs[0]),
+    ],
+    ids=["basemap", "landcover", "terrain", "terrain-hd", "trails", "places", "base pack"],
+)
+
+
+def archive_with_raw_metadata(tmp_path, make_step, raw_metadata) -> tuple[Path, Expectation]:
+    """A one-tile archive of the zooms and tile type a step expects of its PMTiles output, with
+    `raw_metadata` as its metadata, and that expectation."""
+    ctx = region_ctx(tmp_path)
+    step = make_step(ctx)
+    output = next(o for o in step.outputs(ctx) if o.suffix == ".pmtiles")
+    expect = step.expectation(ctx, output)
+    tile_type = min(expect.tile_types)
+    path = write_pmtiles(
+        tmp_path / output.name,
+        tile_type=TILE_TYPE_CODES[tile_type],
+        min_zoom=expect.min_zoom,
+        max_zoom=expect.max_zoom,
+        tile_compression=2 if tile_type == "mvt" else 1,
+        raw_metadata=raw_metadata,
+    )
+    return path, expect
+
+
+# Python's json keeps the last of two equal keys and reads NaN and Infinity, where Foundation's
+# JSONSerialization, which MaqsPMTiles reads the metadata with, keeps the first key and refuses
+# such a number, so the apps would read other metadata than the pipeline checked, or none.
+@EVERY_ARCHIVE_STEP
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (
+            b'{"attribution": "a", "attribution": "b"}',
+            "metadata has the key 'attribution' twice in one object",
+        ),
+        (
+            b'{"maxzoom": NaN}',
+            "metadata has the number NaN, which the apps' PMTiles reader may refuse",
+        ),
+    ],
+    ids=["key twice", "NaN"],
+)
+def test_every_archive_with_metadata_the_apps_read_differently_fails_validation(
+    tmp_path, make_step, raw, message
+):
+    path, expect = archive_with_raw_metadata(tmp_path, make_step, raw)
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        validate_output(path, expect)
+
+
+@EVERY_ARCHIVE_STEP
+def test_every_archive_with_metadata_both_read_alike_passes_validation(tmp_path, make_step):
+    # The same archives with the key once and a plain number: what fails above is the metadata.
+    raw = b'{"attribution": "a", "maxzoom": 14}'
+    path, expect = archive_with_raw_metadata(tmp_path, make_step, raw)
+    assert validate_output(path, expect).metadata == {"attribution": "a", "maxzoom": 14}
+
+
+@pytest.mark.parametrize(
+    ("make_step", "name"),
+    [
+        (lambda ctx: BasemapStep(), "test-basemap.v1.pmtiles"),
+        (lambda ctx: LandcoverStep(), "test-landcover.v1.pmtiles"),
+        (lambda ctx: TrailsStep(), "test-trails.v1.pmtiles"),
+        (lambda ctx: PlacesStep(), "test-places.v1.pmtiles"),
+    ],
+    ids=["basemap", "landcover", "trails", "places"],
+)
+def test_every_committed_fixture_archive_passes_validation(tmp_path, make_step, name):
+    # The terrain fixture has its own test above.
+    ctx = region_ctx(tmp_path)
+    fixture = FIXTURES / name
+    assert validate_output(fixture, make_step(ctx).expectation(ctx, fixture)).file == name
