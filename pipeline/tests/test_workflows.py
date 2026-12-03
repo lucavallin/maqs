@@ -514,7 +514,8 @@ def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
 
 def test_ios_simulator_job_builds_the_demo_and_runs_its_tests():
     """The demo is the package's only consumer here: building it keeps it from rotting, and its own
-    unit tests (the sight line, the stored requests) run on the simulator the package tests booted."""
+    unit tests (the sight line, the stored requests) run on the simulator the package tests
+    booted."""
     steps = load("swift.yml")["jobs"]["ios-simulator"]["steps"]
     run = next(s for s in steps if s.get("name") == "Build and test the demo app")["run"]
     assert "-scheme MaqsDemo" in run
