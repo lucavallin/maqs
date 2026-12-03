@@ -154,7 +154,7 @@ jobs:
       # The pipeline's golden tests tie the committed goldens to its decoder and sampler. pipeline.yml does not run
       # on Tests/**, so a change to the fixtures alone is checked here, on Ubuntu, with no provider request.
       # --locked fails on a stale uv.lock, as UV_LOCKED does in pipeline.yml, instead of relocking.
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - name: Install the pipeline's dependencies
         run: cd pipeline && uv sync --locked
