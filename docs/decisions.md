@@ -1261,6 +1261,8 @@ The plans for the rows that are not "keep ours" are in other records:
 
 **Implemented (2026-12-03): change 2, option B,** together with ADR 0031. No pattern under `config/schemas/` has a bare `.` (`test_no_schema_pattern_has_a_bare_dot` in `pipeline/tests/test_schemas.py`), and the `tiles` pattern spells `[^\n\r\u2028\u2029]` where it had `.`, so a CR, LF, U+2028 or U+2029 before `{y}` fails in Python as in ECMA-262. No dependency was added.
 
+**2026-12-03:** change 3 is implemented: `load_config` checks `config/schemas/regions.schema.json` once the file is a mapping of `schema_version` 1; the id rule stays in `config.py` (ADR 0030).
+
 ---
 
 ## 0025 — What the package accepts from the network

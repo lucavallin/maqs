@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -72,14 +73,23 @@ def test_explicit_bbox_border(tmp_path):
     assert load_config(write(tmp_path, text)).region("a").bbox_border == 0
 
 
-@pytest.mark.parametrize("value", ["-1", "1.5", "'1'", "true"])
-def test_rejects_bad_bbox_border(tmp_path, value):
+@pytest.mark.parametrize(
+    "value, message",
+    [
+        ("-1", "-1 is less than the minimum of 0"),
+        ("1.5", "1.5 is not of type 'integer'"),
+        ("'1'", "'1' is not of type 'integer'"),
+        ("true", "True is not of type 'integer'"),
+    ],
+)
+def test_rejects_bad_bbox_border(tmp_path, value, message):
     text = MINIMAL.replace(
         "bbox: [10.0, 45.0, 11.0, 46.0]",
         f"bbox: [10.0, 45.0, 11.0, 46.0]\n    bbox_border: {value}",
     )
-    with pytest.raises(ConfigError, match=r"region 'a': bbox_border must be an integer >= 0"):
+    with pytest.raises(ConfigError) as exc:
         load_config(write(tmp_path, text))
+    assert str(exc.value) == f"region 'a': bbox_border: {message}"
 
 
 def test_union_bbox():
@@ -108,9 +118,9 @@ def test_base_pack_bbox_is_the_union_of_its_regions(tmp_path):
     [
         ("[11.0, 45.0, 10.0, 46.0]", "lon_min must be < lon_max"),
         ("[10.0, 46.0, 11.0, 45.0]", "lat_min must be < lat_max"),
-        ("[-181.0, 45.0, 11.0, 46.0]", "longitude out of range"),
-        ("[10.0, 45.0, 11.0, 91.0]", "latitude out of range"),
-        ("[10.0, 45.0, 11.0]", "bbox must have 4 numbers"),
+        ("[-181.0, 45.0, 11.0, 46.0]", r"bbox\[0\]: -181.0 is less than the minimum of -180"),
+        ("[10.0, 45.0, 11.0, 91.0]", r"bbox\[3\]: 91.0 is greater than the maximum of 90"),
+        ("[10.0, 45.0, 11.0]", r"bbox: \[10.0, 45.0, 11.0\] is too short"),
     ],
 )
 def test_rejects_bad_bbox(tmp_path, bbox, message):
@@ -207,74 +217,82 @@ def _region_with(line: str) -> str:
         pytest.param("regions: { a: b: c }\n", "invalid YAML", id="bad-mapping"),
         pytest.param(
             MINIMAL.replace("base_packs: []", "base_packs: 5"),
-            "base_packs must be a list",
+            "base_packs: 5 is not of type 'array'",
             id="base-packs-int",
         ),
         pytest.param(
             MINIMAL.replace("base_packs: []", "base_packs: { id: p }"),
-            "base_packs must be a list",
+            "base_packs: {'id': 'p'} is not of type 'array'",
             id="base-packs-mapping",
         ),
-        pytest.param("schema_version: 1\nregions: 5\n", "regions must be a list", id="regions-int"),
+        pytest.param(
+            "schema_version: 1\nregions: 5\n",
+            "regions: 5 is not of type 'array'",
+            id="regions-int",
+        ),
         pytest.param(
             "schema_version: 1\nregions: { id: a }\n",
-            "regions must be a list",
+            "regions: {'id': 'a'} is not of type 'array'",
             id="regions-mapping",
         ),
         pytest.param(
             MINIMAL + "  - just-a-string\n",
-            r"regions\[1\] must be a mapping",
+            "regions[1]: 'just-a-string' is not of type 'object'",
             id="region-string",
         ),
-        pytest.param(MINIMAL + "  - [1, 2]\n", r"regions\[1\] must be a mapping", id="region-list"),
+        pytest.param(
+            MINIMAL + "  - [1, 2]\n",
+            "regions[1]: [1, 2] is not of type 'object'",
+            id="region-list",
+        ),
         pytest.param(
             MINIMAL.replace("base_packs: []", "base_packs:\n  - triveneto"),
-            r"base_packs\[0\] must be a mapping",
+            "base_packs[0]: 'triveneto' is not of type 'object'",
             id="base-pack-string",
         ),
         pytest.param(
             ONE_PACK.replace("regions: [a]", "regions: [[a]]"),
-            r"base pack 'p': regions must be region ids, got \['a'\]",
+            "base pack 'p': regions[0]: ['a'] is not of type 'string'",
             id="pack-member-list",
         ),
         pytest.param(
             ONE_PACK.replace("regions: [a]", "regions: [{ a: 1 }]"),
-            "base pack 'p': regions must be region ids, got",
+            "base pack 'p': regions[0]: {'a': 1} is not of type 'string'",
             id="pack-member-mapping",
         ),
         pytest.param(
             ONE_PACK.replace("regions: [a]", "regions: [1]"),
-            "base pack 'p': regions must be region ids, got 1",
+            "base pack 'p': regions[0]: 1 is not of type 'string'",
             id="pack-member-int",
         ),
         pytest.param(
             _region_with("fixture: 1"),
-            "region 'a': fixture must be true or false",
+            "region 'a': fixture: 1 is not of type 'boolean'",
             id="fixture-int",
         ),
         pytest.param(
             _region_with("fixture: 'false'"),
-            "region 'a': fixture must be true or false",
+            "region 'a': fixture: 'false' is not of type 'boolean'",
             id="fixture-string",
         ),
         pytest.param(
             ONE_PACK.replace("max_zoom: 10", "max_zoom: true"),
-            "base pack 'p': max_zoom must be an integer",
+            "base pack 'p': max_zoom: True is not of type 'integer'",
             id="pack-max-zoom-true",
         ),
         pytest.param(
             ONE_PACK.replace("max_zoom: 10", "max_zoom: false"),
-            "base pack 'p': max_zoom must be an integer",
+            "base pack 'p': max_zoom: False is not of type 'integer'",
             id="pack-max-zoom-false",
         ),
         pytest.param(
             MINIMAL.replace("hd_max_zoom: 13", "hd_max_zoom: true"),
-            "hd_max_zoom must be an integer",
+            "hd_max_zoom: True is not of type 'integer'",
             id="hd-max-zoom-true",
         ),
         pytest.param(
             _region_with("hd_max_zoom: true"),
-            "region 'a': hd_max_zoom must be an integer",
+            "region 'a': hd_max_zoom: True is not of type 'integer'",
             id="region-hd-max-zoom-true",
         ),
         pytest.param(
@@ -299,83 +317,84 @@ def _region_with(line: str) -> str:
         ),
         pytest.param(
             _region_with("osm: europe/italy/nord-est"),
-            "region 'a': osm must be a mapping with a geofabrik extract name, got 'europe/",
+            "region 'a': osm: 'europe/italy/nord-est' is not of type 'object'",
             id="osm-string",
         ),
         pytest.param(
             _region_with("osm: {}"),
-            "region 'a': osm must be a mapping with a geofabrik extract name",
+            "region 'a': osm: 'geofabrik' is a required property",
             id="osm-without-geofabrik",
         ),
         pytest.param(
             _region_with("osm: { geofabrik: '' }"),
-            "region 'a': osm must be a mapping with a geofabrik extract name",
+            "region 'a': osm.geofabrik: '' should be non-empty",
             id="osm-geofabrik-empty",
         ),
         pytest.param(
             _region_with("osm: { geofabrik: 5 }"),
-            "region 'a': osm must be a mapping with a geofabrik extract name",
+            "region 'a': osm.geofabrik: 5 is not of type 'string'",
             id="osm-geofabrik-int",
         ),
         pytest.param(
             _region_with("clip: [43648]"),
-            r"region 'a': clip must be a mapping, got \[43648\]",
+            "region 'a': clip: [43648] is not of type 'object'",
             id="clip-list",
         ),
         pytest.param(
             _region_with("clip: { admin: [] }"),
-            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            "region 'a': clip.admin: [] should be non-empty",
             id="clip-admin-empty",
         ),
         pytest.param(
             _region_with("clip: { admin: 43648 }"),
-            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            "region 'a': clip.admin: 43648 is not of type 'array'",
             id="clip-admin-int",
         ),
         pytest.param(
             _region_with("clip: { admin: ['43648'] }"),
-            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            "region 'a': clip.admin[0]: '43648' is not of type 'integer'",
             id="clip-admin-string",
         ),
         pytest.param(
             _region_with("clip: { admin: [0] }"),
-            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            "region 'a': clip.admin[0]: 0 is less than the minimum of 1",
             id="clip-admin-zero",
         ),
         pytest.param(
             _region_with("clip: { admin: [43648, -1] }"),
-            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            "region 'a': clip.admin[1]: -1 is less than the minimum of 1",
             id="clip-admin-negative",
         ),
         pytest.param(
             _region_with("clip: { admin: [true] }"),
-            "region 'a': clip.admin must be a non-empty list of positive OSM relation ids",
+            "region 'a': clip.admin[0]: True is not of type 'integer'",
             id="clip-admin-true",
         ),
         pytest.param(
             MINIMAL.replace("{ it: A, en: A }", "{ it: , en: A }"),
-            "region 'a': name.it must be a non-empty string, got None",
+            "region 'a': name.it: None is not of type 'string'",
             id="name-null",
         ),
         pytest.param(
             MINIMAL.replace("{ it: A, en: A }", "{ it: '', en: A }"),
-            "region 'a': name.it must be a non-empty string, got ''",
+            "region 'a': name.it: '' should be non-empty",
             id="name-empty",
         ),
         pytest.param(
             MINIMAL.replace("{ it: A, en: A }", "{ it: A, en: 5 }"),
-            "region 'a': name.en must be a non-empty string, got 5",
+            "region 'a': name.en: 5 is not of type 'string'",
             id="name-int",
         ),
         pytest.param(
             MINIMAL.replace("{ it: A, en: A }", "{ it: [A], en: A }"),
-            r"region 'a': name.it must be a non-empty string, got \['A'\]",
+            "region 'a': name.it: ['A'] is not of type 'string'",
             id="name-list",
         ),
     ],
 )
 def test_malformed_config_is_a_config_error(tmp_path, text, message):
-    with pytest.raises(ConfigError, match=message):
+    # The messages hold brackets and parentheses, so they are matched as text, not as patterns.
+    with pytest.raises(ConfigError, match=re.escape(message)):
         load_config(write(tmp_path, text))
 
 
@@ -418,8 +437,9 @@ def test_curvature_lists_from_config(tmp_path):
 
 
 def test_curvature_rejects_non_string_lists(tmp_path):
-    with pytest.raises(ConfigError, match="curvature.highways must be a list of strings"):
+    with pytest.raises(ConfigError) as exc:
         load_config(write(tmp_path, MINIMAL + "curvature:\n  highways: [1, 2]\n"))
+    assert str(exc.value) == "curvature.highways[0]: 1 is not of type 'string'"
 
 
 def test_trail_sources_default_and_explicit(tmp_path):
@@ -431,13 +451,13 @@ def test_trail_sources_default_and_explicit(tmp_path):
 
 def test_trail_sources_rejects_unknown_and_empty(tmp_path):
     bad = with_region_key("trails: { sources: [avs] }")
-    with pytest.raises(ConfigError, match="region 'a': unknown trail source 'avs'"):
+    with pytest.raises(ConfigError) as exc:
         load_config(write(tmp_path, bad))
+    assert str(exc.value) == "region 'a': trails.sources[0]: 'avs' is not one of ['osm']"
     empty = with_region_key("trails: { sources: [] }")
-    with pytest.raises(
-        ConfigError, match="region 'a': trails.sources must list at least one source"
-    ):
+    with pytest.raises(ConfigError) as exc:
         load_config(write(tmp_path, empty))
+    assert str(exc.value) == "region 'a': trails.sources: [] should be non-empty"
 
 
 def test_expect_ranges(tmp_path):
@@ -450,16 +470,20 @@ def test_expect_ranges(tmp_path):
 @pytest.mark.parametrize(
     "expect, message",
     [
-        ("{ lava: [1, 2] }", "unknown expect key 'lava'"),
-        ("{ trails: [5] }", "expect.trails must be \\[min, max\\]"),
+        (
+            "{ lava: [1, 2] }",
+            "expect: Additional properties are not allowed ('lava' was unexpected)",
+        ),
+        ("{ trails: [5] }", "expect.trails: [5] is too short"),
         ("{ trails: [5, 2] }", "expect.trails: min must be <= max"),
-        ("{ trails: [-1, 2] }", "expect.trails: min must be >= 0"),
-        ("{ trails: [true, 2] }", "expect.trails must be \\[min, max\\]"),
+        ("{ trails: [-1, 2] }", "expect.trails[0]: -1 is less than the minimum of 0"),
+        ("{ trails: [true, 2] }", "expect.trails[0]: True is not of type 'integer'"),
     ],
 )
 def test_expect_rejects_bad_shapes(tmp_path, expect, message):
-    with pytest.raises(ConfigError, match=message):
+    with pytest.raises(ConfigError) as exc:
         load_config(write(tmp_path, with_region_key(f"expect: {expect}")))
+    assert str(exc.value) == f"region 'a': {message}"
 
 
 def test_real_config_has_veneto_expectations():
@@ -493,19 +517,20 @@ def test_places_can_cover_the_box_from_the_neighbouring_extracts(tmp_path):
 @pytest.mark.parametrize(
     "extra, message",
     [
-        ("places: { extent: polygon }", "places.extent must be clip or bbox"),
+        ("places: { extent: polygon }", "places.extent: 'polygon' is not one of ['clip', 'bbox']"),
         ("places: { neighbours: [europe/austria] }", "places.neighbours need extent: bbox"),
         (
             "places: { extent: bbox, neighbours: [1] }",
-            "places.neighbours must be Geofabrik extract names",
+            "places.neighbours[0]: 1 is not of type 'string'",
         ),
         ("places: { extent: bbox }", "places with extent: bbox need osm.geofabrik"),
-        ("places: [bbox]", "places must be a mapping"),
+        ("places: [bbox]", "places: ['bbox'] is not of type 'object'"),
     ],
 )
 def test_rejects_bad_places(tmp_path, extra, message):
-    with pytest.raises(ConfigError, match=f"region 'a': {message}"):
+    with pytest.raises(ConfigError) as exc:
         load_config(write(tmp_path, with_region_key(extra)))
+    assert str(exc.value) == f"region 'a': {message}"
 
 
 def test_real_config_carries_places_across_the_borders():
@@ -589,6 +614,21 @@ def test_rejects_a_misspelled_top_level_key(tmp_path):
             MINIMAL.replace("[10.0, 45.0, 11.0, 46.0]", "[10.0, true, 11.0, 46.0]"),
             "region 'a': bbox[1]: True is not of type 'number'",
             id="bbox-boolean",
+        ),
+        pytest.param(
+            _region_with("bbox_border: 1.0"),
+            "region 'a': bbox_border: 1.0 is not of type 'integer'",
+            id="integer-as-float",
+        ),
+        pytest.param(
+            _region_with("clip: { admin: [43648.0] }"),
+            "region 'a': clip.admin[0]: 43648.0 is not of type 'integer'",
+            id="relation-id-as-float",
+        ),
+        pytest.param(
+            MINIMAL.replace("  - id: a\n    name:", "  - name:"),
+            "regions[0]: 'id' is a required property",
+            id="region-without-id",
         ),
     ],
 )
