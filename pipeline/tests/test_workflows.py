@@ -313,6 +313,19 @@ def test_every_setup_uv_step_installs_the_pinned_uv(name):
     assert re.fullmatch(r"==[0-9]+\.[0-9]+\.[0-9]+", pins["tool"]["uv"]["required-version"])
 
 
+def test_the_build_backend_is_the_one_the_pinned_uv_carries():
+    """uv carries its own uv_build backend and builds with it, offline and with no hashes needed,
+    when the range holds the pinned uv; hatchling, which uv does not lock, was fetched unhashed on
+    every sync, the release job's included (ADR 0024 change 4)."""
+    pins = tomllib.loads((REPO / "pipeline" / "pyproject.toml").read_text(encoding="utf-8"))
+    version = pins["tool"]["uv"]["required-version"].removeprefix("==")
+    major, minor, _ = version.split(".")
+    assert pins["build-system"] == {
+        "requires": [f"uv_build>={version},<{major}.{int(minor) + 1}"],
+        "build-backend": "uv_build",
+    }
+
+
 @pytest.mark.parametrize(("name", "job"), [("pipeline.yml", "smoke"), ("build-maps.yml", "build")])
 def test_tools_are_reinstalled_when_bootstrap_changes(name, job):
     """The tools cache key hashes bootstrap.sh, so a change to it (a version, a digest, a commit,
