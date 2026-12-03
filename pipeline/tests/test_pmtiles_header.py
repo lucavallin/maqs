@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from maqs import pmtiles_header
 from maqs.pmtiles_header import (
     MAX_METADATA_BYTES,
     PMTilesError,
@@ -298,3 +299,44 @@ def test_rejects_metadata_that_is_not_utf8(tmp_path):
     p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=b'{"a": "\xff"}')
     with pytest.raises(PMTilesError, match="metadata is not JSON"):
         read_metadata(p, read_header(p))
+
+
+class _CountedText(str):
+    """A string that counts the characters read from it by iteration."""
+
+    reads = 0
+
+    def __iter__(self):
+        for char in super().__iter__():
+            _CountedText.reads += 1
+            yield char
+
+
+def _count_scanned(monkeypatch) -> type[_CountedText]:
+    """Make the depth scan read a _CountedText, so a test can bound its work without a clock."""
+    real = pmtiles_header._deeper_than
+    _CountedText.reads = 0
+    monkeypatch.setattr(
+        pmtiles_header, "_deeper_than", lambda text, limit: real(_CountedText(text), limit)
+    )
+    return _CountedText
+
+
+def test_an_unterminated_string_full_of_quotes_is_scanned_once(tmp_path, monkeypatch):
+    # A regular expression that looks for each string's end tries again from every quote inside
+    # one that never ends, which takes time quadratic in its length: about 5e11 steps here.
+    counted = _count_scanned(monkeypatch)
+    raw = b'{"a": "' + b'\\"' * 500_000
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    with pytest.raises(PMTilesError, match="metadata is not JSON"):
+        read_metadata(p, read_header(p))
+    assert counted.reads == len(raw)
+
+
+def test_the_depth_scan_stops_at_the_first_level_past_64(tmp_path, monkeypatch):
+    counted = _count_scanned(monkeypatch)
+    raw = b'{"k": ' + b"[" * 64 + b'"' + b"x" * 1_000_000
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    with pytest.raises(PMTilesError, match="more than 64 levels deep"):
+        read_metadata(p, read_header(p))
+    assert counted.reads == len(b'{"k": ') + 64

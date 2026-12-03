@@ -34,9 +34,6 @@ MAX_SHOWN = 40
 # whole document beyond that (probed 2026-12-03); Python's json raises a RecursionError somewhere
 # past 1,000. The pipeline refuses well below both.
 MAX_METADATA_DEPTH = 64
-# A JSON string, escapes included, and the characters that open or close a level outside one.
-_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
-_BRACKET = re.compile(r"[\[\]{}]")
 # An unpaired surrogate escape decodes to one of these; Foundation refuses the document over it.
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
@@ -149,7 +146,7 @@ def read_metadata(path: Path, header: Header) -> dict:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise PMTilesError(f"{path}: metadata is not JSON") from exc
-    if _depth(text) > MAX_METADATA_DEPTH:
+    if _deeper_than(text, MAX_METADATA_DEPTH):
         raise PMTilesError(
             f"{path}: metadata nests arrays and objects more than {MAX_METADATA_DEPTH} levels "
             "deep, which the apps' PMTiles reader may refuse along with the archive: write "
@@ -181,15 +178,33 @@ def _shown(text: str) -> str:
     return text if len(text) <= MAX_SHOWN else f"{text[:MAX_SHOWN]}... ({len(text)} characters)"
 
 
-def _depth(text: str) -> int:
-    """How deep the JSON text nests arrays and objects, counted before parsing so a deep document
-    never reaches the parser's recursion. Brackets inside strings are text; in a malformed
-    document the count may run high, which only refuses it sooner."""
-    depth = deepest = 0
-    for bracket in _BRACKET.findall(_JSON_STRING.sub("", text)):
-        depth += 1 if bracket in "[{" else -1
-        deepest = max(deepest, depth)
-    return deepest
+def _deeper_than(text: str, limit: int) -> bool:
+    """Whether the JSON text nests arrays and objects more than `limit` levels deep, the top-level
+    one counted, found before parsing so a deep document never reaches the parser's recursion.
+
+    One pass over the characters, which stops at the first level past the limit; brackets inside
+    strings are text, and a string that never ends runs to the end of the text, where the parser
+    then refuses it. In a malformed document the count may run high, which only refuses it sooner.
+    """
+    depth = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "]}":
+            depth -= 1
+    return False
 
 
 def _has_lone_surrogate(value: object) -> bool:
