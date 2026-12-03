@@ -45,6 +45,9 @@ jobs:
     runs-on: ubuntu-24.04
     needs: unit
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read   # gh cache list, for the fallback when Geofabrik is unreachable
     env:
       # Must match the pins in pipeline/bootstrap.sh and maqs.tools.PINS; tests/test_tool_pins.py checks it.
       TOOLS_KEY: versatiles-5.16.0-pmtiles-1.31.2-osmium-1.19.1-tippecanoe-2.79.0
@@ -69,20 +72,39 @@ jobs:
       # keying the cache on Geofabrik's published md5 re-downloads only when the file changes.
       # Geofabrik sometimes refuses or resets GitHub's runners for a while (docs/architecture.md), so
       # the request is retried with curl's doubling backoff for up to five minutes, as build-maps.yml does.
+      # If it still fails (2026-12-03), the job takes the newest of its own nord-est caches, key shape
+      # geofabrik-nord-est-<md5> (not build-maps.yml's geofabrik-<32 hex>), and says so; the build and
+      # the network test reuse an extract that is there without asking Geofabrik. Only caches saved on
+      # main count: one saved by a pull request's run is restorable by that pull request alone. GitHub
+      # evicts a cache unused for 7 days, so this needs a smoke run on main within the week.
       - name: Geofabrik extract checksum
         id: geofabrik
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          md5=$(curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20 \
+          set -euo pipefail
+          if md5=$(curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20 \
             -A "maqs-pipeline-ci (+https://github.com/lucavallin/maqs)" \
-            https://download.geofabrik.de/europe/italy/nord-est-latest.osm.pbf.md5 | cut -d' ' -f1)
-          [[ "$md5" =~ ^[0-9a-f]{32}$ ]] || { echo "bad md5: '$md5'" >&2; exit 1; }
-          echo "md5=$md5" >> "$GITHUB_OUTPUT"
+            https://download.geofabrik.de/europe/italy/nord-est-latest.osm.pbf.md5 | cut -d' ' -f1); then
+            [[ "$md5" =~ ^[0-9a-f]{32}$ ]] || { echo "bad md5: '$md5'" >&2; exit 1; }
+            echo "key=geofabrik-nord-est-$md5" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key=$(gh cache list --key geofabrik-nord-est- --ref refs/heads/main --sort created_at --order desc \
+            --limit 100 --json key --jq '.[].key' | grep -E '^geofabrik-nord-est-[0-9a-f]{32}$' | head -n 1 || true)
+          if [[ -z "$key" ]]; then
+            echo "Geofabrik is unreachable and no cached nord-est extract on main was found to fall back on" >&2
+            exit 1
+          fi
+          echo "::warning::Geofabrik is unreachable - building the test region from the cached extract $key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Cache the Geofabrik extract
         uses: actions/cache@v6
         with:
           path: .cache/geofabrik
-          key: geofabrik-nord-est-${{ steps.geofabrik.outputs.md5 }}
+          key: ${{ steps.geofabrik.outputs.key }}
       - name: Bootstrap tools
         if: steps.tools-cache.outputs.cache-hit != 'true'
         run: pipeline/bootstrap.sh

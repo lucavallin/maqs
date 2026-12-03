@@ -200,6 +200,78 @@ def test_the_plan_refuses_an_unknown_region_and_writes_nothing(tmp_path, region)
     assert f"unknown region '{region}'" in result.stderr
 
 
+# pipeline.yml's smoke job: the cache key for the nord-est extract. The stub `curl` answers the md5
+# request or fails as it did when Geofabrik refused the runner (2026-12-03); the stub `gh` prints
+# the keys `gh cache list` would, newest first.
+
+CHECKSUM = job_steps("pipeline.yml", "smoke")["Geofabrik extract checksum"]
+CURL_MD5 = (
+    "-fsSL --retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20"
+    " -A maqs-pipeline-ci (+https://github.com/lucavallin/maqs)"
+    " https://download.geofabrik.de/europe/italy/nord-est-latest.osm.pbf.md5"
+)
+REFUSED = 'echo "curl: (7) Failed to connect to download.geofabrik.de port 443" >&2; exit 7'
+GH_CACHES = (
+    "cache list --key geofabrik-nord-est- --ref refs/heads/main --sort created_at --order desc"
+    " --limit 100 --json key --jq .[].key"
+)
+TODAY, YESTERDAY = "d5250b5a182a22d467715f63c7a690d8", "a6018cf188e55aa46da55163e3d7baa2"
+
+
+def run_checksum(
+    tmp_path: Path, *, curl: str, gh: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Runs the checksum step with `curl` and `gh` as the stubs' bodies and returns the result and
+    what it wrote to GITHUB_OUTPUT."""
+    stub(tmp_path, "curl", CURL_MD5, curl)
+    stub(tmp_path, "gh", GH_CACHES, gh)
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = environment(
+        tmp_path, GITHUB_OUTPUT=str(github_output), GH_TOKEN="token", GH_REPO="owner/repo"
+    )
+    result = run_step(CHECKSUM, tmp_path, env, tmp_path)
+    return result, github_output.read_text(encoding="utf-8")
+
+
+def test_the_smoke_cache_is_keyed_on_the_published_md5(tmp_path):
+    result, written = run_checksum(
+        tmp_path,
+        curl=f'echo "{TODAY}  nord-est-latest.osm.pbf"',
+        gh='echo "gh must not be called while Geofabrik answers" >&2; exit 1',
+    )
+    assert result.returncode == 0, result.stderr
+    assert outputs(written) == {"key": f"geofabrik-nord-est-{TODAY}"}
+    assert "::warning::" not in result.stdout
+
+
+def test_the_smoke_job_falls_back_to_the_newest_nord_est_cache_when_geofabrik_refuses(tmp_path):
+    """The first key of the right shape in gh's newest-first list, with a warning that says so."""
+    keys = [f"geofabrik-nord-est-{TODAY}-partial", f"geofabrik-nord-est-{YESTERDAY}"]
+    result, written = run_checksum(
+        tmp_path, curl=REFUSED, gh=f"printf '%s\\n' {' '.join(keys)} geofabrik-nord-est-{TODAY}"
+    )
+    assert result.returncode == 0, result.stderr
+    assert outputs(written) == {"key": f"geofabrik-nord-est-{YESTERDAY}"}
+    assert "::warning::Geofabrik is unreachable" in result.stdout
+    assert f"geofabrik-nord-est-{YESTERDAY}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "gh",
+    [
+        pytest.param("true", id="no-cache"),
+        pytest.param(f"echo geofabrik-nord-est-{TODAY}-partial", id="no-key-of-the-right-shape"),
+        pytest.param('echo "HTTP 403: Resource not accessible" >&2; exit 1', id="gh-fails"),
+    ],
+)
+def test_the_smoke_job_fails_when_geofabrik_refuses_and_nothing_is_cached(tmp_path, gh):
+    result, written = run_checksum(tmp_path, curl=REFUSED, gh=gh)
+    assert result.returncode != 0
+    assert written == ""
+    assert "no cached nord-est extract" in result.stderr
+
+
 # swift.yml's guards, over a throwaway git tree of the package's shape. The patterns the MapLibre
 # and MV guards share with the edit guard are compared by
 # test_guard_and_swift_workflow_share_their_patterns. The spellings they miss (`@_spi(X) import`,

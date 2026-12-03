@@ -62,6 +62,7 @@ def test_gh_token_is_scoped_to_the_steps_that_call_gh():
 JOB_PERMISSIONS = {
     ("build-maps.yml", "prepare"): {"contents": "read", "actions": "read"},  # gh cache list
     ("build-maps.yml", "release"): {"contents": "write"},  # gh release create, upload, edit
+    ("pipeline.yml", "smoke"): {"contents": "read", "actions": "read"},  # gh cache list
 }
 
 
@@ -352,6 +353,32 @@ def test_smoke_retries_the_geofabrik_checksum_instead_of_failing_the_gate():
     run = smoke_step("Geofabrik extract checksum")["run"]
     assert "--retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20" in run
     assert "--retry-delay" not in run
+
+
+def test_smoke_falls_back_to_the_newest_nord_est_cache_when_geofabrik_is_unreachable():
+    """Geofabrik refused GitHub's runners on 2026-12-03 while it answered elsewhere, and with no
+    md5 the job had no cache key. Then the step takes the newest of this workflow's own nord-est
+    caches (not build-maps.yml's `geofabrik-<hash>` ones) saved on main, the one scope every run
+    can restore, says so, and fails only without one. Only that step holds the token."""
+    doc = load("pipeline.yml")
+    smoke = doc["jobs"]["smoke"]
+    assert smoke["permissions"] == {"contents": "read", "actions": "read"}
+    assert "GH_TOKEN" not in doc.get("env", {}) and "GH_TOKEN" not in smoke.get("env", {})
+    step = smoke_step("Geofabrik extract checksum")
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert step["env"]["GH_REPO"] == "${{ github.repository }}"
+    holders = [s.get("name") for s in smoke["steps"] if "GH_TOKEN" in s.get("env", {})]
+    assert holders == ["Geofabrik extract checksum"]
+    run = step["run"]
+    assert (
+        "gh cache list --key geofabrik-nord-est- --ref refs/heads/main"
+        " --sort created_at --order desc" in run
+    )
+    assert "grep -E '^geofabrik-nord-est-[0-9a-f]{32}$'" in run
+    assert "::warning::" in run
+    assert "no cached nord-est extract" in run
+    cache = smoke_step("Cache the Geofabrik extract")
+    assert cache["with"]["key"] == "${{ steps.geofabrik.outputs.key }}"
 
 
 def test_smoke_shows_the_build_report_after_a_failed_build():
