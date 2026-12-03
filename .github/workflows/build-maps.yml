@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - run: uv sync
         working-directory: pipeline
@@ -172,7 +172,7 @@ jobs:
           [[ "$avail" -ge 9 ]] || { echo "less than 9 GB free (the extracts take about 3 GB)" >&2; exit 1; }
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - name: Cache tool binaries
         id: tools-cache
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - run: uv sync
         working-directory: pipeline
