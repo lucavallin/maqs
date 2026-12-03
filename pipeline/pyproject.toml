@@ -13,6 +13,11 @@ maqs = "maqs.cli:main"
 # commit, which also fixes what the new version reports (ruff's minor releases promote rules).
 dev = ["pytest==9.1.1", "ruff==0.17.0"]
 
+[tool.uv]
+# CI's setup-uv steps install exactly this uv (their version-file), and uv refuses to run under any
+# other, so CI and local runs use one uv. Raise it with `uv self update` in a commit of its own.
+required-version = "==0.11.3"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -876,11 +876,13 @@ queue, so the Swift workflow runs only when Swift paths change.
   `build` builds each region in a matrix, `release` assembles the manifest,
   checks every asset and publishes. See [Releasing](#releasing).
 
-The pipeline's dependencies come from `pipeline/uv.lock` as committed: the
-`uv sync` of `pipeline.yml` and `swift.yml` fails when the lock does not match
+The pipeline's dependencies come from `pipeline/uv.lock` as committed: every
+workflow's `uv sync` fails when the lock does not match
 `pipeline/pyproject.toml`, so run `uv lock` in `pipeline/` after editing it.
 pytest and ruff are pinned exactly and raised one at a time, each in a change
-that fixes what the new version reports.
+that fixes what the new version reports. uv itself is pinned too:
+`required-version` in `pipeline/pyproject.toml`, which every `setup-uv` step
+installs and which uv enforces locally (`uv self update <version>` to match).
 
 Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) checks once a
 month and opens a pull request for each outdated dependency of the Swift

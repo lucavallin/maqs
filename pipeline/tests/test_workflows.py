@@ -259,12 +259,7 @@ def test_run_bodies_take_no_expressions(name):
         assert "${{" not in step.get("run", ""), step.get("name") or step["run"]
 
 
-# build-maps.yml still runs `uv sync --frozen`; moving the release workflow to UV_LOCKED is a change
-# of its own. A stale lock fails pipeline.yml first, which runs on every change under pipeline/.
-STALE_LOCK_EXCEPTIONS = {"build-maps.yml"}
-
-
-@pytest.mark.parametrize("name", [n for n in ALL_WORKFLOWS if n not in STALE_LOCK_EXCEPTIONS])
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_uv_syncs_fail_on_a_stale_lock(name):
     """`--frozen` installs uv.lock without checking that it matches pyproject.toml, and the plain
     `uv run` after it relocks on the runner, so CI would test versions the repository does not hold.
@@ -305,10 +300,24 @@ def test_claude_config_changes_do_not_start_the_smoke_build(event):
     assert not CLAUDE_CONFIG_PATHS & set(triggers(load("pipeline.yml"))[event]["paths"])
 
 
-def test_smoke_reinstalls_the_tools_when_bootstrap_changes():
-    """The tools cache key hashes bootstrap.sh, so a change to it (a version, a digest, a commit)
-    misses the cache and the smoke job runs the verified install before a release does."""
-    steps = load("pipeline.yml")["jobs"]["smoke"]["steps"]
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_every_setup_uv_step_installs_the_pinned_uv(name):
+    """Without a version, setup-uv installs the latest uv, so CI would run a uv no one ran
+    locally. Every step reads the exact pin from pipeline/pyproject.toml, which uv itself
+    enforces locally; bumping uv is that one line."""
+    setups = [s for s in steps(load(name)) if s.get("uses", "").startswith("astral-sh/setup-uv@")]
+    for setup in setups:
+        assert setup["with"]["version-file"] == "pipeline/pyproject.toml"
+        assert "version" not in setup["with"]
+    pins = tomllib.loads((REPO / "pipeline" / "pyproject.toml").read_text(encoding="utf-8"))
+    assert re.fullmatch(r"==[0-9]+\.[0-9]+\.[0-9]+", pins["tool"]["uv"]["required-version"])
+
+
+@pytest.mark.parametrize(("name", "job"), [("pipeline.yml", "smoke"), ("build-maps.yml", "build")])
+def test_tools_are_reinstalled_when_bootstrap_changes(name, job):
+    """The tools cache key hashes bootstrap.sh, so a change to it (a version, a digest, a commit,
+    libosmium's pin) misses the cache and the job runs the verified install."""
+    steps = load(name)["jobs"][job]["steps"]
     cache = next(s for s in steps if s.get("name") == "Cache tool binaries")
     assert cache["with"]["key"] == (
         "tools-${{ runner.os }}-${{ runner.arch }}-${{ env.TOOLS_KEY }}"

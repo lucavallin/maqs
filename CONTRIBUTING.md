@@ -4,7 +4,7 @@
 
 ## Pipeline
 
-Install the pinned tools and build the `test` region, which runs every layer in a few minutes:
+Install the pinned tools and build the `test` region, which runs every layer in a few minutes. uv itself must be the version `pipeline/pyproject.toml` pins (`required-version`; `uv self update <version>` installs it):
 
 ```sh
 pipeline/bootstrap.sh            # versatiles, pmtiles, osmium-tool, tippecanoe (macOS or Ubuntu 24.04)
