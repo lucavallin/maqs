@@ -83,4 +83,25 @@ enum RequestedPacks {
             !part.isEmpty && part.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) }
         }
     }
+
+    // MARK: Installs
+
+    /// The installs started of each pack, numbered. When an install ends, only the newest of its pack drops the pack
+    /// from the store: after a cancel and a second tap, the cancelled install can end while the new one still runs, and
+    /// a relaunch at that moment must still find the pack.
+    nonisolated struct Installs {
+        private var newest: [PackID: Int] = [:]
+
+        /// Numbers a new install of `pack`; pass the number to ``isNewest(_:of:)`` when the install ends.
+        mutating func start(_ pack: PackID) -> Int {
+            let number = (newest[pack] ?? 0) + 1
+            newest[pack] = number
+            return number
+        }
+
+        /// Whether install `number` of `pack` is the newest one started.
+        func isNewest(_ number: Int, of pack: PackID) -> Bool {
+            newest[pack] == number
+        }
+    }
 }

@@ -55,4 +55,31 @@ import Testing
     func theKindTellsPacksApart() {
         #expect(RequestedPacks.packs(from: ["region:triveneto", "base:triveneto"]) == [.region("triveneto"), .base("triveneto")])
     }
+
+    // MARK: Installs
+
+    @Test("the only install of a pack is its newest, so it drops the pack from the store when it ends")
+    func theOnlyInstallIsTheNewest() {
+        var installs = RequestedPacks.Installs()
+        let install = installs.start(.region("veneto"))
+        #expect(installs.isNewest(install, of: .region("veneto")))
+    }
+
+    @Test("an install that ends after a newer one of its pack started, after a cancel and a second tap, is not the newest")
+    func aCancelledInstallEndingLateIsNotTheNewest() {
+        var installs = RequestedPacks.Installs()
+        let cancelled = installs.start(.region("veneto"))
+        let again = installs.start(.region("veneto"))
+        #expect(!installs.isNewest(cancelled, of: .region("veneto")))
+        #expect(installs.isNewest(again, of: .region("veneto")))
+    }
+
+    @Test("installs of other packs, a base pack with the same id included, leave a pack's newest install the newest")
+    func otherPacksDoNotCount() {
+        var installs = RequestedPacks.Installs()
+        let install = installs.start(.region("veneto"))
+        _ = installs.start(.base("veneto"))
+        _ = installs.start(.region("friuli-venezia-giulia"))
+        #expect(installs.isNewest(install, of: .region("veneto")))
+    }
 }

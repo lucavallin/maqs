@@ -1486,6 +1486,8 @@ and the same lines in the schema blocks of `docs/data-format.md`, with a "Since 
 
 **Rollback.** Revert. A stale key is harmless, and `removeObject(forKey:)` removes it.
 
+**2026-12-03:** decision 3 holds for the newest install of a pack only. If the user cancelled a download and tapped Download again before the cancelled install's task ended, that task dropped the id while the new install ran, so a relaunch at that moment lost it. `DemoModel` now numbers each install of a pack (`RequestedPacks.Installs`), and an install that ends drops the id only when no newer install of the pack started; `RequestedPacksTests` covers the numbering.
+
 ---
 
 ## 0034 — Rulings on the records proposed in December 2026

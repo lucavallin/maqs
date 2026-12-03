@@ -661,7 +661,7 @@ Examples/MaqsDemo/
 │   └── Logging.swift
 └── MaqsDemoTests/
     ├── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
-    └── RequestedPacksTests.swift  # the stored pack strings: the format, malformed entries, duplicates
+    └── RequestedPacksTests.swift  # the stored pack strings: the format, malformed entries, duplicates; which install drops a pack
 ```
 
 ### `pipeline/` — the data pipeline

@@ -41,6 +41,8 @@ final class DemoModel {
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     /// The record lookup of the latest tap on the map, cancelled by the next tap.
     @ObservationIgnored private var openTask: Task<Void, Never>?
+    /// The installs started of each pack, so only the newest drops its pack from ``RequestedPacks``.
+    @ObservationIgnored private var installs = RequestedPacks.Installs()
     /// The origin the map was last fitted around for the sight line; `nil` when no sight line is shown.
     @ObservationIgnored private var framedOrigin: CLLocationCoordinate2D?
 
@@ -144,9 +146,11 @@ final class DemoModel {
 
     /// Downloads `pack`, then hands the readers the new files. The pack's state shows the progress and the failure of
     /// a download that started; an install refused before it starts leaves the state as it was and shows in `message`.
-    /// The pack stays in ``RequestedPacks`` until this install ends, so ``start()`` asks for it again after a relaunch.
+    /// The pack stays in ``RequestedPacks`` until its newest install ends, so ``start()`` asks for it again after a
+    /// relaunch.
     func install(_ pack: PackID) {
         RequestedPacks.add(pack)
+        let number = installs.start(pack)
         // Not stored: the model lives as long as the app, and `cancelInstall` stops the transfer through `Maqs`.
         Task {
             do {
@@ -165,8 +169,9 @@ final class DemoModel {
                     logger.error("install of \(String(describing: pack), privacy: .public) ended: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            // Installed, failed, refused or cancelled: none of them is asked for again at the next launch.
-            RequestedPacks.remove(pack)
+            // Installed, failed, refused or cancelled: none of them is asked for again at the next launch. If the user
+            // tapped Download again meanwhile, the newer install drops the pack when it ends.
+            if installs.isNewest(number, of: pack) { RequestedPacks.remove(pack) }
             await reloadFiles()
         }
     }
