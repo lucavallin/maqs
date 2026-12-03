@@ -101,7 +101,8 @@ public enum StorageError: Error, LocalizedError, Sendable, Equatable {
     case cannotCreateDirectory(String)
     /// A file could not be written.
     case writeFailed(String)
-    /// `pack.json` is unreadable; the pack reads as not installed until reinstalled.
+    /// `pack.json` is unreadable, or was written by a newer version of the package; the pack reads as not installed
+    /// until reinstalled. For a newer record, `install` refuses and keeps its files until `remove` deletes them.
     case corruptRecord(PackID)
     /// A file the app handed in does not exist or is not a regular file; the payload is its name, never its path.
     case fileNotFound(String)

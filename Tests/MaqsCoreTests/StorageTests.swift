@@ -124,6 +124,19 @@ import MaqsTestSupport
         #expect(FileManager.default.fileExists(atPath: installed.path(percentEncoded: false)))
     }
 
+    @Test("a pack directory whose pack.json is in a format version this package does not read is kept whole")
+    func sweepKeepsUnknownFormat() throws {
+        let tmp = try TemporaryDirectory()
+        let store = try PackStore(root: tmp.url)
+        let id = PackID.region("newer")
+        let installed = try place(store, id, name: "a.sqlite")
+        // Readable in every field but its version: a newer package wrote it, so the files it names are unknown here.
+        try Data(#"{"files":{},"format_version":2,"id":{"region":{"_0":"newer"}},"release":"data-ci"}"#.utf8)
+            .write(to: store.layout.recordURL(id))
+        store.sweep()
+        #expect(FileManager.default.fileExists(atPath: installed.path(percentEncoded: false)))
+    }
+
     @Test("sweeping one pack leaves the others alone")
     func sweepOnePack() throws {
         let tmp = try TemporaryDirectory()
@@ -169,11 +182,12 @@ import MaqsTestSupport
         #expect(store.records().isEmpty)
     }
 
+    /// The shape written today, format version 1 (ADR 0029). Every older shape keeps its golden in `PackRecordTests`.
     @Test("pack.json has a pinned shape")
     func goldenRecord() throws {
         let record = PackRecord(id: .region("test"), release: "data-ci", files: [.terrainHD: [file("t.v1.pmtiles")]])
         let json = try #require(String(data: PackStore.makeEncoder().encode(record), encoding: .utf8))
-        #expect(json == #"{"files":{"terrain-hd":[{"bytes":3,"dataDate":"1970-01-01T00:00:00Z","fileName":"t.v1.pmtiles","schemaVersion":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},"id":{"region":{"_0":"test"}},"release":"data-ci"}"#)
+        #expect(json == #"{"files":{"terrain-hd":[{"bytes":3,"dataDate":"1970-01-01T00:00:00Z","fileName":"t.v1.pmtiles","schemaVersion":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},"format_version":1,"id":{"id":"test","kind":"region"},"release":"data-ci"}"#)
         #expect(try PackStore.makeDecoder().decode(PackRecord.self, from: Data(json.utf8)) == record)
     }
 

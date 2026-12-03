@@ -569,6 +569,34 @@ import MaqsTestSupport
         #expect(!exists(dummy))
     }
 
+    @Test("a pack.json in a format version this package does not read keeps its files, and install refuses without a request")
+    func unknownRecordFormatKeepsPack() async throws {
+        let directory = tmp.url.appending(path: "packs/region-test", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Readable in every field but its version: a newer package wrote it.
+        let record = Data(#"{"files":{},"format_version":2,"id":{"region":{"_0":"test"}},"release":"data-ci"}"#.utf8)
+        try record.write(to: directory.appending(path: "pack.json"))
+        let file = directory.appending(path: "trails/newer.bin")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+
+        let maqs = try maqs()
+        // The launch sweep keeps the pack's files.
+        #expect(exists(file))
+        #expect(maqs.state.packs[test] == nil)
+        _ = try await maqs.refreshCatalog()
+        let before = server.requests.count
+        // Installing in full would download every file again and replace the record with an older shape.
+        await #expect(throws: MaqsError.storage(.corruptRecord(test))) { try await maqs.install(test) }
+        #expect(server.requests.count == before)
+        #expect(try Data(contentsOf: directory.appending(path: "pack.json")) == record)
+        #expect(exists(file))
+        #expect(maqs.state.packs[test] == nil)
+        // The way out the error documents.
+        try await maqs.remove(test)
+        #expect(!exists(directory))
+    }
+
     // MARK: Progress
 
     @Test("progress keeps the maximum, publishes at most every 256 KiB and every 100 ms, and always the final value")

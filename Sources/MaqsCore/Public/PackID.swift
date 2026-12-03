@@ -1,4 +1,7 @@
 /// Identifies a downloadable pack: a region from `regions.yaml`, or a base pack (ADR 0007).
+///
+/// Coded as its kind and its id, `{"kind":"region","id":"veneto"}` or `{"kind":"base","id":"triveneto"}`, the shape
+/// `pack.json` stores (ADR 0029).
 public enum PackID: Hashable, Sendable, Codable {
     /// A region, by its `regions.yaml` id (`"veneto"`).
     case region(String)
@@ -52,5 +55,41 @@ public enum PackID: Hashable, Sendable, Codable {
             }
         }
         return !afterHyphen
+    }
+}
+
+extension PackID {
+    private enum CodingKeys: String, CodingKey {
+        case kind = "kind"
+        case id = "id"
+    }
+
+    private enum Kind: String, Codable {
+        case region
+        case base
+    }
+
+    /// Decodes `{"kind":"region","id":"veneto"}` or `{"kind":"base","id":"triveneto"}`; another kind is a
+    /// `DecodingError`. The id is not checked here: every public entry point checks it before it reaches a path.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(String.self, forKey: .id)
+        switch try container.decode(Kind.self, forKey: .kind) {
+        case .region: self = .region(id)
+        case .base: self = .base(id)
+        }
+    }
+
+    /// Encodes the kind and the id, `{"kind":"region","id":"veneto"}`.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .region(let id):
+            try container.encode(Kind.region, forKey: .kind)
+            try container.encode(id, forKey: .id)
+        case .base(let id):
+            try container.encode(Kind.base, forKey: .kind)
+            try container.encode(id, forKey: .id)
+        }
     }
 }

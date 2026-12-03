@@ -54,16 +54,23 @@ struct PackStore: Sendable {
     }
 
     /// `nil` when nothing is installed; `corruptRecord` when `pack.json` exists but cannot be read, names another pack,
-    /// or names a file or digest the manifest would refuse. Whether the files are on disk is not checked here: see
+    /// or names a file or digest the manifest would refuse; `UnsupportedFormatVersion` when a newer package wrote it,
+    /// so its files must be kept (ADR 0029). Whether the files are on disk is not checked here: see
     /// ``presentLayers(of:)``.
     func record(for id: PackID) throws -> PackRecord? {
         let url = layout.recordURL(id)
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        let record: PackRecord
+        do {
+            record = try Self.makeDecoder().decode(PackRecord.self, from: Data(contentsOf: url))
+        } catch let error as UnsupportedFormatVersion {
+            throw error
+        } catch {
+            throw StorageError.corruptRecord(id)
+        }
         // Names and digests become path components. The file may come from a device restore or have been changed
         // outside the package, so they pass the manifest's rules again.
-        guard let data = try? Data(contentsOf: url),
-              let record = try? Self.makeDecoder().decode(PackRecord.self, from: data),
-              record.id == id,
+        guard record.id == id,
               record.files.values.joined().allSatisfy({ Manifest.isValidFileName($0.fileName) && Manifest.isValidSHA256($0.sha256) })
         else {
             throw StorageError.corruptRecord(id)
@@ -186,7 +193,8 @@ struct PackStore: Sendable {
     /// Cleans one pack directory; the installer calls it after that pack's own install.
     ///
     /// - No `pack.json` at all: an interrupted first install or removal, so the directory goes.
-    /// - An unreadable `pack.json`: the directory stays (data protection can hide a file before first unlock).
+    /// - An unreadable `pack.json`, or one in a format version this package does not read: the directory stays (data
+    ///   protection can hide a file before first unlock, and a newer package names files this one cannot know).
     /// - Otherwise every regular file the record does not name goes, then directories left empty.
     ///
     /// `downloads/` is left alone: partial and completed downloads are reused after a hash check.
@@ -202,6 +210,9 @@ struct PackStore: Sendable {
         do {
             guard let found = try self.record(for: id) else { return }
             record = found
+        } catch let error as UnsupportedFormatVersion {
+            logger.error("sweep skipped, pack record in format version \(error.version, privacy: .public): \(id.directoryName, privacy: .public)")
+            return
         } catch {
             logger.error("sweep skipped, pack record unreadable: \(id.directoryName, privacy: .public)")
             return

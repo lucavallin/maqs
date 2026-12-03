@@ -187,7 +187,9 @@ public actor Maqs {
     ///   data protection while the phone is locked, which is kept for the next call (``remove(_:)`` deletes it, should
     ///   it never become readable); `cancelled` after
     ///   ``cancelInstall(_:)`` (the pack returns to installed if it was, else not installed).
-    ///   ``MaqsError/storage(_:)`` when the files cannot be moved into place. Whatever was installed before stays.
+    ///   ``MaqsError/storage(_:)`` when the files cannot be moved into place, or ``StorageError/corruptRecord(_:)``
+    ///   when the pack's `pack.json` was written by a newer version of the package: nothing is downloaded, its files
+    ///   stay, and ``remove(_:)`` deletes them. Whatever was installed before stays.
     public func install(_ pack: PackID) async throws {
         try await startInstall(pack)?.value
     }
@@ -492,6 +494,11 @@ public actor Maqs {
         do {
             // The layers whose files are on disk, as readers see them, so a layer that lost a file is downloaded again.
             existing = try store.record(for: pack).map(store.presentLayers(of:))
+        } catch let error as UnsupportedFormatVersion {
+            // A newer package wrote it. A full install would download every file again beside the ones it names and
+            // replace it with an older shape, so its files stay, as the sweep keeps them (ADR 0029).
+            logger.error("pack record in format version \(error.version, privacy: .public), not installing: \(pack.directoryName, privacy: .public)")
+            throw MaqsError.storage(.corruptRecord(pack))
         } catch {
             // An unreadable record means a full install, which replaces it.
             logger.error("pack record unreadable, installing in full: \(pack.directoryName, privacy: .public)")

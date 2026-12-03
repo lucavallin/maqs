@@ -408,6 +408,7 @@ MaqsCore/
 │   ├── StorageLayout.swift        # every path under the storage root; nothing else builds a path
 │   ├── PackStore.swift            # the storage root: out of backups, pack.json, atomic moves
 │   ├── PackRecord.swift           # one installed file as pack.json records it, by relative path
+│   ├── UnsupportedFormatVersion.swift # a pack.json or .meta.json in a format a newer package wrote
 │   └── CachedDocument.swift       # a fetched document and its metadata, written atomically
 ├── Public/                        # the types the API takes and returns
 │   ├── MaqsConfiguration.swift    # what the app says once: layers, user agent, storage, background session,
@@ -603,8 +604,9 @@ Tests/
 │   └── Fixtures/                   # the test region: basemap, land cover, terrain, trails, places and
 │                                   #   curvature files, manifest.json (the data-ci manifest), and the
 │                                   #   pipeline's golden values (terrain-golden.json, data-golden.json)
-├── MaqsCoreTests/                  # manifest and compatibility, catalog, base packs, storage, downloads,
-│   │                               #   installs (bad checksum rejected, atomic), sources, errors, the stub server
+├── MaqsCoreTests/                  # manifest and compatibility, catalog, base packs, storage and the goldens
+│   │                               #   of every pack.json and .meta.json shape, downloads, installs (bad
+│   │                               #   checksum rejected, atomic), sources, errors, the stub server
 │   └── Support/                    # Waiting, ManifestEdits, FixtureRelease
 ├── MaqsTerrainTests/               # terrarium decoding, Web Mercator, tiles and their cache, local and online
 │   │                               #   providers, the limiter and cool-down, sampling and batching, elevation,
