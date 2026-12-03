@@ -217,7 +217,7 @@ jobs:
         shell: bash
         run: |
           # The demo is the package's only consumer in this repository; building it keeps it from rotting, and its
-          # unit tests (MaqsDemoTests: the sight line's maths) run on the simulator the package tests booted.
+          # unit tests (MaqsDemoTests: the sight line, the stored requests) run on the simulator the package tests booted.
           set +e
           xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo \
             -destination 'platform=iOS Simulator,name=iPhone 17' -collect-test-diagnostics never \
