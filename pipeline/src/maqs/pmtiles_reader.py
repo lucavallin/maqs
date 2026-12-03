@@ -8,11 +8,13 @@ once.
 
 from __future__ import annotations
 
+import zlib
 from bisect import bisect_right
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from maqs.pmtiles_header import Header, PMTilesError, inflate_gzip, read_header
 
@@ -46,6 +48,33 @@ def zxy_to_tile_id(z: int, x: int, y: int) -> int:
             x, y = y, x
         s >>= 1
     return acc + d
+
+
+def tile_id_to_zxy(tile_id: int) -> tuple[int, int, int]:
+    """The z, x and y of a PMTiles v3 tile id, the inverse of `zxy_to_tile_id`."""
+    if tile_id < 0:
+        raise ValueError(f"tile id {tile_id} is negative")
+    z = acc = 0
+    while tile_id >= acc + (1 << (2 * z)):
+        acc += 1 << (2 * z)
+        z += 1
+        if z > 31:
+            raise ValueError(f"tile id {tile_id} is beyond zoom 31")
+    d = tile_id - acc
+    x = y = 0
+    s = 1
+    while s < 1 << z:
+        rx = 1 & (d // 2)
+        ry = 1 & (d ^ rx)
+        if ry == 0:
+            if rx == 1:
+                x, y = s - 1 - x, s - 1 - y
+            x, y = y, x
+        x += s * rx
+        y += s * ry
+        d //= 4
+        s *= 2
+    return z, x, y
 
 
 @dataclass(frozen=True)
@@ -213,4 +242,44 @@ class PMTilesArchive:
             return self._inflate(raw, MAX_TILE_BYTES)
         if compression == "none":
             return raw
+        raise PMTilesError(f"{self.path}: unsupported tile compression {compression}")
+
+    def tile_heads(self, size: int) -> Iterator[tuple[int, bytes]]:
+        """Each tile entry's id and the first `size` bytes of its tile, decompressed, in tile id
+        order: enough to read an image header without decoding the rest. An uncompressed tile is
+        read only that far, a gzip one whole. Leaf directories are read one at a time and not
+        cached."""
+        with self.path.open("rb") as f:
+            for entry in self._tile_entries():
+                yield entry.tile_id, self._head(f, entry, size)
+
+    def _tile_entries(self) -> Iterator[Entry]:
+        for entry in self._root:
+            if entry.run_length > 0:
+                yield entry
+                continue
+            if entry.offset + entry.length > self.header.leaf_dirs_length:
+                raise PMTilesError(f"{self.path}: leaf directory beyond the leaf section")
+            for inner in self._directory(self.header.leaf_dirs_offset + entry.offset, entry.length):
+                if inner.run_length == 0:
+                    raise PMTilesError(f"{self.path}: nested leaf directories are not supported")
+                yield inner
+
+    def _head(self, f: BinaryIO, entry: Entry, size: int) -> bytes:
+        if entry.length > MAX_TILE_BYTES:
+            raise PMTilesError(
+                f"{self.path}: tile of {entry.length} bytes exceeds {MAX_TILE_BYTES}"
+            )
+        if entry.offset + entry.length > self.header.tile_data_length:
+            raise PMTilesError(f"{self.path}: tile entry beyond the tile data section")
+        f.seek(self.header.tile_data_offset + entry.offset)
+        compression = self.header.tile_compression
+        if compression == "none":
+            return f.read(min(size, entry.length))
+        if compression == "gzip":
+            # The whole tile, capped above, since the compressed bytes a prefix needs vary.
+            try:
+                return zlib.decompressobj(wbits=31).decompress(f.read(entry.length), size)
+            except zlib.error as exc:
+                raise PMTilesError(f"{self.path}: invalid gzip data") from exc
         raise PMTilesError(f"{self.path}: unsupported tile compression {compression}")

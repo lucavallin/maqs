@@ -6,6 +6,7 @@ import pytest
 
 from maqs import validate
 from maqs.places.step import PlacesStep
+from maqs.pmtiles_reader import zxy_to_tile_id
 from maqs.steps.terrain_hd import TerrainHDStep
 from maqs.steps.tiles import BasemapStep, BasePackStep, LandcoverStep, TerrainStep
 from maqs.trails.step import TrailsStep
@@ -247,6 +248,186 @@ def test_terrain_metadata_maqsterrain_opens_passes_validation(tmp_path, step, me
     # tile_schema only when it is a string.
     path, expect = terrain_archive(tmp_path, step, metadata)
     assert validate_output(path, expect).metadata == metadata
+
+
+def terrain_tiles_archive(
+    tmp_path, step, tiles, metadata=None, tile_compression=1
+) -> tuple[Path, Expectation]:
+    """An archive of `tiles`, ((x, y), bytes) pairs at the top zoom `step` expects of the `test`
+    region, WebP by its header, and that expectation."""
+    ctx = region_ctx(tmp_path)
+    expect = step.expectation(ctx, step.outputs(ctx)[0])
+    path = write_pmtiles(
+        tmp_path / "t.pmtiles",
+        tile_type=4,
+        min_zoom=expect.min_zoom,
+        max_zoom=expect.max_zoom,
+        tile_compression=tile_compression,
+        metadata=metadata,
+        tiles=[(zxy_to_tile_id(expect.max_zoom, x, y), data) for (x, y), data in tiles],
+    )
+    return path, expect
+
+
+def with_bytes(data: bytes, offset: int, replacement: bytes) -> bytes:
+    return data[:offset] + replacement + data[offset + len(replacement) :]
+
+
+# MaqsTerrain decodes a tile only when it is as many pixels square as the metadata's tile_size
+# (512 without one), so an archive with a tile of another size would ship and fail on every phone.
+# The first tile, at x 0 and y 0, is right; the one after it is not.
+@TERRAIN_STEPS
+@pytest.mark.parametrize(
+    ("tile", "declared", "size"),
+    [
+        (terrain_tile(256), None, "256x256"),
+        (terrain_tile(512), 256, "512x512"),
+        (terrain_tile(256, lossless=False), 512, "256x256"),
+        (terrain_tile(256, exif=b"Exif\0\0MM\0*\0\0\0\x08\0\0"), None, "256x256"),
+        (terrain_tile(256, image_format="PNG"), 512, "256x256"),
+        (terrain_tile(512, height=256), None, "512x256"),
+    ],
+    ids=["VP8L", "VP8L for 256", "VP8", "VP8X", "PNG", "not square"],
+)
+def test_a_terrain_tile_of_another_size_than_the_metadata_declares_fails_validation(
+    tmp_path, step, tile, declared, size
+):
+    metadata = {} if declared is None else {"tile_size": declared}
+    right = terrain_tile(declared or 512)
+    path, expect = terrain_tiles_archive(
+        tmp_path, step, [((0, 0), right), ((5, 7), tile)], metadata
+    )
+    z = expect.max_zoom
+    with pytest.raises(ValidationError) as exc:
+        validate_output(path, expect)
+    why = (
+        "as MaqsTerrain assumes when the metadata has no tile_size"
+        if declared is None
+        else "as the metadata's tile_size says"
+    )
+    assert (
+        f"terrain tile {z}/5/7 is {size} px, not {declared or 512} px square {why}, so "
+        "MaqsTerrain refuses it" in str(exc.value)
+    )
+
+
+VP8 = terrain_tile(512, lossless=False)
+VP8L = terrain_tile(512)
+VP8X = terrain_tile(512, exif=b"Exif\0\0MM\0*\0\0\0\x08\0\0")
+PNG = terrain_tile(512, image_format="PNG")
+
+
+@TERRAIN_STEPS
+@pytest.mark.parametrize(
+    "tile",
+    [
+        b"",
+        b"\x1a\x00",
+        VP8L[:24],
+        PNG[:23],
+        VP8X[:29],
+        VP8[:29],
+        with_bytes(VP8, 23, b"\0\0\0"),
+        with_bytes(VP8L, 20, b"\0"),
+        with_bytes(VP8L, 24, bytes([VP8L[24] | 0x20])),
+        with_bytes(VP8L, 12, b"VP8Z"),
+        with_bytes(VP8L, 8, b"AVI "),
+        with_bytes(PNG, 12, b"IDAT"),
+    ],
+    ids=[
+        "empty",
+        "MVT",
+        "VP8L cut short",
+        "PNG cut short",
+        "VP8X cut short",
+        "VP8 cut short",
+        "VP8 without its start code",
+        "VP8L without its signature",
+        "VP8L of another version",
+        "unknown WebP chunk",
+        "RIFF but not WebP",
+        "PNG without IHDR first",
+    ],
+)
+def test_a_terrain_tile_without_a_readable_image_header_fails_validation(tmp_path, step, tile):
+    path, expect = terrain_tiles_archive(tmp_path, step, [((0, 0), VP8L), ((5, 7), tile)])
+    with pytest.raises(ValidationError) as exc:
+        validate_output(path, expect)
+    assert f"terrain tile {expect.max_zoom}/5/7 has no readable WebP or PNG header" in str(
+        exc.value
+    )
+
+
+@TERRAIN_STEPS
+def test_only_the_first_bad_terrain_tile_is_named(tmp_path, step):
+    bad = {(9, 9): terrain_tile(256), (5, 7): b"", (3, 1): terrain_tile(512, height=500)}
+    path, expect = terrain_tiles_archive(tmp_path, step, [((0, 0), VP8L), *bad.items()])
+    z = expect.max_zoom
+    first = min(bad, key=lambda xy: zxy_to_tile_id(z, *xy))
+    with pytest.raises(ValidationError) as exc:
+        validate_output(path, expect)
+    named = [xy for xy in bad if f"terrain tile {z}/{xy[0]}/{xy[1]} " in str(exc.value)]
+    assert named == [first]
+
+
+@TERRAIN_STEPS
+@pytest.mark.parametrize(
+    ("tiles", "metadata", "tile_compression"),
+    [
+        ([VP8L, VP8, VP8X, PNG], {}, 1),
+        ([VP8L, PNG], {"tile_size": 512.0}, 1),
+        ([terrain_tile(256), terrain_tile(256, image_format="PNG")], {"tile_size": 256}, 1),
+        ([VP8L, VP8], {}, 2),
+    ],
+    ids=["every kind at 512", "512.0", "256 declared", "gzip tiles"],
+)
+def test_terrain_tiles_of_the_declared_size_pass_validation(
+    tmp_path, step, tiles, metadata, tile_compression
+):
+    numbered = [((x, 0), tile) for x, tile in enumerate(tiles)]
+    path, expect = terrain_tiles_archive(tmp_path, step, numbered, metadata, tile_compression)
+    info = validate_output(path, expect)
+    # The report's size stays the file's, not the tile size the walk compares against.
+    assert (info.tiles, info.bytes) == (len(tiles), path.stat().st_size)
+
+
+@TERRAIN_STEPS
+def test_a_bad_terrain_tile_beyond_zoom_31_is_named_by_its_id(tmp_path, step):
+    # Nothing bounds a directory's tile ids, so one past zoom 31 has no z/x/y to name it by.
+    ctx = region_ctx(tmp_path)
+    expect = step.expectation(ctx, step.outputs(ctx)[0])
+    beyond = zxy_to_tile_id(31, 0, 0) + 2**62
+    path = write_pmtiles(
+        tmp_path / "t.pmtiles",
+        tile_type=4,
+        min_zoom=expect.min_zoom,
+        max_zoom=expect.max_zoom,
+        tile_compression=1,
+        tiles=[(0, VP8L), (beyond, b"junk")],
+    )
+    with pytest.raises(ValidationError) as exc:
+        validate_output(path, expect)
+    assert f"terrain tile with id {beyond} has no readable WebP or PNG header" in str(exc.value)
+
+
+@TERRAIN_STEPS
+def test_a_terrain_tile_that_does_not_inflate_fails_validation(tmp_path, step):
+    path, expect = terrain_tiles_archive(tmp_path, step, [((0, 0), VP8L)], tile_compression=2)
+    data = bytearray(path.read_bytes())
+    offset = int.from_bytes(data[56:64], "little")  # tile data offset
+    data[offset : offset + 2] = b"\0\0"  # gzip magic
+    path.write_bytes(bytes(data))
+    with pytest.raises(ValidationError, match="invalid gzip data"):
+        validate_output(path, expect)
+
+
+@TERRAIN_STEPS
+def test_terrain_tiles_are_not_read_while_another_check_fails(tmp_path, step):
+    # The walk needs a declared size MaqsTerrain accepts; the metadata failure is the one to fix.
+    path, expect = terrain_tiles_archive(tmp_path, step, [((0, 0), b"")], {"tile_size": 1024})
+    with pytest.raises(ValidationError) as exc:
+        validate_output(path, expect)
+    assert "metadata tile_size 1024" in str(exc.value) and "terrain tile" not in str(exc.value)
 
 
 def test_the_committed_terrain_fixture_passes_the_terrain_checks(tmp_path):

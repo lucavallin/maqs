@@ -10,6 +10,7 @@ from maqs.pmtiles_reader import (
     PMTilesArchive,
     find_entry,
     read_directory,
+    tile_id_to_zxy,
     zxy_to_tile_id,
 )
 from tests.helpers import _varint, write_pmtiles
@@ -433,3 +434,118 @@ def test_an_error_from_a_corrupt_section_names_the_archive(tmp_path, build, read
     with pytest.raises(PMTilesError, match=message) as exc:
         read(path)
     assert str(exc.value).startswith(f"{path}: ")
+
+
+@pytest.mark.parametrize(
+    "zxy, tile_id",
+    [
+        ((0, 0, 0), 0),
+        ((1, 0, 0), 1),
+        ((1, 0, 1), 2),
+        ((1, 1, 1), 3),
+        ((1, 1, 0), 4),
+        ((2, 0, 0), 5),
+    ],
+)
+def test_tile_id_to_zxy_follows_the_spec_order(zxy, tile_id):
+    assert tile_id_to_zxy(tile_id) == zxy
+
+
+def test_tile_id_to_zxy_inverts_zxy_to_tile_id():
+    # Every tile up to zoom 5, and the corners and a middle tile of zooms 12, 13 and 31.
+    tiles = [(z, x, y) for z in range(6) for x in range(1 << z) for y in range(1 << z)]
+    tiles += [
+        (z, x, y)
+        for z in (12, 13, 31)
+        for x, y in ((0, 0), ((1 << z) - 1, 0), (0, (1 << z) - 1), ((1 << z) - 1, (1 << z) - 1))
+    ]
+    tiles += [(12, 2187, 1455), (13, 4375, 2911)]
+    assert [tile_id_to_zxy(zxy_to_tile_id(*zxy)) for zxy in tiles] == tiles
+
+
+@pytest.mark.parametrize(
+    ("tile_id", "message"),
+    [(-1, "is negative"), (zxy_to_tile_id(31, 0, 0) + (1 << 62), "beyond zoom 31")],
+)
+def test_tile_id_to_zxy_rejects_an_id_outside_zooms_0_to_31(tile_id, message):
+    with pytest.raises(ValueError, match=message):
+        tile_id_to_zxy(tile_id)
+
+
+def test_tile_heads_reads_the_start_of_each_tile_in_tile_id_order(tmp_path):
+    tiles = [((12, 5, 6), b"second-tile"), ((3, 1, 2), b"first-tile"), ((12, 9, 9), b"third")]
+    archive = PMTilesArchive(_write_archive_with_leaves(tmp_path, tiles))
+    assert list(archive.tile_heads(5)) == [
+        (zxy_to_tile_id(3, 1, 2), b"first"),
+        (zxy_to_tile_id(12, 5, 6), b"secon"),
+        (zxy_to_tile_id(12, 9, 9), b"third"),
+    ]
+
+
+def test_tile_heads_reads_a_run_of_tiles_once_under_its_first_id(tmp_path):
+    archive = PMTilesArchive(_write_leaf_archive(tmp_path, leaf_run_length=3))
+    assert list(archive.tile_heads(30)) == [(zxy_to_tile_id(12, 5, 6), b"leaf-tile")]
+
+
+def test_tile_heads_reads_the_tiles_of_the_root_directory(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", tile_compression=1, tile=b"RIFF....WEBP", tile_id=4)
+    assert list(PMTilesArchive(p).tile_heads(30)) == [(4, b"RIFF....WEBP")]
+
+
+def test_tile_heads_inflates_only_the_start_of_a_gzip_tile(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", tile=b"\x89PNG" + b"x" * 10_000)
+    assert list(PMTilesArchive(p).tile_heads(6)) == [(0, b"\x89PNGxx")]
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (
+            lambda tmp_path: _write_leaf_archive(tmp_path, root_leaf_length=10_000),
+            "leaf directory beyond the leaf section",
+        ),
+        (
+            lambda tmp_path: _write_leaf_archive(tmp_path, leaf_run_length=0),
+            "nested leaf directories are not supported",
+        ),
+    ],
+    ids=["leaf beyond its section", "nested leaf"],
+)
+def test_tile_heads_rejects_a_bad_leaf_directory(tmp_path, make, message):
+    with pytest.raises(PMTilesError, match=message):
+        list(PMTilesArchive(make(tmp_path)).tile_heads(30))
+
+
+def _patch(path, offset: int, data: bytes) -> None:
+    raw = bytearray(path.read_bytes())
+    raw[offset : offset + len(data)] = data
+    path.write_bytes(bytes(raw))
+
+
+def test_tile_heads_rejects_a_tile_beyond_the_tile_data_section(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", tile_compression=1, tile=b"x" * 100)
+    _patch(p, 64, (10).to_bytes(8, "little"))  # tile data length
+    with pytest.raises(PMTilesError, match="tile entry beyond the tile data section"):
+        list(PMTilesArchive(p).tile_heads(30))
+
+
+def test_tile_heads_rejects_a_tile_over_the_size_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(pmtiles_reader, "MAX_TILE_BYTES", 99)
+    p = write_pmtiles(tmp_path / "a.pmtiles", tile_compression=1, tile=b"x" * 100)
+    with pytest.raises(PMTilesError, match="tile of 100 bytes exceeds 99"):
+        list(PMTilesArchive(p).tile_heads(30))
+
+
+def test_tile_heads_rejects_a_gzip_tile_that_does_not_inflate(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", tile=b"x" * 100)
+    header = PMTilesArchive(p).header
+    _patch(p, header.tile_data_offset, b"\0\0")  # gzip magic
+    with pytest.raises(PMTilesError, match="invalid gzip data"):
+        list(PMTilesArchive(p).tile_heads(30))
+
+
+def test_tile_heads_rejects_an_unsupported_tile_compression(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles")
+    _patch(p, 98, bytes([3]))  # tile compression -> brotli
+    with pytest.raises(PMTilesError, match="unsupported tile compression brotli"):
+        list(PMTilesArchive(p).tile_heads(30))

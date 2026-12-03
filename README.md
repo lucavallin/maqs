@@ -696,7 +696,8 @@ pipeline/
 │   ├── sqlite_out.py              # the three SQLite schemas and the one way they are written
 │   ├── overlay.py                 # tippecanoe: GeoJSONSeq in, MVT PMTiles out
 │   ├── pmtiles_header.py · pmtiles_reader.py # the archive header and metadata, read to validate outputs;
-│   │                              #   tile lookup for the terrain sampler and its golden file
+│   │                              #   tile lookup for the terrain sampler and its golden file;
+│   │                              #   the walk over every terrain tile's header for validation
 │   ├── validate.py                # checks every output before it is reported or released
 │   ├── report.py                  # build-report.json
 │   ├── manifest.py                # assembles manifest.json from the reports

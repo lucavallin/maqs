@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from maqs.cache import file_hexdigest
 from maqs.config import RowRange
 from maqs.pmtiles_header import Header, PMTilesError, read_header, read_metadata
+from maqs.pmtiles_reader import PMTilesArchive, tile_id_to_zxy
 from maqs.sqlite_out import SCHEMA_VERSION, open_readonly, table_names
 
 log = logging.getLogger(__name__)
@@ -20,6 +22,11 @@ TEST_REGION_WARN = 5_000_000
 ALLOWED_COMPRESSION = {"none", "gzip"}
 TERRARIUM_SCHEMA = "dem/terrarium"
 TERRAIN_TILE_SIZES = (256, 512)
+# What MaqsTerrain assumes when the metadata has no tile_size.
+DEFAULT_TERRAIN_TILE_SIZE = 512
+# The bytes the longest image header read below needs: a VP8 or VP8X chunk ends its size at 30.
+IMAGE_HEADER_BYTES = 30
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class ValidationError(ValueError):
@@ -31,7 +38,8 @@ class Expectation:
     """What a PMTiles output must be: this zoom range, one of these tile types, under `size_cap`.
 
     Every archive must also be clustered, address at least one tile and use gzip or no compression.
-    A `terrarium` archive must also have metadata MaqsTerrain opens.
+    A `terrarium` archive must also have metadata MaqsTerrain opens, and tiles of the size it
+    declares.
     """
 
     min_zoom: int
@@ -109,6 +117,10 @@ def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
             failures.append(str(exc))
     if expect.terrarium:
         failures += _terrarium_failures(metadata)
+        # Only an archive that passed every other check is walked: the walk needs readable
+        # directories, and a declared tile_size MaqsTerrain accepts to compare against.
+        if not failures:
+            failures += _terrain_tile_failures(path, metadata)
     if failures:
         raise ValidationError(f"{path.name}: " + "; ".join(failures))
     return OutputInfo(
@@ -171,6 +183,84 @@ def _terrarium_failures(metadata: dict) -> list[str]:
             "write 256 or 512, or none for 512"
         )
     return failures
+
+
+def _terrain_tile_failures(path: Path, metadata: dict) -> list[str]:
+    """The first tile, in tile id order, whose image header is unreadable or gives another size
+    than the square MaqsTerrain expects: the metadata's tile_size, or 512 px without one.
+    MaqsTerrain refuses to decode either.
+
+    Only each tile's header is read, never its pixels, so a region's thousands of tiles take a
+    fraction of a second. A VP8X header gives the canvas size, and the frame inside it is not
+    read.
+    """
+    if "tile_size" in metadata:
+        tile_size = int(metadata["tile_size"])
+        why = "as the metadata's tile_size says"
+    else:
+        tile_size = DEFAULT_TERRAIN_TILE_SIZE
+        why = "as MaqsTerrain assumes when the metadata has no tile_size"
+    try:
+        for tile_id, head in PMTilesArchive(path).tile_heads(IMAGE_HEADER_BYTES):
+            size = _image_size(head)
+            if size == (tile_size, tile_size):
+                continue
+            if size is None:
+                return [
+                    f"terrain tile {_tile_name(tile_id)} has no readable WebP or PNG header, so "
+                    "MaqsTerrain cannot decode it: rebuild the archive from a good source"
+                ]
+            return [
+                f"terrain tile {_tile_name(tile_id)} is {size[0]}x{size[1]} px, not {tile_size} px "
+                f"square {why}, so MaqsTerrain refuses it: write every tile {tile_size} px "
+                "square, or declare the size all of them have (256 or 512)"
+            ]
+    except PMTilesError as exc:
+        return [str(exc)]
+    return []
+
+
+def _tile_name(tile_id: int) -> str:
+    """The tile's z/x/y, or its id when it lies beyond zoom 31, where no tile can be."""
+    try:
+        z, x, y = tile_id_to_zxy(tile_id)
+    except ValueError:
+        return f"with id {tile_id}"
+    return f"{z}/{x}/{y}"
+
+
+def _image_size(head: bytes) -> tuple[int, int] | None:
+    """Width and height from the start of a WebP (a VP8, VP8L or VP8X chunk first) or PNG (its
+    IHDR chunk), or None when the bytes are neither or end too soon."""
+    if head.startswith(PNG_SIGNATURE):
+        if len(head) < 24 or head[12:16] != b"IHDR":
+            return None
+        width, height = struct.unpack_from(">II", head, 16)
+        return width, height
+    if len(head) < 16 or head[:4] != b"RIFF" or head[8:12] != b"WEBP":
+        return None
+    chunk = head[12:16]
+    if chunk == b"VP8 ":
+        # A key frame's start code, then 14-bit width and height, each with 2 bits of scale.
+        if len(head) < 30 or head[23:26] != b"\x9d\x01\x2a":
+            return None
+        width, height = struct.unpack_from("<HH", head, 26)
+        return width & 0x3FFF, height & 0x3FFF
+    if chunk == b"VP8L":
+        # The signature byte, then width - 1 and height - 1 in 14 bits each, and a 3-bit version
+        # that must be 0.
+        if len(head) < 25 or head[20] != 0x2F:
+            return None
+        bits = int.from_bytes(head[21:25], "little")
+        if bits >> 29:
+            return None
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8X":
+        # Flags and reserved bytes, then the canvas width - 1 and height - 1 in 24 bits each.
+        if len(head) < 30:
+            return None
+        return int.from_bytes(head[24:27], "little") + 1, int.from_bytes(head[27:30], "little") + 1
+    return None
 
 
 def _validate_sqlite(path: Path, expect: SqliteExpectation) -> OutputInfo:
@@ -262,10 +352,10 @@ def validate_output(path: Path, expect: Expectation | SqliteExpectation) -> Outp
 
     A PMTiles file needs a size under the cap, a readable header and metadata, the expected zooms
     and tile type, gzip or no compression, clustered tiles and at least one tile, and for terrain
-    metadata MaqsTerrain opens. A SQLite file needs a size under the cap, a passing
-    `integrity_check`, the expected tables, one metadata row with this layer, region and schema
-    version, and row counts in range; a table left empty, where its range allows that, only logs a
-    warning.
+    metadata MaqsTerrain opens and tiles of the size it declares. A SQLite file needs a size under
+    the cap, a passing `integrity_check`, the expected tables, one metadata row with this layer,
+    region and schema version, and row counts in range; a table left empty, where its range allows
+    that, only logs a warning.
     """
     if isinstance(expect, SqliteExpectation):
         return _validate_sqlite(path, expect)
