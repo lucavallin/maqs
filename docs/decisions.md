@@ -1229,6 +1229,8 @@ The plans for the rows that are not "keep ours" are in other records:
 
 **Consequences.** The exact versions stay in the lockfiles and pins. A major version bump of a dependency listed here adds a dated line to this ADR in the same commit, and a new dependency gets its own ADR. ADR 0010's Pillow line is corrected by its 2026-12-03 amendment.
 
+**2026-12-03:** hatchling is removed; the build backend is uv's own `uv_build` (ADR 0024 change 4).
+
 ---
 
 ## 0024 — Pipeline infrastructure: what stays ours, and six proposed changes
@@ -1262,6 +1264,8 @@ The plans for the rows that are not "keep ours" are in other records:
 **Implemented (2026-12-03): change 2, option B,** together with ADR 0031. No pattern under `config/schemas/` has a bare `.` (`test_no_schema_pattern_has_a_bare_dot` in `pipeline/tests/test_schemas.py`), and the `tiles` pattern spells `[^\n\r\u2028\u2029]` where it had `.`, so a CR, LF, U+2028 or U+2029 before `{y}` fails in Python as in ECMA-262. No dependency was added.
 
 **2026-12-03:** change 3 is implemented: `load_config` checks `config/schemas/regions.schema.json` once the file is a mapping of `schema_version` 1; the id rule stays in `config.py` (ADR 0030).
+
+**2026-12-03:** change 4 is implemented (1184fd4): `pyproject.toml` builds `maqs` with `uv_build>=0.11.3,<0.12`, the backend the pinned uv carries, and hatchling is gone; `test_the_build_backend_is_the_one_the_pinned_uv_carries` keeps the range and the uv pin together. The owner applied the `pyproject.toml` edit, as the edit guard asks for a build requirement.
 
 ---
 
