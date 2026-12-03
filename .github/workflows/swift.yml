@@ -213,18 +213,23 @@ jobs:
             tail -50 xcodebuild.log
           fi
           exit "$status"
-      - name: Build the demo app
+      - name: Build and test the demo app
         shell: bash
         run: |
-          # The demo is the package's only consumer in this repository; building it keeps it from rotting.
+          # The demo is the package's only consumer in this repository; building it keeps it from rotting, and its
+          # unit tests (MaqsDemoTests: the sight line's maths) run on the simulator the package tests booted.
           set +e
           xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > demo.log 2>&1
+            -destination 'platform=iOS Simulator,name=iPhone 17' -collect-test-diagnostics never \
+            CODE_SIGNING_ALLOWED=NO test > demo.log 2>&1
           status=$?
           set -e
-          grep -E '": error:|\*\* BUILD (SUCCEEDED|FAILED) \*\*' demo.log || true
-          if grep -q '": error:' demo.log || [ "$status" -ne 0 ]; then
-            echo "the demo app did not build (xcodebuild exited with status $status)" >&2
+          grep -E '": error:|recorded an issue|Test run with|\*\* TEST (SUCCEEDED|FAILED) \*\*' demo.log || true
+          if grep -q '": error:' demo.log || grep -qE 'Test run with .* failed|\*\* TEST FAILED \*\*' demo.log \
+            || [ "$status" -ne 0 ]; then
+            echo "the demo app did not build or its tests failed (xcodebuild exited with status $status)" >&2
             tail -50 demo.log
             exit 1
           fi
+          grep -q 'Test run with [1-9][0-9]* tests.* passed' demo.log \
+            || { echo 'no passing "Test run with N tests" line in demo.log' >&2; exit 1; }

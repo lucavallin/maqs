@@ -100,47 +100,40 @@ nonisolated struct SightLine {
         self.origin = origin
         self.sights = sights
         self.missing = missing
-        let answers = Self.seen(profile)
+        let observerGround: Double? = if case .elevation(let metres)? = profile.points.first?.ground { metres } else { nil }
+        let answers = Self.seen(observerGround: observerGround,
+                                points: profile.points.map { ($0.distance, $0.apparentElevation) },
+                                margin: VisibilityOptions().margin)
+        let split = Self.stretches(profile.points.map(\.coordinate), seen: answers)
         var samples: [Sample] = []
-        var stretches: [(coordinates: [CLLocationCoordinate2D], seen: Seen)] = []
         for (index, point) in profile.points.enumerated() {
-            let seen = answers[index]
-            if let last = stretches.indices.last, stretches[last].seen == seen {
-                stretches[last].coordinates.append(point.coordinate)
-            } else {
-                // The new stretch starts where the last one ends, so the line has no gap, unless the last one is
-                // unknown: that one is not drawn, and the line breaks across it.
-                let joint = stretches.last.flatMap { $0.seen == .unknown ? nil : $0.coordinates.last }.map { [$0] } ?? []
-                stretches.append((joint + [point.coordinate], seen))
-            }
             if case .elevation(let metres) = point.ground {
-                samples.append(Sample(id: index, distance: point.distance, elevation: metres, seen: seen,
-                                      stretch: stretches.count - 1))
+                samples.append(Sample(id: index, distance: point.distance, elevation: metres, seen: answers[index],
+                                      stretch: split.stretchOf[index]))
             }
         }
         self.samples = samples
-        self.stretches = stretches
+        self.stretches = split.stretches
     }
 
     /// For each profile point, whether the observer's eye sees the ground there: no nearer ground rises above the line
-    /// from the eye to it by more than the margin `MaqsTerrain`'s line of sight uses, so a metre of terrain noise next
-    /// to the eye does not hide the view. The profile's apparent elevations already include the Earth's curvature and
-    /// refraction. As in `MaqsTerrain`'s line of sight, known ground that hides a point wins over missing ground: a
-    /// point with no elevation is unknown, and so is a point beyond missing ground that no known ground hides, because
-    /// the missing ground might. When the observer's own ground is missing, the whole line is unknown.
-    private static func seen(_ profile: ElevationProfile) -> [Seen] {
-        guard case .elevation(let ground)? = profile.points.first?.ground else {
-            return profile.points.map { _ in .unknown }
-        }
+    /// from the eye to it by more than `margin`, the one `MaqsTerrain`'s line of sight uses, so a metre of terrain
+    /// noise next to the eye does not hide the view. `points` are the profile's distances and apparent elevations,
+    /// which already include the Earth's curvature and refraction. As in `MaqsTerrain`'s line of sight, known ground
+    /// that hides a point wins over missing ground: a point with no elevation is unknown, and so is a point beyond
+    /// missing ground that no known ground hides, because the missing ground might. When the observer's own ground is
+    /// missing, the whole line is unknown.
+    static func seen(observerGround: Double?, points: [(distance: Double, apparent: Double?)],
+                     margin: Double) -> [Seen] {
+        guard let ground = observerGround else { return points.map { _ in .unknown } }
         let eye = ground + eyeHeight
-        let margin = VisibilityOptions().margin
         // The steepest slope from the eye that nearer ground, lowered by the margin, reaches.
         var steepest = -Double.infinity
         // Whether some nearer ground is missing.
         var gap = false
-        return profile.points.map { point -> Seen in
+        return points.map { point -> Seen in
             guard point.distance > 0 else { return .inSight }
-            guard let apparent = point.apparentElevation else {
+            guard let apparent = point.apparent else {
                 gap = true
                 return .unknown
             }
@@ -148,6 +141,25 @@ nonisolated struct SightLine {
             if (apparent - eye) / point.distance < steepest { return .outOfSight }
             return gap ? .unknown : .inSight
         }
+    }
+
+    /// Splits the line where the answer changes, and gives each point the index of its stretch. A new stretch starts
+    /// where the last one ends, so the drawn line has no gap, unless the last one is unknown: that one is not drawn,
+    /// and the line breaks across it.
+    static func stretches(_ coordinates: [CLLocationCoordinate2D], seen: [Seen])
+        -> (stretches: [(coordinates: [CLLocationCoordinate2D], seen: Seen)], stretchOf: [Int]) {
+        var stretches: [(coordinates: [CLLocationCoordinate2D], seen: Seen)] = []
+        var stretchOf: [Int] = []
+        for (coordinate, seen) in zip(coordinates, seen) {
+            if let last = stretches.indices.last, stretches[last].seen == seen {
+                stretches[last].coordinates.append(coordinate)
+            } else {
+                let joint = stretches.last.flatMap { $0.seen == .unknown ? nil : $0.coordinates.last }.map { [$0] } ?? []
+                stretches.append((joint + [coordinate], seen))
+            }
+            stretchOf.append(stretches.count - 1)
+        }
+        return (stretches, stretchOf)
     }
 
     /// The reason to name when several elevations are missing: the one most likely to go away first, by waiting or

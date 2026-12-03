@@ -107,6 +107,12 @@ BLOCKED = [
             "new_string": "import Foundation\nlet y = try! g()\n",
         },
     ),
+    (
+        "S17",
+        "Write",
+        "Examples/MaqsDemo/MaqsDemo/Probe.swift",
+        {"content": "@testable import MaqsData\n"},
+    ),
     ("S16", "Write", "Tests/MaqsCoreTests/X.swift", {"content": "import XCTest\n"}),
     ("T01", "Write", "pipeline/src/maqs/x.py", {"content": f"# {TASK}: later\n"}),
     (
@@ -149,6 +155,12 @@ def test_guard_blocks_what_an_edit_introduces(project, check, tool, rel, tool_in
 
 
 ALLOWED = [
+    (
+        "@testable import in the demo's test target",
+        "Write",
+        "Examples/MaqsDemo/MaqsDemoTests/SightLineTests.swift",
+        {"content": "@testable import MaqsDemo\n"},
+    ),
     (
         "MapLibre in the map layer",
         "Write",

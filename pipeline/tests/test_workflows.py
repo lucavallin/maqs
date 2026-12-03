@@ -499,6 +499,19 @@ def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
     assert run.rstrip().endswith('exit "$status"')
 
 
+def test_ios_simulator_job_builds_the_demo_and_runs_its_tests():
+    """The demo is the package's only consumer here: building it keeps it from rotting, and its own
+    unit tests (the sight line's maths) run on the simulator the package tests already booted."""
+    steps = load("swift.yml")["jobs"]["ios-simulator"]["steps"]
+    run = next(s for s in steps if s.get("name") == "Build and test the demo app")["run"]
+    assert "-scheme MaqsDemo" in run
+    assert "-destination 'platform=iOS Simulator,name=iPhone 17'" in run
+    assert "-collect-test-diagnostics never" in run
+    assert "CODE_SIGNING_ALLOWED=NO test > demo.log" in run
+    assert "TEST FAILED" in run
+    assert "grep -q 'Test run with [1-9][0-9]* tests.* passed' demo.log" in run
+
+
 def test_swift_jobs_print_the_toolchain_before_building():
     jobs = load("swift.yml")["jobs"]
     macos = [s.get("run", "") for s in jobs["macos"]["steps"]]

@@ -239,10 +239,11 @@ A custom style needs a vector source named `basemap`, a vector source named `lan
 
 ## Demo app
 
-`Examples/MaqsDemo` is a small SwiftUI app for iOS 18. It uses the four products through the local package and nothing else. Open `Examples/MaqsDemo/MaqsDemo.xcodeproj` in Xcode and run it on a simulator. For a device, pick your own team under Signing, since the project names none, and change the bundle id to one your team can sign. CI only builds it:
+`Examples/MaqsDemo` is a small SwiftUI app for iOS 18. It uses the four products through the local package and nothing else. Open `Examples/MaqsDemo/MaqsDemo.xcodeproj` in Xcode and run it on a simulator. For a device, pick your own team under Signing, since the project names none, and change the bundle id to one your team can sign. CI builds it and runs its unit tests, `MaqsDemoTests`, which check the sight line's maths:
 
 ```sh
 xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO test
 ```
 
 Before a package release, walk through it by hand on a simulator and on a device:
@@ -632,27 +633,29 @@ Tests/
 Examples/MaqsDemo/
 ├── MaqsDemo.xcodeproj/            # the project, the shared MaqsDemo scheme, MapLibre pinned as the root's
 ├── MaqsDemo-Info.plist            # the partial Info.plist (one scene)
-└── MaqsDemo/
-    ├── MaqsDemoApp.swift          # one map screen with a few sheets, through the public API only
-    ├── AppDelegate.swift          # hands the background session's events to Maqs
-    ├── Demo.swift                 # the one Maqs, made on first use by the scene or the delegate, and the
-    │                              #   model, made by the scene alone
-    ├── DemoModel.swift            # one Maqs, one map, the readers over the installed files, the sheet
-    ├── MapScreen.swift            # the map and the app's own chrome
-    ├── DemoSheet.swift            # the sheets
-    ├── RegionsSheet.swift         # the catalog: download, cancel, remove
-    ├── TrailSearchSheet.swift     # trail search; the chosen trail in the accent
-    ├── TrailRecordSheet.swift · PlaceRecordSheet.swift # a tapped trail's or place's record
-    ├── SightLineSheet.swift       # places along a bearing, the sight line, the profile
-    ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
-    ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
-    ├── ProfileChart.swift         # the ground along the line
-    ├── LocationPermission.swift   # the app asks for location; the map never does
-    ├── LocationButton.swift       # the location button: show, follow the position, the heading, stop
-    ├── LengthFormat.swift         # the one format for distances and elevations
-    ├── SheetButton.swift · OptionalRow.swift · TrailSummaryRow.swift
-    ├── PackSummary+DisplayName.swift · PlaceKind+DisplayName.swift
-    └── Logging.swift
+├── MaqsDemo/
+│   ├── MaqsDemoApp.swift          # one map screen with a few sheets, through the public API only
+│   ├── AppDelegate.swift          # hands the background session's events to Maqs
+│   ├── Demo.swift                 # the one Maqs, made on first use by the scene or the delegate, and the
+│   │                              #   model, made by the scene alone
+│   ├── DemoModel.swift            # one Maqs, one map, the readers over the installed files, the sheet
+│   ├── MapScreen.swift            # the map and the app's own chrome
+│   ├── DemoSheet.swift            # the sheets
+│   ├── RegionsSheet.swift         # the catalog: download, cancel, remove
+│   ├── TrailSearchSheet.swift     # trail search; the chosen trail in the accent
+│   ├── TrailRecordSheet.swift · PlaceRecordSheet.swift # a tapped trail's or place's record
+│   ├── SightLineSheet.swift       # places along a bearing, the sight line, the profile
+│   ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
+│   ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
+│   ├── ProfileChart.swift         # the ground along the line
+│   ├── LocationPermission.swift   # the app asks for location; the map never does
+│   ├── LocationButton.swift       # the location button: show, follow the position, the heading, stop
+│   ├── LengthFormat.swift         # the one format for distances and elevations
+│   ├── SheetButton.swift · OptionalRow.swift · TrailSummaryRow.swift
+│   ├── PackSummary+DisplayName.swift · PlaceKind+DisplayName.swift
+│   └── Logging.swift
+└── MaqsDemoTests/
+    └── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
 ```
 
 ### `pipeline/` — the data pipeline
@@ -837,7 +840,8 @@ Outputs go to `dist/<region>/` at the repository root, even when you run from `p
   - a scan of the whole tree finds no module importing another that the
     module graph does not allow, no SQLite import in `MaqsCore`, no `public`
     declaration in `MaqsPMTiles`, no `try!`, `@testable import`, provider URL
-    or `api.github.com` in the package or the demo, no `URLSession.shared` in
+    or `api.github.com` in the package or the demo (whose test target may use
+    `@testable import`), no `URLSession.shared` in
     the package, no `invalidateAmbientCache` or `MLNMapView(frame:)`, no
     XCTest, no Swift file over 1,000 code lines, no warning flag, `unsafeFlags`
     or isolation setting, no language-mode downgrade to Swift 5 and no exact,
@@ -867,7 +871,8 @@ queue, so the Swift workflow runs only when Swift paths change.
   `config/sources.json`):
   - `guards`: the checks above;
   - `macos`: `swift build` and `swift test` with warnings as errors;
-  - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build.
+  - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build
+    and its unit tests.
 - **`pipeline.yml`** (pushes and pull requests touching `pipeline/`, `config/`,
   the workflows or `.github/dependabot.yml`): `unit` (ruff, and pytest with a
   text read, write or subprocess that names no encoding as an error) and

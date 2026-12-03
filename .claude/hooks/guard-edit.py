@@ -149,8 +149,10 @@ def checks(rel: str, text: str, new_file: bool = False) -> list:
     if rel.endswith(".swift") and rel.startswith(SWIFT_ROOTS):
         code = swift_code(text)
         src = rel.startswith("Sources/")
-        client = src or rel.startswith("Examples/")
-        tests = rel.startswith("Tests/")
+        # The demo's unit tests are tests: they reach the app's code through @testable import.
+        demo_tests = rel.startswith("Examples/MaqsDemo/MaqsDemoTests/")
+        client = src or (rel.startswith("Examples/") and not demo_tests)
+        tests = rel.startswith("Tests/") or demo_tests
         add("S01", BLOCK, len(MV.findall(text)),
             "a ViewModel or Combine-era observation; this repository is MV: views over @Observable models "
             "read through @State, @Environment, @Bindable or a plain property (CLAUDE.md, MV architecture)")
@@ -185,7 +187,8 @@ def checks(rel: str, text: str, new_file: bool = False) -> list:
             add("S11", BLOCK, count(r"\"https?://[^\"]*\b(?:versatiles\.org|maplibre\.org|mapterhorn\.com"
                                     r"|geofabrik\.de|openstreetmap\.org)", code),
                 "no provider URL in Swift; it belongs in config/sources.json (CLAUDE.md)")
-            add("S17", BLOCK, count(r"@testable\s+import", code), "@testable import only in Tests/")
+            add("S17", BLOCK, count(r"@testable\s+import", code),
+                "@testable import only in tests (Tests/ and the demo's MaqsDemoTests/)")
         if src:
             add("S12", BLOCK, count(r"\bURLSession\.shared\b", code),
                 "every URLSession sets the identifying User-Agent; never URLSession.shared (provider etiquette)")
