@@ -24,7 +24,7 @@ cover, terrain, trails, places, curvature) and the bundled base packs. The
 latest release is `data-2026-12`, with four regions. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0033).
+behind it (ADRs 0001–0034).
 
 | | |
 |---|---|
@@ -726,7 +726,7 @@ scripts/
 docs/
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
-├── decisions.md                   # ADRs 0001–0033 in one file
+├── decisions.md                   # ADRs 0001–0034 in one file
 └── superpowers/                   # historical: one dated spec and plan per piece of work, as written before it
                                    #   was built: pipeline skeleton, data layers, manifest and config formats,
                                    #   MaqsCore, release workflow, MaqsTerrain, MaqsData, MaqsUI
@@ -985,7 +985,7 @@ is installed.
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
   manifest, `sources.json` and the compatibility rule.
-- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0033 in one file: the
+- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0034 in one file: the
   Phase 0 verification, Mapterhorn terrain, MaqsUI and macOS, VersaTiles as the
   one provider, road curvature, trail sources, the base pack, the consuming apps'
   requirements, regions, geometry encoding, the data-layer formulas, the

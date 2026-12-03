@@ -1112,7 +1112,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 ## 0022 — Build vs adopt review, December 2026
 
-**Date:** 2026-12-03 · **Status:** accepted (the 51 keep verdicts); proposed (the switches, removals and the update of rows 1, 36, 42, 46, 48, 56 and 58, each the owner's decision); rows 38 and 49 are contested and keep the status quo
+**Date:** 2026-12-03 · **Status:** accepted (the 51 keep verdicts); rows 1, 36, 42, 46, 48, 56 and 58 ruled in ADR 0034 (2026-12-03); rows 38 and 49 are contested and keep the status quo
 
 **Context.** The package uses Apple's frameworks and one third-party package, MapLibre (ADRs 0003, 0017), and the pipeline a few Python packages and four CLIs (ADRs 0001, 0010, 0012, 0013). Most of the hand-written general-purpose code had never been compared with an Apple API or a package, and several dependencies had no recorded licence, upkeep or exit cost. Between 2026-11-27 and 2026-12-02 each such subject was weighed in both directions: Apple's frameworks and the Swift and Python standard libraries first, then the packages that do the same job, against the local code. Each verdict then met an argument for the opposite verdict. Package facts (licence, latest release, upkeep, dependencies) were read from PyPI, GitHub, the Swift Package Index and Apple's developer documentation on 2026-12-02 unless a row or an amendment says otherwise; probes ran on macOS 27 with Swift 6.4.2. A package meets the maintenance bar when it had a commit or a release in the 90 days before it was read. A verdict whose opposite argument found a decisive flaw, or on which two reviews disagreed, is contested and keeps the status quo.
 
@@ -1233,7 +1233,7 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ## 0024 — Pipeline infrastructure: what stays ours, and six proposed changes
 
-**Date:** 2026-12-03 · **Status:** accepted (what stays ours); proposed (changes 1–6, each the owner's decision; change 2 is a choice between two options)
+**Date:** 2026-12-03 · **Status:** accepted (what stays ours); changes 1–6 ruled in ADR 0034 (2026-12-03)
 
 **Context.** ADR 0022 weighed the pipeline's own infrastructure (its rows 36–46, 56 and 58) against the Python standard library, the packages the pipeline already uses and other packages. This ADR records the verdicts that keep our code and the plans of the six that would change it. Package facts were read from PyPI, GitHub and the projects' documentation on 2026-12-02; probes ran on that day or, where stated, on 2026-12-03.
 
@@ -1321,9 +1321,9 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ---
 
-## 0028 — File protection for cached documents, resume data and downloads (proposed)
+## 0028 — File protection for cached documents, resume data and downloads
 
-**Date:** 2026-12-03 · **Status:** proposed (changes a storage attribute of files on users' devices; the owner's go-ahead first)
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet
 
 **Context.** ADR 0016 gives Protected Until First User Authentication to `pack.json` and to installed files (`PackStore.write`, `PackStore.moveIntoPlace`), because an app may raise its default data-protection class to Complete, and a file under Complete cannot be read while the phone is locked. The other files `MaqsCore` writes get no class of their own: the cached `manifest.json` and `sources.json` and their `.meta.json` files (`CachedDocument.write` and `touch`, `.atomic` only), the resume data (`DownloadSession`, `.atomic` only), and a finished download, which is moved into `downloads/` with no class. `PackStore.init` creates its folders with no class. The installer reads a finished download or a leftover with `try? FileHash.sha256` (`Installer.verify`, `Installer.reuseLeftover`), so a read error looks like a wrong checksum and the file is deleted. Under an app whose default class is Complete, a background relaunch while the phone is locked then fails three ways: `Maqs.init` cannot read the cached manifest, so the `install` an app repeats after a relaunch throws `noCatalog`; resume data cannot be written, so a transfer starts again from zero; and a finished download cannot be read, counts as a mismatch, and is deleted and downloaded again, up to 1.9 GiB.
 
@@ -1343,9 +1343,9 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ---
 
-## 0029 — Versioned on-disk records (proposed)
+## 0029 — Versioned on-disk records
 
-**Date:** 2026-12-03 · **Status:** proposed (changes the format of files on users' devices; to decide before the first package tag, v0.1.0)
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet; lands before the first package tag, v0.1.0
 
 **Context.** `pack.json` (`PackRecord`, `RecordFile`) and the `.meta.json` files of the cached documents (`CachedDocument.Meta`) use the `Codable` conformance Swift synthesizes, with no version field, and so does `PackID` inside `pack.json`. `pack.json` therefore stores a pack id as `{"region":{"_0":"veneto"}}`, which `StorageTests.goldenRecord` pins and which ADR 0014 left to decide before v0.1.0. The `.meta.json` files store `fetchedAt` as seconds since 2001, the default of a plain `JSONEncoder`, while `pack.json` uses ISO 8601 dates (`PackStore.makeEncoder`), the repository's convention for timestamps. A change to the shape of `pack.json` makes every installed one unreadable (`corruptRecord`). The launch sweep keeps such a pack's files, but `makePlan` treats an unreadable record as nothing installed, so the next install or update of that pack downloads every file again while the old ones stay on disk. An unreadable `.meta.json` loses the cached document, and an offline launch then has no catalog.
 
@@ -1360,9 +1360,9 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ---
 
-## 0030 — Region and base-pack ids of at most 64 characters, in the producer and the schema (proposed)
+## 0030 — Region and base-pack ids of at most 64 characters, in the producer and the schema
 
-**Date:** 2026-12-03 · **Status:** proposed (changes the published manifest schema; the owner's go-ahead first)
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet
 
 **Context.** `PackID.isValidID` (`Sources/MaqsCore/Public/PackID.swift`) refuses an id longer than 64 characters, and `Manifest.decode` checks every region and base-pack id with it, so one long id makes every client reject the whole manifest and keep its cached one, and an app installed after that release finds no catalog at all. The producer checks only the pattern: `ID_RE` in `pipeline/src/maqs/config.py` and `$defs/id` in `config/schemas/manifest.schema.json`. The longest id today is `friuli-venezia-giulia`, 21 characters.
 
@@ -1374,9 +1374,9 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ---
 
-## 0031 — The `sources.json` schema as strict as the client (proposed)
+## 0031 — The `sources.json` schema as strict as the client
 
-**Date:** 2026-12-03 · **Status:** proposed (changes the schema of a production file; a reviewed change)
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet; a reviewed change, because `config/sources.json` is a production file
 
 **Context.** `config/sources.json` on `main` is read by every shipped app. CI checks it against `config/schemas/sources.schema.json`, whose only URL checks are `^https://.*\{z\}.*\{x\}.*\{y\}` for `tiles` and `^https://` for `tilejson`. The client (`SourcesDocument`) is stricter: after putting `0` in place of `{z}`, `{x}` and `{y}`, it requires an https URL with a host and no user name or password. Checked on 2026-12-03 with `maqs.schemas.validate` and a copy of the client's check: a template with credentials (`https://u:p@…`), with an empty host (`https:///{z}/…`) or with `{s}` in the host passes the schema and fails the client, and `{z}` in the host passes both. A `sources.json` that CI accepts can therefore be refused by every shipped app, which keeps its last good copy (`SourcesClient`), so an urgent change of provider would not reach them.
 
@@ -1388,9 +1388,9 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ---
 
-## 0032 — Indexes for the stable-key lookups (proposed)
+## 0032 — Indexes for the stable-key lookups (rejected)
 
-**Date:** 2026-12-03 · **Status:** proposed (adds to the published SQLite layers; the owner's go-ahead first)
+**Date:** 2026-12-03 · **Status:** rejected 2026-12-03 (ADR 0034)
 
 **Context.** Three lookups by stable key filter on columns that have no index (`SCHEMAS` in `pipeline/src/maqs/sqlite_out.py`): `Roads.segment(_:)` on `segments.osm_way_id` (through `SegmentRows.lookUp`), `Places.place(_:)` on `places(osm_type, osm_id)` and `Trails.trail(_:)` on `trails(source, source_id)`. Each scans its table: `EXPLAIN QUERY PLAN` shows `SCAN s`, `SCAN p` and `SCAN t`. ADR 0016 measured the way-id scan on Veneto at 2.21 ms median and 4.92 ms p90 (macOS, debug build, so not a budget). The lookups are off the hot paths: map taps and the demo use the row-id lookups `trail(region:featureID:)` and `place(region:featureID:)` on the INTEGER PRIMARY KEY, and `cornersAhead` finds its start segment through the R\*Tree.
 
@@ -1418,9 +1418,9 @@ and the same lines in the schema blocks of `docs/data-format.md`, with a "Since 
 
 ---
 
-## 0033 — The demo installs its requested packs again after a relaunch (proposed)
+## 0033 — The demo installs its requested packs again after a relaunch
 
-**Date:** 2026-12-03 · **Status:** proposed (adds on-disk state to the demo app; the owner's go-ahead first)
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet
 
 **Context.** The package does not remember which packs the user asked for, so after a relaunch an app calls `install(_:)` again for every pack it requested that is not installed yet (the DocC of `Maqs` and of `install(_:)` in `Sources/MaqsCore/Maqs.swift`, ADR 0014, the README). The demo does not: `DemoModel.start()` reloads the files and refreshes the online sources and the catalog, but never calls `install`, and its `AppDelegate` only hands the background session's events to `Maqs`. `Maqs.init` builds `state.packs` from installed records only, so after a relaunch a background download that is still running, or that finished while the app was not running, shows "Not downloaded" in `RegionsSheet`, and the release walk never exercises the path the package documents. No bytes are lost: the next tap joins the transfer, or reuses the finished file after its size and hash check (`InstallerTests.corruptLeftover`, `validLeftover`).
 
@@ -1441,3 +1441,37 @@ and the same lines in the schema blocks of `docs/data-format.md`, with a "Since 
 **Migration.** None: a missing key is an empty list, and a build without the change ignores the key.
 
 **Rollback.** Revert. A stale key is harmless, and `removeObject(forKey:)` removes it.
+
+---
+
+## 0034 — Rulings on the records proposed in December 2026
+
+**Date:** 2026-12-03 · **Status:** accepted
+
+**Context.** The December 2026 review left six records proposed (0028–0033) and seven build-vs-adopt switches open (ADR 0022 rows 1, 36, 42, 46, 48, 56 and 58, which ADR 0024 details for the pipeline), each waiting for the owner. The owner delegated the rulings; they are recorded here with the reason for each, so a later change can see what would reverse one.
+
+**Decision.**
+
+| Record | Ruling | Why |
+|---|---|---|
+| 0028 File protection for cached documents, resume data and downloads | accepted | Under an app whose default class is Complete, a background relaunch on a locked phone fails three ways today; the fix changes no format. Security-critical path: tests first. |
+| 0029 Versioned on-disk records | accepted, before v0.1.0 | No shipped client has written these files yet, so it is cheap now and expensive after the first tag. |
+| 0030 Ids of at most 64 characters | accepted | The producer and the schema refuse what the client already refuses; every published id has at most 21 characters. |
+| 0031 `sources.json` schema as strict as the client | accepted, with ADR 0024's change 2 option B in the same change | The current file must still validate, which is checked first; shipped clients already refuse what the schema would. |
+| 0032 Indexes for the stable-key lookups | rejected | The three lookups are off the hot paths (map taps use the integer primary key), the way-id scan measured 2.21 ms median on Veneto, and the indexes would add about 4 MB to Triveneto and a change to the published layers. Reopen when a hot path calls one of them. |
+| 0033 The demo installs its requested packs again after a relaunch | accepted | The demo is the reference consumer, and the package documents this as the app's job; the release walk then exercises it. Since 25c4cd3 the demo has a unit-test target, so the parsing of the stored ids gets a test as well as the walk step. |
+
+| ADR 0022 row | Ruling | Why |
+|---|---|---|
+| 1 System zlib for gzip | rejected | The brief chose gzip through Compression; `Gzip.swift` is bounded, tested against every reader rejection, and its trailer check halved the inflate time (G4-07). Reopen if a defect is found in the parser. |
+| 36 `hashlib.file_digest` (ADR 0024 change 1) | accepted | Standard library, the same digests and speed (probed), one helper for two loops. |
+| 42 A schema for `regions.yaml` (change 3) | accepted | Uses the jsonschema the pipeline already has, and a misspelled key stops being ignored silently. |
+| 46 uv's `uv_build` backend (change 4) | accepted | uv is now pinned (ae0bd94), which was its precondition; it ends the unhashed backend fetch in the release job. |
+| 48 MapLibre 7.x | accepted, before v0.1.0 | 6.x has stopped, and the first tag should not start on it. Its own change, following CONTRIBUTING's *Updating MapLibre*, with the simulator suites and the device walk; it amends the brief's `< 7.0.0`. |
+| 56 osmium's own `--polygon` input (change 5) | accepted, on evidence | Only if one live run of the four real clips gives the same objects as the `.poly` writer; otherwise the writer stays. |
+| 58 No go-pmtiles (change 6) | accepted, on evidence | Only if one live run on ADR 0009's scratch bbox gives what ADR 0009 recorded; otherwise the tool stays. |
+
+Rows 38 and 49 stay contested with the status quo, as ADR 0022 records.
+
+**Consequences.** Each accepted ruling lands as its own reviewed change with its tests first; until then the record's status says "not implemented yet". 0029 and the MapLibre update come before the first package tag. 0031 changes the schema of a production file and 0030 the published manifest schema, so both go through review; the rulings 56 and 58 need one live run each, at the providers' pace, not more.
+
