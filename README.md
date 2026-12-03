@@ -1045,6 +1045,12 @@ routing and map-matching, app-specific styles, third-party Swift dependencies
 beyond MapLibre, map rendering on macOS, and a second map provider or terrain
 source.
 
+Tried and dropped (ADR 0024): building `terrain-hd` with versatiles instead of
+the `pmtiles` CLI (its archive carries metadata `MaqsTerrain` refuses, so
+`pmtiles` stays), and osmium's own `--polygon` input for the admin clips (it
+cuts holes where a clip relation holds closed municipal ways, so the `.poly`
+writer stays).
+
 ## Licences
 
 Code: Apache-2.0 ([`LICENSE`](LICENSE)). Data: OpenStreetMap under the ODbL,
