@@ -171,7 +171,10 @@ def test_prepare_falls_back_to_the_newest_full_extract_cache_when_geofabrik_is_u
     assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert step["env"]["GH_REPO"] == "${{ github.repository }}"
     run = step["run"]
-    assert "gh cache list --key geofabrik- --sort created_at --order desc" in run
+    # Only main's caches: a cache a pull request saved can be restored by that pull request alone.
+    assert (
+        "gh cache list --key geofabrik- --ref refs/heads/main --sort created_at --order desc" in run
+    )
     assert "grep -E '^geofabrik-[0-9a-f]{32}$'" in run
     assert 'echo "fallback=true" >> "$GITHUB_OUTPUT"' in run
     assert 'echo "fallback=false" >> "$GITHUB_OUTPUT"' in run
