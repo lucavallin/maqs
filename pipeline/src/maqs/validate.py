@@ -18,6 +18,8 @@ SIZE_CAP = int(1.9 * 2**30)
 BASE_PACK_CAP = 15_000_000
 TEST_REGION_WARN = 5_000_000
 ALLOWED_COMPRESSION = {"none", "gzip"}
+TERRARIUM_SCHEMA = "dem/terrarium"
+TERRAIN_TILE_SIZES = (256, 512)
 
 
 class ValidationError(ValueError):
@@ -29,6 +31,7 @@ class Expectation:
     """What a PMTiles output must be: this zoom range, one of these tile types, under `size_cap`.
 
     Every archive must also be clustered, address at least one tile and use gzip or no compression.
+    A `terrarium` archive must also have metadata MaqsTerrain opens.
     """
 
     min_zoom: int
@@ -37,6 +40,7 @@ class Expectation:
     size_cap: int = SIZE_CAP
     # The archive the output was cut from, copied into the report as provenance.
     source: str | None = None
+    terrarium: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +107,8 @@ def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
             metadata = read_metadata(path, header)
         except PMTilesError as exc:
             failures.append(str(exc))
+    if expect.terrarium:
+        failures += _terrarium_failures(metadata)
     if failures:
         raise ValidationError(f"{path.name}: " + "; ".join(failures))
     return OutputInfo(
@@ -142,6 +148,28 @@ def _header_failures(header: Header, expect: Expectation) -> list[str]:
         failures.append("zero tiles")
     if not header.clustered:
         failures.append("not clustered")
+    return failures
+
+
+def _terrarium_failures(metadata: dict) -> list[str]:
+    """What `LocalTileProvider` in MaqsTerrain refuses in an archive's metadata.
+
+    It reads `tile_schema` only when it is a string, and refuses any `tile_size` entry that is not
+    a whole number 256 or 512 (512.0 is one; a string, a boolean or null is not); without the entry
+    it assumes 512.
+    """
+    failures: list[str] = []
+    schema = metadata.get("tile_schema")
+    if isinstance(schema, str) and schema != TERRARIUM_SCHEMA:
+        failures.append(
+            f"metadata tile_schema {schema!r}, which MaqsTerrain refuses: "
+            f"write {TERRARIUM_SCHEMA!r} or none"
+        )
+    if "tile_size" in metadata and metadata["tile_size"] not in TERRAIN_TILE_SIZES:
+        failures.append(
+            f"metadata tile_size {metadata['tile_size']!r}, which MaqsTerrain refuses: "
+            "write 256 or 512, or none for 512"
+        )
     return failures
 
 
@@ -233,10 +261,11 @@ def validate_output(path: Path, expect: Expectation | SqliteExpectation) -> Outp
     """Check one output against its expectation; returns its report entry or raises ValidationError.
 
     A PMTiles file needs a size under the cap, a readable header and metadata, the expected zooms
-    and tile type, gzip or no compression, clustered tiles and at least one tile. A SQLite file
-    needs a size under the cap, a passing `integrity_check`, the expected tables, one metadata row
-    with this layer, region and schema version, and row counts in range; a table left empty,
-    where its range allows that, only logs a warning.
+    and tile type, gzip or no compression, clustered tiles and at least one tile, and for terrain
+    metadata MaqsTerrain opens. A SQLite file needs a size under the cap, a passing
+    `integrity_check`, the expected tables, one metadata row with this layer, region and schema
+    version, and row counts in range; a table left empty, where its range allows that, only logs a
+    warning.
     """
     if isinstance(expect, SqliteExpectation):
         return _validate_sqlite(path, expect)

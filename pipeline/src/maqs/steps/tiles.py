@@ -38,8 +38,9 @@ class _VersatilesStep:
     """`versatiles convert` of one VersaTiles container over the region's box and border.
 
     The subclasses are data: the container, the zooms and tile types the output must have, whether
-    the zooms are capped (`--max-zoom`, for a container that goes deeper than the layer) and whether
-    the tiles are recompressed to gzip. A base pack replaces the box and the file name.
+    the zooms are capped (`--max-zoom`, for a container that goes deeper than the layer), whether
+    the tiles are recompressed to gzip and whether the metadata must be terrarium's. A base pack
+    replaces the box and the file name.
     """
 
     name: str
@@ -49,6 +50,7 @@ class _VersatilesStep:
     tile_types: frozenset[str] = frozenset({"mvt"})
     cap_zoom = False
     recompress = True
+    terrarium = False
     size_cap = SIZE_CAP
 
     def _file_label(self, ctx: BuildContext) -> str:
@@ -73,7 +75,14 @@ class _VersatilesStep:
         ]
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
-        return Expectation(0, self.max_zoom, self.tile_types, self.size_cap, source=self.source)
+        return Expectation(
+            0,
+            self.max_zoom,
+            self.tile_types,
+            self.size_cap,
+            source=self.source,
+            terrarium=self.terrarium,
+        )
 
     def build(self, ctx: BuildContext) -> StepOutcome:
         argv = self.argv(ctx)
@@ -107,6 +116,7 @@ class TerrainStep(_VersatilesStep):
     tile_types = frozenset({"webp", "png"})
     cap_zoom = True
     recompress = False
+    terrarium = True
 
 
 class BasePackStep(_VersatilesStep):

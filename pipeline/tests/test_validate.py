@@ -1,13 +1,22 @@
 import hashlib
+import re
+from pathlib import Path
 
 import pytest
 
 from maqs import validate
+from maqs.steps.terrain_hd import TerrainHDStep
+from maqs.steps.tiles import BasemapStep, TerrainStep
 from maqs.validate import Expectation, ValidationError, sha256, validate_output
 from tests.helpers import write_pmtiles
+from tests.step_fixtures import region_ctx
 
 BASEMAP = Expectation(min_zoom=0, max_zoom=14, tile_types=frozenset({"mvt"}), source="https://x")
 TERRAIN = Expectation(min_zoom=0, max_zoom=12, tile_types=frozenset({"webp", "png"}))
+FIXTURES = Path(__file__).resolve().parents[2] / "Tests" / "MaqsTestSupport" / "Fixtures" / "test"
+TERRAIN_STEPS = pytest.mark.parametrize(
+    "step", [TerrainStep(), TerrainHDStep()], ids=["terrain", "terrain-hd"]
+)
 
 
 def test_sha256_matches_hashlib(tmp_path):
@@ -165,3 +174,91 @@ def test_a_failed_check_is_a_value_error(tmp_path):
 def test_constants():
     # SIZE_CAP is tied to the manifest schema's bytes maximum in test_schemas.py.
     assert validate.BASE_PACK_CAP == 15_000_000
+
+
+def terrain_archive(tmp_path, step, metadata) -> tuple[Path, Expectation]:
+    """A one-tile WebP archive in the zoom range `step` expects of the `test` region, and that
+    expectation."""
+    ctx = region_ctx(tmp_path)
+    expect = step.expectation(ctx, step.outputs(ctx)[0])
+    path = write_pmtiles(
+        tmp_path / "t.pmtiles",
+        tile_type=4,
+        min_zoom=expect.min_zoom,
+        max_zoom=expect.max_zoom,
+        tile_compression=1,
+        metadata=metadata,
+    )
+    return path, expect
+
+
+# What MaqsTerrain's LocalTileProvider refuses: a string tile_schema other than dem/terrarium
+# (versatiles merge writes "rgba", ADR 0024 change 6), and a tile_size entry that is not a whole
+# number 256 or 512. Such an archive would ship and then fail to open on every phone.
+@TERRAIN_STEPS
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        (
+            {"tile_schema": "rgba"},
+            "metadata tile_schema 'rgba', which MaqsTerrain refuses: write 'dem/terrarium' or none",
+        ),
+        (
+            {"tile_schema": "dem/mapbox", "tile_size": 512},
+            "metadata tile_schema 'dem/mapbox', which MaqsTerrain refuses",
+        ),
+        (
+            {"tile_size": 1024},
+            "metadata tile_size 1024, which MaqsTerrain refuses: write 256 or 512, or none for 512",
+        ),
+        ({"tile_size": "512"}, "metadata tile_size '512', which MaqsTerrain refuses"),
+        ({"tile_size": 512.5}, "metadata tile_size 512.5, which MaqsTerrain refuses"),
+        ({"tile_size": None}, "metadata tile_size None, which MaqsTerrain refuses"),
+        ({"tile_size": True}, "metadata tile_size True, which MaqsTerrain refuses"),
+    ],
+    ids=["rgba schema", "mapbox schema", "1024", "string", "fraction", "null", "boolean"],
+)
+def test_terrain_metadata_maqsterrain_refuses_fails_validation(tmp_path, step, metadata, message):
+    path, expect = terrain_archive(tmp_path, step, metadata)
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        validate_output(path, expect)
+
+
+@TERRAIN_STEPS
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {},
+        {"attribution": "© Mapterhorn"},
+        {"tile_schema": "dem/terrarium", "tile_size": 512},
+        {"tile_size": 256},
+        {"tile_size": 512.0},
+        {"tile_schema": 5},
+    ],
+    ids=["none", "attribution only", "terrarium 512", "256", "512.0", "non-string schema"],
+)
+def test_terrain_metadata_maqsterrain_opens_passes_validation(tmp_path, step, metadata):
+    # Mapterhorn's archives, which `pmtiles extract` copies, carry only `attribution`; a missing
+    # tile_size means 512 to MaqsTerrain, JSON's 512.0 reads as 512 there, and it reads
+    # tile_schema only when it is a string.
+    path, expect = terrain_archive(tmp_path, step, metadata)
+    assert validate_output(path, expect).metadata == metadata
+
+
+def test_the_committed_terrain_fixture_passes_the_terrain_checks(tmp_path):
+    step = TerrainStep()
+    ctx = region_ctx(tmp_path)
+    fixture = FIXTURES / "test-terrain.v1.pmtiles"
+    info = validate_output(fixture, step.expectation(ctx, fixture))
+    assert info.metadata["tile_schema"] == "dem/terrarium" and info.metadata["tile_size"] == 512
+
+
+def test_a_basemap_is_not_held_to_the_terrain_metadata(tmp_path):
+    ctx = region_ctx(tmp_path)
+    step = BasemapStep()
+    path = write_pmtiles(
+        tmp_path / "b.pmtiles",
+        max_zoom=14,
+        metadata={"tile_schema": "shortbread@1.1"},
+    )
+    assert validate_output(path, step.expectation(ctx, path)).tile_type == "mvt"

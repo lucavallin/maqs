@@ -508,6 +508,7 @@ Every output is checked, including the outputs of a step skipped because they al
 - metadata that parses as a JSON object; the stored metadata is at most 8 MiB and ends within the file, and gzip-compressed metadata may inflate to at most 8 MiB;
 - the zoom range exactly as the layer specifies: 6–14 for the trails overlay, 8–14 for the places overlay, and the ranges in the tile-archive table above;
 - the tile type the layer allows: MVT for the basemap, land cover, base packs and overlays, WebP or PNG for the terrain layers. MLT is rejected: the VersaTiles archive the basemap is cut from holds MVT, and whether MapLibre Native iOS 7.1.0 renders MLT is unverified;
+- for `terrain` and `terrain-hd`, metadata `MaqsTerrain` opens (`LocalTileProvider`): a `tile_schema` that is a string must be `dem/terrarium`, and a `tile_size` entry must be 256 or 512 (without one, `MaqsTerrain` assumes 512). Otherwise the archive would ship and fail to open on every phone; `versatiles merge`, for one, writes `tile_schema: "rgba"` ([ADR 0024](decisions.md), change 6);
 - at least one tile;
 - clustered (the header's `clustered` flag set), as the archives `versatiles convert`, `pmtiles extract`, `pmtiles merge` and tippecanoe write are;
 - its SHA-256 recorded.

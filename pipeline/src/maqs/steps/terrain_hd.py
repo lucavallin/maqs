@@ -73,9 +73,13 @@ class TerrainHDStep:
         return ctx.require_region().hd_max_zoom or ctx.config.hd_max_zoom
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
-        """Terrarium WebP or PNG tiles from z13 to `max_zoom`."""
+        """Terrarium WebP or PNG tiles from z13 to `max_zoom`, with metadata MaqsTerrain opens."""
         return Expectation(
-            HD_MIN_ZOOM, self.max_zoom(ctx), frozenset({"webp", "png"}), source=MAPTERHORN_BASE
+            HD_MIN_ZOOM,
+            self.max_zoom(ctx),
+            frozenset({"webp", "png"}),
+            source=MAPTERHORN_BASE,
+            terrarium=True,
         )
 
     def _extract_argv(
