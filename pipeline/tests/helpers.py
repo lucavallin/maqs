@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import gzip
+import io
 import json
 import struct
 from pathlib import Path
+
+from PIL import Image
 
 
 def _varint(value: int) -> bytes:
@@ -26,6 +30,14 @@ def _compress(data: bytes, compression: int) -> bytes:
     if compression == 1:
         return data
     raise ValueError(f"helper supports none/gzip only, got {compression}")
+
+
+@functools.cache
+def terrain_tile(size: int = 512) -> bytes:
+    """A one-colour lossless WebP of `size` px square, as the terrain archives' tiles are."""
+    out = io.BytesIO()
+    Image.new("RGB", (size, size), (128, 0, 0)).save(out, "WEBP", lossless=True)
+    return out.getvalue()
 
 
 def write_pmtiles(

@@ -10,7 +10,7 @@ from maqs.steps.terrain_hd import TerrainHDStep
 from maqs.steps.tiles import BasemapStep, BasePackStep, LandcoverStep, TerrainStep
 from maqs.trails.step import TrailsStep
 from maqs.validate import Expectation, ValidationError, sha256, validate_output
-from tests.helpers import write_pmtiles
+from tests.helpers import terrain_tile, write_pmtiles
 from tests.step_fixtures import region_ctx
 
 BASEMAP = Expectation(min_zoom=0, max_zoom=14, tile_types=frozenset({"mvt"}), source="https://x")
@@ -180,9 +180,10 @@ def test_constants():
 
 def terrain_archive(tmp_path, step, metadata) -> tuple[Path, Expectation]:
     """A one-tile WebP archive in the zoom range `step` expects of the `test` region, and that
-    expectation."""
+    expectation. The tile has the size the metadata declares, or 512 px."""
     ctx = region_ctx(tmp_path)
     expect = step.expectation(ctx, step.outputs(ctx)[0])
+    declared = metadata.get("tile_size")
     path = write_pmtiles(
         tmp_path / "t.pmtiles",
         tile_type=4,
@@ -190,6 +191,7 @@ def terrain_archive(tmp_path, step, metadata) -> tuple[Path, Expectation]:
         max_zoom=expect.max_zoom,
         tile_compression=1,
         metadata=metadata,
+        tile=terrain_tile(int(declared) if declared in (256, 512) else 512),
     )
     return path, expect
 
@@ -289,14 +291,16 @@ def archive_with_raw_metadata(tmp_path, make_step, raw_metadata) -> tuple[Path, 
     step = make_step(ctx)
     output = next(o for o in step.outputs(ctx) if o.suffix == ".pmtiles")
     expect = step.expectation(ctx, output)
-    tile_type = min(expect.tile_types)
+    tile_type = max(expect.tile_types)  # webp for terrain, whose tiles below are WebP
+    raster = tile_type != "mvt"
     path = write_pmtiles(
         tmp_path / output.name,
         tile_type=TILE_TYPE_CODES[tile_type],
         min_zoom=expect.min_zoom,
         max_zoom=expect.max_zoom,
-        tile_compression=2 if tile_type == "mvt" else 1,
+        tile_compression=1 if raster else 2,
         raw_metadata=raw_metadata,
+        tile=terrain_tile() if raster else b"\x1a\x00",
     )
     return path, expect
 

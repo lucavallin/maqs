@@ -13,7 +13,7 @@ from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.steps import tiles
 from maqs.steps.base import StepResult
 from maqs.tools import ToolStatus
-from tests.helpers import write_pmtiles
+from tests.helpers import terrain_tile, write_pmtiles
 from tests.manifest_fixtures import base_report, region_report, write_dist
 from tests.test_release import bumped, rel, write_assets
 from tests.test_schemas import MANIFEST
@@ -35,7 +35,7 @@ def fake_run_writing_archives(argv, **kw):
     out = Path(argv[-1])
     out.parent.mkdir(parents=True, exist_ok=True)
     if argv[-2] == tiles.ELEVATION_SOURCE:
-        write_pmtiles(out, tile_type=4, max_zoom=12, tile_compression=1)
+        write_pmtiles(out, tile_type=4, max_zoom=12, tile_compression=1, tile=terrain_tile())
     elif argv[-2] == tiles.LANDCOVER_SOURCE:
         write_pmtiles(out, tile_type=1, max_zoom=10)
     else:
