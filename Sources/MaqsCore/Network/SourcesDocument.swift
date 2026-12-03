@@ -80,11 +80,17 @@ enum SourcesDocument {
             guard source.tiles.lowercased().hasPrefix("https://"), ["{z}", "{x}", "{y}"].allSatisfy(source.tiles.contains) else {
                 throw fail("tiles", "must be https and contain {z}, {x} and {y}")
             }
+            // The map's tile gateway takes a request with a query or fragment for no tile, so it would never
+            // route such a template's tiles and the map would fetch them online inside installed regions
+            // (ADR 0031). Bytes, for the reason given below.
+            if source.tiles.utf8.contains(where: { $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") }) {
+                throw fail("tiles", "must have no ? or #")
+            }
             // Checked on the raw template: a placeholder in the host would pass the check below once
             // replaced by 0, and every tile would then go to a host the file never names (ADR 0031).
             // Bytes, not Characters: a combining mark joins the `/` before it into one Character,
             // and a prepend mark the `{` after it.
-            let authority = source.tiles.utf8.dropFirst("https://".utf8.count).prefix { !"/?#".utf8.contains($0) }
+            let authority = source.tiles.utf8.dropFirst("https://".utf8.count).prefix { $0 != UInt8(ascii: "/") }
             if authority.contains(UInt8(ascii: "{")) { throw fail("tiles", "must have no { in its host") }
             let probe = ["{z}", "{x}", "{y}"].reduce(source.tiles) { $0.replacingOccurrences(of: $1, with: "0") }
             guard isPlainHTTPS(probe) else { throw fail("tiles", urlReason) }

@@ -332,18 +332,43 @@ def test_a_url_whose_authority_is_not_a_plain_lowercase_host_is_rejected(field, 
 
 
 @pytest.mark.parametrize(
-    ("tiles", "tilejson"),
-    [
-        ("https://t-1.example?z={z}&x={x}&y={y}", "https://t-1.example?v=2"),
-        ("https://t-1.example#{z}/{x}/{y}", "https://t-1.example#t.json"),
-    ],
-    ids=["query", "fragment"],
+    "tilejson", ["https://t-1.example?v=2", "https://t-1.example#t.json"], ids=["query", "fragment"]
 )
-def test_a_host_with_digits_and_hyphens_then_a_query_or_fragment_is_accepted(tiles, tilejson):
-    # ADR 0031 keeps `?` and `#` after the host allowed, as the client does.
-    doc = broken(SOURCES, ["layers", "terrain", 0, "tiles"], tiles)
+def test_a_host_with_digits_and_hyphens_then_a_tilejson_query_or_fragment_is_accepted(tilejson):
+    # ADR 0031 keeps `?` and `#` after the host allowed in `tilejson`, which no client fetches;
+    # `tiles` may go on after {y}, here with a file extension.
+    doc = broken(SOURCES, ["layers", "terrain", 0, "tiles"], "https://t-1.example/{z}/{x}/{y}.webp")
     doc = broken(doc, ["layers", "terrain", 0, "tilejson"], tilejson)
     validate(doc, "sources")
+
+
+@pytest.mark.parametrize(
+    "tiles",
+    [
+        "https://t.example?z={z}&x={x}&y={y}",
+        "https://t.example#{z}/{x}/{y}",
+        "https://t.example/t?/{z}/{x}/{y}",
+        "https://t.example/{z}/{x}#/{y}",
+        "https://t.example/{z}/{x}/{y}?key=1",
+        "https://t.example/{z}/{x}/{y}.webp#top",
+    ],
+    ids=[
+        "query after the host",
+        "fragment after the host",
+        "? before {z}",
+        "# before {y}",
+        "query after {y}",
+        "fragment after {y}",
+    ],
+)
+def test_a_tiles_template_with_a_query_or_fragment_is_rejected(tiles):
+    # The map's tile gateway takes a request with a query or fragment for no tile, so it would
+    # never route such a template's tiles and the map would fetch them online inside an installed
+    # region (ADR 0031).
+    doc = broken(SOURCES, ["layers", "terrain", 0, "tiles"], tiles)
+    with pytest.raises(SchemaError) as exc:
+        validate(doc, "sources")
+    assert exc.value.path == "/layers/terrain/0/tiles", exc.value.message
 
 
 @pytest.mark.parametrize(

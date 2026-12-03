@@ -199,6 +199,23 @@ import MaqsTestSupport
         .init(name: "{ joined to a prepend mark in the tiles host", layer: "basemap",
               change: { $0["tiles"] = "https://a\u{600}{z}.t.example/{z}/{x}/{y}" },
               message: "basemap.[0].tiles: must have no { in its host"),
+        // The map's tile gateway takes a request with a query or fragment for no tile, so such a
+        // template's tiles would be fetched online inside an installed region (ADR 0031).
+        .init(name: "a query after the tiles host", layer: "basemap", change: { $0["tiles"] = "https://t-1.example?z={z}&x={x}&y={y}" },
+              message: "basemap.[0].tiles: must have no ? or #"),
+        .init(name: "a fragment after the tiles host", layer: "basemap", change: { $0["tiles"] = "https://t-1.example#{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have no ? or #"),
+        .init(name: "a query after {y}", layer: "terrain", change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}.webp?key=1" },
+              message: "terrain.[0].tiles: must have no ? or #"),
+        .init(name: "a fragment between the placeholders", layer: "landcover", change: { $0["tiles"] = "https://t.example/{z}/{x}#/{y}" },
+              message: "landcover.[0].tiles: must have no ? or #"),
+        // A combining mark makes one Character with the ? or # before it.
+        .init(name: "? joined to a combining mark", layer: "basemap",
+              change: { $0["tiles"] = "https://t.example?\u{301}z={z}&x={x}&y={y}" },
+              message: "basemap.[0].tiles: must have no ? or #"),
+        .init(name: "# joined to an enclosing mark", layer: "terrain",
+              change: { $0["tiles"] = "https://t.example/{z}/{x}/{y}#\u{20DD}" },
+              message: "terrain.[0].tiles: must have no ? or #"),
         .init(name: "tilejson with credentials", layer: "terrain", change: { $0["tilejson"] = "https://u@t.example/tiles.json" },
               message: "terrain.[0].tilejson: must be an https URL with a host and no credentials"),
         .init(name: "tilejson without host", layer: "basemap", change: { $0["tilejson"] = "https:///tiles.json" },
@@ -258,14 +275,11 @@ import MaqsTestSupport
         #expect(try SourcesDocument.decode(data).basemap.first?.id == id)
     }
 
-    // The last three put a combining mark after the character that ends the host, which makes
-    // one Character with it.
+    // The last puts a combining mark after the `/` that ends the host, which makes one Character
+    // with it.
     @Test("a tiles template whose placeholders follow the host's end is accepted", arguments: [
-        "https://t-1.example?z={z}&x={x}&y={y}",
-        "https://t-1.example#{z}/{x}/{y}",
+        "https://t-1.example/{z}/{x}/{y}",
         "https://t.example/\u{301}{z}/{x}/{y}",
-        "https://t.example?\u{301}z={z}&x={x}&y={y}",
-        "https://t.example#\u{20DD}{z}/{x}/{y}",
     ])
     func placeholdersAfterHost(_ tiles: String) throws {
         let data = try bundledData(layer: "basemap") { $0["tiles"] = tiles }

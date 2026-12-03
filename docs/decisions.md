@@ -1426,6 +1426,8 @@ The plans for the rows that are not "keep ours" are in other records:
 
 **Rollback.** Revert.
 
+**2026-12-03:** a `tiles` template may hold no `?` or `#` anywhere, in the schema (the host is now followed by `/`, and the pattern refuses both characters before and after the placeholders) and in `SourcesDocument` (`must have no ? or #`, checked on the bytes), with cases in `test_schemas.py` and `SourcesClientTests`. The reason is the map's tile gateway: `TileTemplates` matches a request by scheme, host, port and path and takes one with a query or fragment for no tile, so with such a provider the gateway would claim none of its tiles and MapLibre would fetch them online inside installed regions. The owner chose to refuse such templates rather than teach the gateway to route them. `tilejson` keeps `?` and `#`: no client fetches that document, so it supplies no template. The live `config/sources.json` has neither character and still validates; no package version is tagged, so no shipped client accepts what the schema now refuses.
+
 ---
 
 ## 0032 — Indexes for the stable-key lookups (rejected)
