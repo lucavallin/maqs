@@ -507,7 +507,7 @@ Every output is checked, including the outputs of a step skipped because they al
 - tile compression gzip or none, internal compression gzip or none;
 - metadata that parses as a JSON object; the stored metadata is at most 8 MiB and ends within the file, and gzip-compressed metadata may inflate to at most 8 MiB;
 - the zoom range exactly as the layer specifies: 6–14 for the trails overlay, 8–14 for the places overlay, and the ranges in the tile-archive table above;
-- the tile type the layer allows: MVT for the basemap, land cover, base packs and overlays, WebP or PNG for the terrain layers. MLT is rejected: the VersaTiles archive the basemap is cut from holds MVT, and whether MapLibre Native iOS 6.31.0 renders MLT is unverified;
+- the tile type the layer allows: MVT for the basemap, land cover, base packs and overlays, WebP or PNG for the terrain layers. MLT is rejected: the VersaTiles archive the basemap is cut from holds MVT, and whether MapLibre Native iOS 7.1.0 renders MLT is unverified;
 - at least one tile;
 - clustered (the header's `clustered` flag set), as the archives `versatiles convert`, `pmtiles extract`, `pmtiles merge` and tippecanoe write are;
 - its SHA-256 recorded.

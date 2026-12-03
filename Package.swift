@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "MaqsUI", targets: ["MaqsUI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/maplibre/maplibre-gl-native-distribution", "6.31.0"..<"7.0.0"),
+        .package(url: "https://github.com/maplibre/maplibre-gl-native-distribution", "7.1.0"..<"8.0.0"),
     ],
     // No target sets a warning flag: Xcode 26.6 adds its own warning suppression to a package an app depends on and
     // rejects a manifest flag beside it, so warnings are errors only on the command lines CI runs (ADR 0018).

@@ -30,12 +30,12 @@ The tests read the `test` region's outputs from `Tests/MaqsTestSupport/Fixtures/
 
 ## Updating MapLibre
 
-MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Package.swift` allows `"6.31.0"..<"7.0.0"`; a new major version needs an ADR before the range moves. When `Package.resolved` moves MapLibre, by a Dependabot pull request or `swift package update maplibre-gl-native-distribution`, the same change:
+MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Package.swift` allows `"7.1.0"..<"8.0.0"`; a new major version needs an ADR before the range moves. When `Package.resolved` moves MapLibre, by a Dependabot pull request or `swift package update maplibre-gl-native-distribution`, the same change:
 
 1. Reads MapLibre's iOS release notes for every version in between.
 2. Resolves the demo's `Package.resolved` again, as the README's [*Building & testing*](README.md#building--testing) says; `swift.yml` fails while the two pins differ.
-3. Checks the privacy manifests. `find .build/artifacts -name PrivacyInfo.xcprivacy` lists one per slice of the XCFramework (`ios-arm64` and `ios-arm64_x86_64-simulator` at 6.31.0). Run `plutil -lint` on each, and compare `plutil -convert json -o - <file>` with what ADR 0017 records for the previous version.
-4. Checks the signature: `find .build/artifacts/maplibre-gl-native-distribution -name _CodeSignature` lists a `_CodeSignature` folder when the XCFramework or a slice is signed (6.31.0 has neither). SwiftPM checks the downloaded zip against the checksum in `.build/checkouts/maplibre-gl-native-distribution/Package.swift`.
+3. Checks the privacy manifests. `find .build/artifacts -name PrivacyInfo.xcprivacy` lists one per slice of the XCFramework (`ios-arm64` and `ios-arm64_x86_64-simulator` at 7.1.0). Run `plutil -lint` on each, and compare `plutil -convert json -o - <file>` with what ADR 0017 records for the previous version.
+4. Checks the signature: `find .build/artifacts/maplibre-gl-native-distribution -name _CodeSignature` lists a `_CodeSignature` folder when the XCFramework or a slice is signed (7.1.0 has neither). SwiftPM checks the downloaded zip against the checksum in `.build/checkouts/maplibre-gl-native-distribution/Package.swift`.
 5. Runs the iOS Simulator tests (above) and builds the demo app and runs its unit tests ([*Demo app*](README.md#demo-app)).
 6. Records the new version, its privacy manifest, its signature and its checksum in a dated amendment to ADR 0017.
 
