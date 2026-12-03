@@ -1021,10 +1021,6 @@ Recorded where they are decided; collected here.
 The pipeline, the monthly data releases and the package's four products are
 built. Next:
 
-- **Check the map on a real device.** Everything so far ran on the iOS
-  Simulator: the airplane-mode walk, the offline banner, the location prompt,
-  file protection, and the device and release-build timings are still open
-  ([`docs/architecture.md`](docs/architecture.md), ADRs 0016 and 0017).
 - **Find the cause of the hillshade seams** seen at some tile borders, online
   and offline; MapLibre's DEM border backfill and the gateway's empty answer
   for a missing neighbour tile are the candidates (ADR 0017).
