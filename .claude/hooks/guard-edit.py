@@ -318,11 +318,15 @@ def hook() -> int:
     if tool not in ("Edit", "Write") or not isinstance(data.get("file_path"), str):
         return 0
     path = os.path.realpath(data["file_path"])
-    rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
-    if rel.startswith("../") or rel == "..":
+    shown = os.path.relpath(path, ROOT).replace(os.sep, "/")
+    if shown.startswith("../") or shown == "..":
         return 0
+    # A git worktree under .claude/worktrees/<name>/ is another checkout of this repository: check its
+    # files by their path inside it, or the rules below, which match from the root, would see none.
+    worktree = re.match(r"\.claude/worktrees/[^/]+/(.+)$", shown)
+    rel = worktree.group(1) if worktree else shown
     if GENERATED.search(rel):
-        print(f"guard-edit: BLOCKED {rel}: {GENERATED_MESSAGE}", file=sys.stderr)
+        print(f"guard-edit: BLOCKED {shown}: {GENERATED_MESSAGE}", file=sys.stderr)
         return 2
     new_file = not os.path.exists(path)
     before = read(path)
@@ -339,13 +343,13 @@ def hook() -> int:
     blocks, warns = compare(rel, before, after, size_checks, new_file and tool == "Write")
     if blocks:
         for line in blocks:
-            print(f"guard-edit: BLOCKED {rel}: {line}", file=sys.stderr)
+            print(f"guard-edit: BLOCKED {shown}: {line}", file=sys.stderr)
         print("guard-edit: only what this edit newly introduces is checked. Fix the edit; if the policy "
               "is wrong, change .claude/hooks/guard-edit.py in a reviewed change.", file=sys.stderr)
         return 2
     output = {"hookEventName": "PreToolUse"}
     if warns:
-        output["additionalContext"] = f"guard-edit warnings for {rel}: " + "; ".join(warns)
+        output["additionalContext"] = f"guard-edit warnings for {shown}: " + "; ".join(warns)
     if len(output) > 1:
         print(json.dumps({"hookSpecificOutput": output}))
     return 0

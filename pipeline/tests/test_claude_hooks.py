@@ -142,6 +142,14 @@ BLOCKED = [
     ("N01", "Write", "Package.resolved", {"content": "{}\n"}),
     ("N01", "Write", "Tests/MaqsTestSupport/Fixtures/test/x.json", {"content": "{}\n"}),
     ("N01", "Write", "dist/x.txt", {"content": "x\n"}),
+    # An edit in a worktree under .claude/worktrees/ gets the same checks as the main checkout.
+    (
+        "S01",
+        "Write",
+        ".claude/worktrees/agent-x/Sources/MaqsCore/W.swift",
+        {"content": "final class W: ObservableObject {}\n"},
+    ),
+    ("N01", "Write", ".claude/worktrees/agent-x/Package.resolved", {"content": "{}\n"}),
 ]
 
 
