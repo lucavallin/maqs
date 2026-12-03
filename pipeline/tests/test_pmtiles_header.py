@@ -233,3 +233,68 @@ def test_reads_metadata_with_one_key_in_sibling_objects_and_numbers_at_the_bound
         "neg": -0.0,
         "repr": 0.30000000000000004,
     }
+
+
+def nested_metadata(levels: int, opener: bytes = b"[", closer: bytes = b"]") -> bytes:
+    """A metadata object `levels` containers deep, itself included."""
+    return b'{"k": ' + opener * (levels - 1) + b"1" + closer * (levels - 1) + b"}"
+
+
+# Foundation's JSONSerialization reads 512 levels and refuses the whole document beyond that
+# (probed 2026-12-03), and Python's json raises a RecursionError, which the step runner does not
+# catch, somewhere past 1,000; the pipeline refuses beyond 64.
+@pytest.mark.parametrize(
+    "raw",
+    [
+        nested_metadata(65),
+        nested_metadata(65, b'{"a": ', b"}"),
+        nested_metadata(513),
+        nested_metadata(100_000),
+    ],
+    ids=["65 arrays", "65 objects", "past Foundation's 512", "deep enough for a RecursionError"],
+)
+def test_rejects_metadata_nested_more_than_64_levels(tmp_path, raw):
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    with pytest.raises(PMTilesError) as exc:
+        read_metadata(p, read_header(p))
+    assert "metadata nests arrays and objects more than 64 levels deep" in str(exc.value)
+
+
+def test_reads_metadata_64_levels_deep_with_brackets_inside_its_strings(tmp_path):
+    # Brackets in a string, escaped quote or not, are text, not nesting.
+    raw = nested_metadata(64)[:-1] + b', "s": "[[[[\\"{{{{' + b"[" * 100 + b'"}'
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    metadata = read_metadata(p, read_header(p))
+    assert metadata["s"] == '[[[["{{{{' + "[" * 100
+
+
+# Python's json reads an unpaired surrogate escape into the string; Foundation's JSONSerialization
+# refuses the whole document over one, in a key or a value (probed 2026-12-03).
+@pytest.mark.parametrize(
+    ("raw", "where"),
+    [
+        (b'{"a": "\\ud800"}', "the value of 'a'"),
+        (b'{"a": "x\\udc00y"}', "the value of 'a'"),
+        (b'{"\\ud83d": 1}', "the key '\\ud83d'"),
+        (b'{"a": "ok\\ud83d"}', "the value of 'a'"),
+        (b'{"a": [["\\udfff"]]}', "the value of 'a'"),
+        (b'{"a": {"b": "\\ude00\\ud83d"}}', "the value of 'b'"),
+    ],
+    ids=["high", "low", "in a key", "high at the end", "in a nested list", "pair reversed"],
+)
+def test_rejects_metadata_with_a_lone_surrogate(tmp_path, raw, where):
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=raw)
+    with pytest.raises(PMTilesError) as exc:
+        read_metadata(p, read_header(p))
+    assert f"metadata has a lone surrogate in {where}" in str(exc.value)
+
+
+def test_reads_metadata_with_a_surrogate_pair(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=b'{"a": ["\\ud83d\\ude00"]}')
+    assert read_metadata(p, read_header(p)) == {"a": ["\U0001f600"]}
+
+
+def test_rejects_metadata_that_is_not_utf8(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", raw_metadata=b'{"a": "\xff"}')
+    with pytest.raises(PMTilesError, match="metadata is not JSON"):
+        read_metadata(p, read_header(p))

@@ -7,6 +7,7 @@ Used for validation so the pipeline never parses a tool's human-readable output.
 from __future__ import annotations
 
 import json
+import re
 import struct
 import unicodedata
 import zlib
@@ -29,6 +30,15 @@ MAX_NUMBER_EXPONENT = 90
 # A key or number is shown cut to this many characters, so a crafted one of megabytes cannot
 # flood the log and build-report.json.
 MAX_SHOWN = 40
+# Foundation reads 512 levels of arrays and objects, the top-level object counted, and refuses the
+# whole document beyond that (probed 2026-12-03); Python's json raises a RecursionError somewhere
+# past 1,000. The pipeline refuses well below both.
+MAX_METADATA_DEPTH = 64
+# A JSON string, escapes included, and the characters that open or close a level outside one.
+_JSON_STRING = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+_BRACKET = re.compile(r"[\[\]{}]")
+# An unpaired surrogate escape decodes to one of these; Foundation refuses the document over it.
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class PMTilesError(ValueError):
@@ -107,8 +117,9 @@ def read_metadata(path: Path, header: Header) -> dict:
     Raises PMTilesError when the metadata is truncated, too large, in an internal compression other
     than gzip or none, or not a JSON object, and when it holds what the apps' PMTiles reader
     (Foundation's JSONSerialization) reads differently from Python: a key twice in one object, at
-    any depth, or a number it may refuse (NaN, an infinity, more than MAX_NUMBER_DIGITS digits or
-    an exponent beyond MAX_NUMBER_EXPONENT).
+    any depth, a number it may refuse (NaN, an infinity, more than MAX_NUMBER_DIGITS digits or an
+    exponent beyond MAX_NUMBER_EXPONENT), nesting deeper than MAX_METADATA_DEPTH, or a lone
+    surrogate in a key or string.
     """
     # Bound the read by the cap and the file size so a hostile length cannot force a huge
     # allocation.
@@ -135,8 +146,18 @@ def read_metadata(path: Path, header: Header) -> dict:
             f"{path}: unsupported internal compression {header.internal_compression}"
         )
     try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise PMTilesError(f"{path}: metadata is not JSON") from exc
+    if _depth(text) > MAX_METADATA_DEPTH:
+        raise PMTilesError(
+            f"{path}: metadata nests arrays and objects more than {MAX_METADATA_DEPTH} levels "
+            "deep, which the apps' PMTiles reader may refuse along with the archive: write "
+            "flatter metadata"
+        )
+    try:
         metadata = json.loads(
-            raw.decode("utf-8"),
+            text,
             object_pairs_hook=_object_with_each_key_once,
             parse_constant=_refuse_constant,
             parse_float=_readable_float,
@@ -144,7 +165,7 @@ def read_metadata(path: Path, header: Header) -> dict:
         )
     except _ReadDifferentlyError as exc:
         raise PMTilesError(f"{path}: metadata {exc}") from exc
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except json.JSONDecodeError as exc:
         raise PMTilesError(f"{path}: metadata is not JSON") from exc
     if not isinstance(metadata, dict):
         raise PMTilesError(f"{path}: metadata is not a JSON object")
@@ -160,6 +181,35 @@ def _shown(text: str) -> str:
     return text if len(text) <= MAX_SHOWN else f"{text[:MAX_SHOWN]}... ({len(text)} characters)"
 
 
+def _depth(text: str) -> int:
+    """How deep the JSON text nests arrays and objects, counted before parsing so a deep document
+    never reaches the parser's recursion. Brackets inside strings are text; in a malformed
+    document the count may run high, which only refuses it sooner."""
+    depth = deepest = 0
+    for bracket in _BRACKET.findall(_JSON_STRING.sub("", text)):
+        depth += 1 if bracket in "[{" else -1
+        deepest = max(deepest, depth)
+    return deepest
+
+
+def _has_lone_surrogate(value: object) -> bool:
+    """Whether a string, or a string in a list at any depth, holds a lone surrogate. An object's
+    own strings are checked when that object is read."""
+    if isinstance(value, str):
+        return _SURROGATE.search(value) is not None
+    if isinstance(value, list):
+        return any(_has_lone_surrogate(item) for item in value)
+    return False
+
+
+def _lone_surrogate(where: str) -> _ReadDifferentlyError:
+    return _ReadDifferentlyError(
+        f"has a lone surrogate in {where}, an unpaired \\uD800 to \\uDFFF escape that the apps' "
+        "PMTiles reader refuses along with the archive: write the character itself or both "
+        "halves of its pair"
+    )
+
+
 def _object_with_each_key_once(pairs: list[tuple[str, object]]) -> dict:
     # Python keeps the last of two equal keys and Foundation the first (checked 2026-12-03), and
     # the reader's Swift dictionary also counts two canonically equivalent spellings, such as
@@ -167,6 +217,10 @@ def _object_with_each_key_once(pairs: list[tuple[str, object]]) -> dict:
     result: dict = {}
     seen: set[str] = set()
     for key, value in pairs:
+        if _has_lone_surrogate(key):
+            raise _lone_surrogate(f"the key {_shown(repr(key))}")
+        if _has_lone_surrogate(value):
+            raise _lone_surrogate(f"the value of {_shown(repr(key))}")
         normalized = unicodedata.normalize("NFC", key)
         if normalized in seen:
             raise _ReadDifferentlyError(
