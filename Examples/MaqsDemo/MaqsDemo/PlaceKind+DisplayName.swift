@@ -1,6 +1,7 @@
 import MaqsData
 
-extension PlaceKind {
+// Nonisolated: the sight line, which runs off the main actor, names a place by its kind.
+nonisolated extension PlaceKind {
     /// The kind in words.
     var displayName: String {
         switch self {

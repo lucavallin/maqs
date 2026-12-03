@@ -822,7 +822,9 @@ Outputs go to `dist/<region>/` at the repository root, even when you run from `p
 - **Python:** `uv run ruff check . && uv run ruff format --check .` in
   `pipeline/`; `uv run maqs check-config` for the configuration.
 - **Swift:** the compiler is the linter: warnings as errors from the command
-  line, strict concurrency. There is no SwiftLint or SwiftFormat here.
+  line, strict concurrency. The demo app also builds with default actor
+  isolation `MainActor`, approachable concurrency, `ExistentialAny` and
+  `MemberImportVisibility`. There is no SwiftLint or SwiftFormat here.
 - **CI guards** (`swift.yml`'s `guards` job) check what a compiler cannot:
   - MapLibre is imported only by `MaqsUI` and its test target, inside `MaqsUI`
     only by the map view layer under `Map/`, and no public declaration names a

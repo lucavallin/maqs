@@ -66,8 +66,8 @@ nonisolated struct SightLine {
     let stretches: [(coordinates: [CLLocationCoordinate2D], seen: Seen)]
 
     /// Samples the terrain along the line, finds the places near it and asks which of them the observer sees.
-    /// `@concurrent` keeps the loops over the profile off the caller's actor, the main one, also once the demo adopts
-    /// approachable concurrency, under which a plain nonisolated async function runs on its caller's actor.
+    /// `@concurrent` keeps the loops over the profile off the caller's actor, the main one: under approachable
+    /// concurrency, which the demo uses, a plain nonisolated async function runs on its caller's actor.
     @concurrent static func compute(from origin: CLLocationCoordinate2D, bearing: Double, terrain: Terrain,
                                     places: Places) async throws -> SightLine {
         let end = destination(from: origin, bearing: bearing, distance: length)
