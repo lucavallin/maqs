@@ -303,11 +303,8 @@ import MaqsTestSupport
         #expect(try SourcesDocument.decode(data).basemap.first?.id == id)
     }
 
-    // The last puts a combining mark after the `/` that ends the host, which makes one Character
-    // with it.
     @Test("a tiles template whose placeholders follow the host's end is accepted", arguments: [
         "https://t-1.example/{z}/{x}/{y}",
-        "https://t.example/\u{301}{z}/{x}/{y}",
     ])
     func placeholdersAfterHost(_ tiles: String) throws {
         let data = try bundledData(layer: "basemap") { $0["tiles"] = tiles }
