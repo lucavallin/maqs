@@ -190,6 +190,15 @@ import MaqsTestSupport
               message: "basemap.[0].tiles: must be an https URL with a host and no credentials"),
         .init(name: "tiles with credentials", layer: "terrain", change: { $0["tiles"] = "https://u:p@t.example/{z}/{x}/{y}" },
               message: "terrain.[0].tiles: must be an https URL with a host and no credentials"),
+        // {z} in the host would pass the check on the URL with the placeholders replaced (ADR 0031).
+        .init(name: "{z} in the tiles host", layer: "basemap", change: { $0["tiles"] = "https://{z}.t.example/{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have no { in its host"),
+        .init(name: "{s} in the tiles host", layer: "terrain", change: { $0["tiles"] = "https://{s}.t.example/{z}/{x}/{y}" },
+              message: "terrain.[0].tiles: must have no { in its host"),
+        // U+0600 is a prepend mark, so it and the { after it make one Character.
+        .init(name: "{ joined to a prepend mark in the tiles host", layer: "basemap",
+              change: { $0["tiles"] = "https://a\u{600}{z}.t.example/{z}/{x}/{y}" },
+              message: "basemap.[0].tiles: must have no { in its host"),
         .init(name: "tilejson with credentials", layer: "terrain", change: { $0["tilejson"] = "https://u@t.example/tiles.json" },
               message: "terrain.[0].tilejson: must be an https URL with a host and no credentials"),
         .init(name: "tilejson without host", layer: "basemap", change: { $0["tilejson"] = "https:///tiles.json" },
@@ -247,6 +256,20 @@ import MaqsTestSupport
         try #require(id.count > 64)
         let data = try bundledData(layer: "basemap") { $0["id"] = id }
         #expect(try SourcesDocument.decode(data).basemap.first?.id == id)
+    }
+
+    // The last three put a combining mark after the character that ends the host, which makes
+    // one Character with it.
+    @Test("a tiles template whose placeholders follow the host's end is accepted", arguments: [
+        "https://t-1.example?z={z}&x={x}&y={y}",
+        "https://t-1.example#{z}/{x}/{y}",
+        "https://t.example/\u{301}{z}/{x}/{y}",
+        "https://t.example?\u{301}z={z}&x={x}&y={y}",
+        "https://t.example#\u{20DD}{z}/{x}/{y}",
+    ])
+    func placeholdersAfterHost(_ tiles: String) throws {
+        let data = try bundledData(layer: "basemap") { $0["tiles"] = tiles }
+        #expect(try SourcesDocument.decode(data).basemap.first?.tiles == tiles)
     }
 
     @Test("a corrupt cached file falls back to the bundled copy and a refresh overwrites it without If-None-Match")

@@ -1257,6 +1257,8 @@ The plans for the rows that are not "keep ours" are in other records:
 
 **Consequences.** Nothing changes until the owner approves a change, and each lands on its own, with its tests first. Changes 2 (option B) and 3 change what CI accepts in `config/`, change 5 can change which OSM objects a published region holds, and changes 4 and 6 edit the release workflow, so each goes through review. Changes 1 and 4 change no output.
 
+**Implemented (2026-12-03): change 2, option B,** together with ADR 0031. No pattern under `config/schemas/` has a bare `.` (`test_no_schema_pattern_has_a_bare_dot` in `pipeline/tests/test_schemas.py`), and the `tiles` pattern spells `[^\n\r\u2028\u2029]` where it had `.`, so a CR, LF, U+2028 or U+2029 before `{y}` fails in Python as in ECMA-262. No dependency was added.
+
 ---
 
 ## 0025 — What the package accepts from the network
@@ -1376,7 +1378,7 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ## 0031 — The `sources.json` schema as strict as the client
 
-**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); not implemented yet; a reviewed change, because `config/sources.json` is a production file
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); implemented 2026-12-03
 
 **Context.** `config/sources.json` on `main` is read by every shipped app. CI checks it against `config/schemas/sources.schema.json`, whose only URL checks are `^https://.*\{z\}.*\{x\}.*\{y\}` for `tiles` and `^https://` for `tilejson`. The client (`SourcesDocument`) is stricter: after putting `0` in place of `{z}`, `{x}` and `{y}`, it requires an https URL with a host and no user name or password. Checked on 2026-12-03 with `maqs.schemas.validate` and a copy of the client's check: a template with credentials (`https://u:p@…`), with an empty host (`https:///{z}/…`) or with `{s}` in the host passes the schema and fails the client, and `{z}` in the host passes both. A `sources.json` that CI accepts can therefore be refused by every shipped app, which keeps its last good copy (`SourcesClient`), so an urgent change of provider would not reach them.
 

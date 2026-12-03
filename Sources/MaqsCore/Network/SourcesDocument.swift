@@ -80,6 +80,12 @@ enum SourcesDocument {
             guard source.tiles.lowercased().hasPrefix("https://"), ["{z}", "{x}", "{y}"].allSatisfy(source.tiles.contains) else {
                 throw fail("tiles", "must be https and contain {z}, {x} and {y}")
             }
+            // Checked on the raw template: a placeholder in the host would pass the check below once
+            // replaced by 0, and every tile would then go to a host the file never names (ADR 0031).
+            // Bytes, not Characters: a combining mark joins the `/` before it into one Character,
+            // and a prepend mark the `{` after it.
+            let authority = source.tiles.utf8.dropFirst("https://".utf8.count).prefix { !"/?#".utf8.contains($0) }
+            if authority.contains(UInt8(ascii: "{")) { throw fail("tiles", "must have no { in its host") }
             let probe = ["{z}", "{x}", "{y}"].reduce(source.tiles) { $0.replacingOccurrences(of: $1, with: "0") }
             guard isPlainHTTPS(probe) else { throw fail("tiles", urlReason) }
             guard isPlainHTTPS(source.tilejson), let tilejson = URL(string: source.tilejson) else { throw fail("tilejson", urlReason) }

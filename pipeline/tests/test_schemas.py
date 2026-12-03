@@ -278,6 +278,119 @@ def test_min_zoom_above_max_zoom_is_rejected():
     assert exc.value.path.startswith("/layers/basemap/0")
 
 
+URL_PATHS = {"tiles": "/{z}/{x}/{y}", "tilejson": "/tiles.json"}
+
+
+# ADR 0031: what the client refuses, or would turn into a host only once {z}, {x} and {y} are
+# replaced, and the stricter host the schema asks for (lowercase, no port).
+@pytest.mark.parametrize("field", ["tiles", "tilejson"])
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "u:p@t.example",
+        "u@t.example",
+        "",
+        "{z}.t.example",
+        "{s}.t.example",
+        "t.example:8443",
+        "T.example",
+        "t .example",
+    ],
+    ids=[
+        "credentials",
+        "user",
+        "empty host",
+        "{z} in host",
+        "{s} in host",
+        "port",
+        "uppercase",
+        "whitespace",
+    ],
+)
+def test_a_url_whose_authority_is_not_a_plain_lowercase_host_is_rejected(field, authority):
+    doc = broken(SOURCES, ["layers", "basemap", 0, field], f"https://{authority}{URL_PATHS[field]}")
+    with pytest.raises(SchemaError) as exc:
+        validate(doc, "sources")
+    assert exc.value.path == f"/layers/basemap/0/{field}", exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("tiles", "tilejson"),
+    [
+        ("https://t-1.example?z={z}&x={x}&y={y}", "https://t-1.example?v=2"),
+        ("https://t-1.example#{z}/{x}/{y}", "https://t-1.example#t.json"),
+    ],
+    ids=["query", "fragment"],
+)
+def test_a_host_with_digits_and_hyphens_then_a_query_or_fragment_is_accepted(tiles, tilejson):
+    # ADR 0031 keeps `?` and `#` after the host allowed, as the client does.
+    doc = broken(SOURCES, ["layers", "terrain", 0, "tiles"], tiles)
+    doc = broken(doc, ["layers", "terrain", 0, "tilejson"], tilejson)
+    validate(doc, "sources")
+
+
+@pytest.mark.parametrize(
+    "terminator", ["\n", "\r", "\u2028", "\u2029"], ids=["LF", "CR", "LS", "PS"]
+)
+@pytest.mark.parametrize(
+    "template",
+    ["/{t}{{z}}/{{x}}/{{y}}", "/{{z}}/{t}{{x}}/{{y}}", "/{{z}}/{{x}}/{t}{{y}}"],
+    ids=["before {z}", "before {x}", "before {y}"],
+)
+def test_a_tiles_template_with_a_line_terminator_is_rejected(template, terminator):
+    # ECMA-262's `.` stops at all four and Python's only at LF (ADR 0024, change 2).
+    tiles = BASEMAP_TILES + template.format(t=terminator)
+    doc = broken(SOURCES, ["layers", "basemap", 0, "tiles"], tiles)
+    with pytest.raises(SchemaError) as exc:
+        validate(doc, "sources")
+    assert exc.value.path == "/layers/basemap/0/tiles", exc.value.message
+
+
+def schema_patterns(node: object) -> list[str]:
+    """Every `pattern` value and `patternProperties` key in a schema, at any depth."""
+    if isinstance(node, list):
+        return [found for item in node for found in schema_patterns(item)]
+    if not isinstance(node, dict):
+        return []
+    found = [node["pattern"]] if isinstance(node.get("pattern"), str) else []
+    if isinstance(node.get("patternProperties"), dict):
+        found += list(node["patternProperties"])
+    return found + [inner for value in node.values() for inner in schema_patterns(value)]
+
+
+def has_bare_dot(pattern: str) -> bool:
+    """A `.` that is neither escaped nor inside a character class."""
+    escaped = in_class = False
+    for char in pattern:
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+        elif char == ".":
+            return True
+    return False
+
+
+def test_no_schema_pattern_has_a_bare_dot():
+    # A bare `.` matches CR, U+2028 and U+2029 in Python's `re` but not in ECMA-262, which JSON
+    # Schema follows, so CI would accept what another validator refuses; spell out a class
+    # instead, such as [^\n\r\u2028\u2029] (ADR 0024, change 2, option B).
+    assert has_bare_dot("^a.b")
+    assert not has_bare_dot(r"^a\.b[.]")
+    found = [
+        (path.name, pattern)
+        for path in sorted(SCHEMAS_DIR.glob("*.schema.json"))
+        for pattern in schema_patterns(json.loads(path.read_text(encoding="utf-8")))
+    ]
+    tiles = load_schema("sources")["$defs"]["common"]["properties"]["tiles"]["pattern"]
+    assert ("sources.schema.json", tiles) in found
+    assert [(name, pattern) for name, pattern in found if has_bare_dot(pattern)] == []
+
+
 def with_layers(**changes) -> dict:
     doc = copy.deepcopy(MANIFEST)
     layers = doc["regions"][0]["layers"]

@@ -25,8 +25,8 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
         "provider": { "type": "string", "minLength": 1 },
-        "tiles": { "type": "string", "pattern": "^https://.*\\{z\\}.*\\{x\\}.*\\{y\\}" },
-        "tilejson": { "type": "string", "pattern": "^https://" },
+        "tiles": { "type": "string", "pattern": "^https://[a-z0-9.-]+[/?#][^\\n\\r\\u2028\\u2029]*\\{z\\}[^\\n\\r\\u2028\\u2029]*\\{x\\}[^\\n\\r\\u2028\\u2029]*\\{y\\}" },
+        "tilejson": { "type": "string", "pattern": "^https://[a-z0-9.-]+[/?#]" },
         "min_zoom": { "type": "integer", "minimum": 0, "maximum": 22 },
         "max_zoom": { "type": "integer", "minimum": 0, "maximum": 22 },
         "attribution": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }

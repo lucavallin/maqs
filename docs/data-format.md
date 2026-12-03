@@ -446,8 +446,8 @@ An entry that the previous manifest had carried itself names an older tag, so it
 | `layers` | `basemap` and `terrain`, and optionally `landcover` ([ADR 0021](decisions.md)), each a non-empty list of sources in priority order. Each has one source today, VersaTiles ([ADR 0004](decisions.md)). A client reads a file without `landcover` as having no land cover source, so the bundled and cached copies from before it keep working |
 | `id` | lowercase kebab-case |
 | `provider` | the provider's display name |
-| `tiles` | an HTTPS URL template containing `{z}`, `{x}` and `{y}`, in that order |
-| `tilejson` | the HTTPS URL of the source's TileJSON |
+| `tiles` | an HTTPS URL template containing `{z}`, `{x}` and `{y}`, in that order. Right after `https://` comes the host, in lowercase ASCII letters, digits, `.` and `-` only (an internationalised name in its `xn--` form), then `/`, `?` or `#`: no placeholder in the host, no user name, password or port. No line terminator (LF, CR, U+2028, U+2029) comes before `{y}` ([ADR 0031](decisions.md)) |
+| `tilejson` | the HTTPS URL of the source's TileJSON, its host written as in `tiles` and followed by `/`, `?` or `#` |
 | `schema` | `shortbread-1.0` for a basemap source (a style written for Shortbread 1.0 draws it: VersaTiles serves 1.1), `versatiles-landcover-1.0` for a land cover source, `terrarium` for a terrain source |
 | `format` | `mvt` for a basemap or land cover source; `webp` or `png` for a terrain source |
 | `tile_size` | terrain sources only, and required there: 256 or 512 |
@@ -455,6 +455,8 @@ An entry that the previous manifest had carried itself names an older tag, so it
 | `attribution` | a non-empty list of display strings, each verbatim from `DATA_LICENSE.md` (a test checks) |
 
 No other field is allowed, so a basemap source cannot carry `tile_size`. Every URL, zoom range, schema, format and attribution string in the file was checked against the live VersaTiles TileJSON on 2026-10-16, and the terrain tile size against a live tile ([ADR 0012](decisions.md)).
+
+Clients check the URLs too: each must be HTTPS with a host and no user name or password, `tiles` once `0` stands in for each placeholder, and a `tiles` template with a `{` in its host is refused before that. The schema refuses each of these, so a file with such a URL fails in CI instead of in every client, which would keep its last good copy ([ADR 0031](decisions.md)).
 
 Compatibility rule: clients ignore fields they do not know, and a structural change bumps `sources_version`. A client that meets an unknown `sources_version`, or cannot parse the file, keeps using its cached or bundled copy. From each layer's list, which is in priority order, a client uses the first source it can use.
 
@@ -523,7 +525,7 @@ Base packs must also be under 15 MB (15,000,000 bytes). For every `fixture: true
 
 `maqs check-config` checks the configuration. It loads `config/regions.yaml` with the checks listed in [`docs/architecture.md`](architecture.md); an invalid file exits 1. It validates `config/sources.json` against `config/schemas/sources.schema.json` and then checks `min_zoom` ≤ `max_zoom` on every source. With `--manifest <path>` it also validates that manifest against `config/schemas/manifest.schema.json`. A schema violation exits 2 and names the file and the JSON Pointer of the offending value, for example `manifest.json: /regions/0/layers/trails/0/url: …`; when there are several, it reports the deepest.
 
-Validation follows JSON Schema draft 2020-12, where `pattern` is an ECMA-262 regular expression. Python's `re` differs from it in three places the schemas would hit. `\d` matches any Unicode digit, so the patterns spell digits `[0-9]`. `$` also matches before a final newline, so `pipeline/src/maqs/schemas.py` makes a pattern's final `$` match only at the end of the string. A validator that hands the patterns to Python's `re` unchanged accepts a value ending in a newline that maqs rejects. `.` matches no line terminator in ECMA-262 (LF, CR, U+2028, U+2029) and every character but LF in Python, and `schemas.py` does not change it, so the `tiles` pattern of `sources.schema.json` accepts a template with a CR or a U+2028 before its `{y}`, which an ECMA-262 validator rejects; ADR 0024 proposes how to close the gap.
+Validation follows JSON Schema draft 2020-12, where `pattern` is an ECMA-262 regular expression. Python's `re` differs from it in three places the schemas would hit. `\d` matches any Unicode digit, so the patterns spell digits `[0-9]`. `$` also matches before a final newline, so `pipeline/src/maqs/schemas.py` makes a pattern's final `$` match only at the end of the string. A validator that hands the patterns to Python's `re` unchanged accepts a value ending in a newline that maqs rejects. `.` matches no line terminator in ECMA-262 (LF, CR, U+2028, U+2029) and every character but LF in Python, and `schemas.py` does not change it, so the patterns never use a bare `.`: where any character but a line terminator is meant they spell `[^\n\r\u2028\u2029]`, as the `tiles` pattern of `sources.schema.json` does, and a test over `config/schemas/` refuses a bare `.` in any pattern ([ADR 0024](decisions.md), change 2, option B).
 
 `maqs manifest` checks in code what the schema cannot express:
 
