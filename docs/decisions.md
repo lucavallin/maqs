@@ -1293,6 +1293,8 @@ The plans for the rows that are not "keep ours" are in other records:
 
 **2026-12-03:** change 4 is implemented (1184fd4): `pyproject.toml` builds `maqs` with `uv_build>=0.11.3,<0.12`, the backend the pinned uv carries, and hatchling is gone; `test_the_build_backend_is_the_one_the_pinned_uv_carries` keeps the range and the uv pin together. The owner applied the `pyproject.toml` edit, as the edit guard asks for a build requirement.
 
+**2026-12-03:** change 5 is not made: the cuts differ, so the `.poly` writer stays, as ADR 0034 ruled. The cached nord-est extract (replication timestamp 2026-11-24T21:21:23Z) was cut by each of the four admin clips both ways, with `-s complete_ways` from the extract and `-s smart -S types=route` from its hiking file, and the outputs compared with `osmium diff`. The cuts of `veneto` and `friuli-venezia-giulia` are identical. With the OSM-file polygon, `triveneto` and `trentino-alto-adige` lose the same objects and gain none: 7,770 nodes, 820 ways and 10 relations from the region cut (among them node 64776856, the village of Samone, way 178066909 and the hiking relations 6449237 and 7385403), and 130 nodes, 7 ways and 3 relations from the hiking cut. `getid -r` follows relation 45757's two `subarea` members down to municipal boundaries, and three of those ways are closed (27986495, 27987273 and 27988360, near Calliano, Samone and Peio). osmium reads each closed way as a polygon of its own; its manual leaves overlapping polygons undefined, and here each one cut a hole. With those three ways removed from the file, the Trentino cut is identical. A `getid` output reduced to the relations' own members was not compared.
+
 ---
 
 ## 0025 — What the package accepts from the network
