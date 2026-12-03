@@ -39,7 +39,7 @@ let package = Package(
                 .product(name: "MapLibre", package: "maplibre-gl-native-distribution", condition: .when(platforms: [.iOS])),
             ],
             // Copied rather than processed, which would flatten the glyph folders into one, and not named Resources,
-            // which fails code signing on the simulator at the bundle's root (`.claude/rules/maplibre.md`, Traps).
+            // which fails code signing on the simulator at the bundle's root ("bundle format unrecognized").
             resources: [.copy("MapAssets")]
         ),
         .target(

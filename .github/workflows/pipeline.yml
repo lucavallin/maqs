@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     # Every workflow and dependabot.yml are listed because tests/test_workflows.py checks them all, and requires
-    # each one here. The Claude Code files are not: claude-config.yml runs their tests without the smoke job's
+    # each one here. Files that have their own test workflow are not, so their tests run without the smoke job's
     # Geofabrik and VersaTiles requests.
     paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml", ".github/workflows/claude-config.yml", ".github/dependabot.yml"]
   pull_request:

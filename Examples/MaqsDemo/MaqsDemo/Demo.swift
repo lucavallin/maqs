@@ -11,8 +11,7 @@ enum Demo {
         var configuration = MaqsConfiguration(layers: [.basemap, .landcover, .terrain, .trails, .places], userAgent: userAgent)
         configuration.backgroundSessionIdentifier = "com.lucavallin.maqs.demo.downloads"
         // Launched with `-onlineTiles NO`, the package hands out no online source: no tile request leaves the device.
-        // The argument arrives as the string "NO", which `bool(forKey:)` reads and a cast to Bool does not
-        // (`.claude/rules/demo.md`, Traps).
+        // The argument arrives as the string "NO", which `bool(forKey:)` reads and a cast to Bool does not.
         let defaults = UserDefaults.standard
         configuration.onlineTiles = defaults.object(forKey: "onlineTiles") == nil || defaults.bool(forKey: "onlineTiles")
         return try Maqs(configuration: configuration)

@@ -201,9 +201,9 @@ def test_the_plan_refuses_an_unknown_region_and_writes_nothing(tmp_path, region)
 
 
 # swift.yml's guards, over a throwaway git tree of the package's shape. The patterns the MapLibre
-# and MV guards share with .claude/hooks/guard-edit.py are compared in test_claude_hooks.py. The
-# spellings they miss (`@_spi(X) import`, `@MainActor public`, `open class`) are
-# BUILD-CI-CONFIG-G2-01 and have no case here.
+# and MV guards share with the edit guard are compared by
+# test_guard_and_swift_workflow_share_their_patterns. The spellings they miss (`@_spi(X) import`,
+# `@MainActor public`, `open class`) are a known gap and have no case here.
 
 GUARDS = job_steps("swift.yml", "guards")
 MAPLIBRE = "MapLibre is imported only by MaqsUI's map layer and its test target"

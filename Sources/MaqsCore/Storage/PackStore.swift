@@ -3,7 +3,7 @@ import Foundation
 /// Owns the storage root: creates it, keeps it out of backups, reads and writes `pack.json`, moves files into place.
 ///
 /// Paths handed to string-path APIs always use `path(percentEncoded: false)`: `URL.path()` percent-encodes
-/// (`Application%20Support`) and would miss real files (the `URL.path()` trap in `.claude/rules/swift.md`).
+/// (`Application%20Support`) and would miss real files (pinned by `StorageTests.spacesInPath`).
 struct PackStore: Sendable {
     let layout: StorageLayout
 

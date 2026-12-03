@@ -12,7 +12,7 @@ struct MapScreen: View {
     var body: some View {
         // The map runs under the status bar and the bottom bar; its centre and fitted boxes keep to what they leave
         // free. The reader keeps to the safe area, so its insets count the bars: a reader that ignores it reports zero
-        // insets (`.claude/rules/demo.md`, Traps). Only the map ignores it.
+        // insets. Only the map ignores it.
         GeometryReader { proxy in
             MaqsMapView(map: model.map)
                 .ignoresSafeArea()

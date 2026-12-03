@@ -54,7 +54,7 @@ jobs:
           # MaqsUITests draws maps in the package's test bundle, so it imports MapLibre too; nothing else may.
           # Any spelling of the import counts (access level, attributes, import kind). Inside MaqsUI only the
           # map view layer under Map/ imports it, and no public declaration names an MLN type (ADR 0017).
-          # .claude/hooks/guard-edit.py checks edits with the same patterns; test_claude_hooks.py keeps them equal.
+          # The edit guard holds the same patterns; test_guard_and_swift_workflow_share_their_patterns keeps them equal.
           import_re='^\s*(@\w+\s+)*((public|package|internal|fileprivate|private)\s+)?import\s+(\w+\s+)?MapLibre\b'
           files=$(grep -rlE --include='*.swift' "$import_re" Sources Tests Examples) || [ "$?" -eq 1 ]
           outside=$(printf '%s\n' "$files" | grep -v -E '^(Sources/MaqsUI|Tests/MaqsUITests)/') || [ "$?" -eq 1 ]
@@ -72,7 +72,7 @@ jobs:
       - name: SwiftUI code is MV, with no ViewModels or Combine-era observation
         shell: bash
         run: |
-          # Views read @Observable models through @State, @Environment, @Bindable or a plain property (CLAUDE.md).
+          # Views read @Observable models through @State, @Environment, @Bindable or a plain property.
           hits=$(grep -rnE --include='*.swift' '\b(ObservableObject|StateObject|ObservedObject|EnvironmentObject)\b|@Published\b|\.environmentObject\(|\b[A-Za-z]*(ViewModel|VM)\b' Sources Tests Examples) || [ "$?" -eq 1 ]
           if [ -n "$hits" ]; then
             printf '%s\n' "$hits"; echo 'a ViewModel or Combine-era observation' >&2; exit 1
@@ -94,7 +94,7 @@ jobs:
             printf '%s\n' "$hits"
             echo 'a required-reason API in Sources: avoid it, or give that target a PrivacyInfo.xcprivacy and narrow this check' >&2; exit 1
           fi
-      # The PreToolUse edit guard sees only Claude's file-tool edits; this scan holds Bash and human edits to
+      # The edit guard sees only file-tool edits; this scan holds Bash and human edits to
       # the same block-level checks (standard-library Python, under a second on the whole tree).
       - name: The edit guard's checks hold for the whole tree
         run: python3 .claude/hooks/guard-edit.py --scan

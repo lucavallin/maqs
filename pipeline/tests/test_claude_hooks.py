@@ -279,7 +279,7 @@ def test_guard_finds_nothing_in_the_repository():
     "rel", ["Sources/MaqsCore/Releases.swift", "Examples/MaqsDemo/ReleasesScreen.swift"]
 )
 def test_scan_refuses_the_github_rest_api_in_client_code(tmp_path, rel):
-    """Clients reach GitHub only through releases/latest/download/ and raw main (R202): the REST
+    """Clients reach GitHub only through releases/latest/download/ and raw main: the REST
     API allows 60 unauthenticated requests an hour per IP. swift.yml's scan step is the CI guard."""
     path = tmp_path / rel
     path.parent.mkdir(parents=True)

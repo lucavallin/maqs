@@ -301,7 +301,7 @@ def test_unit_tests_fail_on_a_text_call_without_an_encoding():
 
 @pytest.mark.parametrize("event", EVENTS)
 def test_claude_config_changes_do_not_start_the_smoke_build(event):
-    # The smoke job makes Geofabrik and VersaTiles requests; the Claude Code files need neither.
+    # The smoke job makes Geofabrik and VersaTiles requests; these files need neither.
     assert not CLAUDE_CONFIG_PATHS & set(triggers(load("pipeline.yml"))[event]["paths"])
 
 
@@ -355,7 +355,7 @@ def test_claude_config_workflow_runs_only_the_config_tests():
 
 
 def test_swift_guards_run_the_edit_guard_scan():
-    # Bash and human edits never meet the PreToolUse hook; the scan applies its block checks.
+    # Bash and human edits never meet the edit guard; the scan applies its block checks.
     steps = load("swift.yml")["jobs"]["guards"]["steps"]
     assert {
         "name": "The edit guard's checks hold for the whole tree",
@@ -422,7 +422,7 @@ def test_swift_guards_never_read_a_grep_error_as_a_pass():
 
 
 def test_swift_guards_compare_the_demo_maplibre_pin_with_the_root():
-    """R200: Xcode keeps the demo's pin while it fits the range, so a root bump needs this check."""
+    """Xcode keeps the demo's pin while it fits the range, so a root bump needs this check."""
     step = guards_step("The demo pins MapLibre to the root's version and revision")
     run = step["run"]
     assert step["shell"] == "bash"
