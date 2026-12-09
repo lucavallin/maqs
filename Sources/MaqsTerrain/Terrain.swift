@@ -298,7 +298,8 @@ public actor Terrain {
     /// The disk cache is emptied by `URLSession.reset`, through this terrain's online session or, without an online
     /// source, a session opened on the same cache directory, so tiles an earlier launch fetched go too. When the call
     /// returns, the cache answers no request and its database names no tile; URLSession has moved the tiles' bodies
-    /// aside and deletes them on its own thread a moment later. The call cannot fail and can be repeated. Afterwards
+    /// aside and deletes them on its own thread a moment later, or, while every thread of Swift's cooperative pool is
+    /// busy, once one is free (seen on the iOS Simulator). The call cannot fail and can be repeated. Afterwards
     /// the online source fetches tiles again as calls need them, and the caches fill as before.
     ///
     /// Call it while no other call of this terrain runs, on the one `Terrain` the app shares. A call that runs

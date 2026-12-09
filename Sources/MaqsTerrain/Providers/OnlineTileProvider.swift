@@ -109,8 +109,9 @@ actor OnlineTileProvider: TileProvider {
     }
 
     /// Empties the session's HTTP cache. When it returns, the cache answers nothing and its database names no tile;
-    /// URLSession has moved the stored bodies aside (into `fsCachedData_remove`, seen on macOS) and deletes them on its
-    /// own thread a moment later. A request already sent stores its tile when it arrives.
+    /// URLSession has moved the stored bodies aside (into `fsCachedData_remove`, seen on macOS and the iOS Simulator)
+    /// and deletes them on its own thread a moment later, or, while every thread of Swift's cooperative pool is busy,
+    /// once one is free (seen on the iOS Simulator). A request already sent stores its tile when it arrives.
     nonisolated func clearCache() async {
         await session.reset()
     }

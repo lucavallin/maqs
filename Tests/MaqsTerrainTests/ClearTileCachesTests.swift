@@ -58,26 +58,61 @@ import Testing
         return nil
     }
 
-    /// Waits until `condition` holds, polling rather than sleeping; the suite's time limit ends a wait that never ends.
-    private static func waitUntil(_ condition: () -> Bool) async throws {
+    /// Every file under `directory`, as its folder and name, marked when it holds the stored body or the tile's URL.
+    private static func contents(of directory: URL) -> String {
+        guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else {
+            return "none"
+        }
+        var names: [String] = []
+        for case let file as URL in files {
+            let data = try? Data(contentsOf: file)
+            let marks = [(marker, "body"), (tilePath, "URL")].filter { data?.range(of: $0.0) != nil }.map(\.1)
+            names.append("\(file.deletingLastPathComponent().lastPathComponent)/\(file.lastPathComponent)"
+                + (marks.isEmpty ? "" : " (\(marks.joined(separator: ", ")))"))
+        }
+        return names.isEmpty ? "none" : names.sorted().joined(separator: "; ")
+    }
+
+    /// Waits until `condition` holds, looking again every 10 ms and asleep in between. What it waits for, such as the
+    /// deletion of the bodies a reset set aside, runs on URLSession's own threads, which did not run while every thread
+    /// of Swift's cooperative pool was busy: a body stayed in `fsCachedData_remove` as long as one task per core spun
+    /// on the pool (iOS 27 Simulator, 2026-12-09). A wait that spun with `Task.yield()` kept a pool thread busy itself,
+    /// and on CI's three-core runner, beside the target's heavy terrain tests, two of these tests waited out their time
+    /// limit, as they did on the simulator with all but one pool thread held, where these waits pass in about a
+    /// second. The time limit ends a wait that never ends, with an issue that lists what `directory` holds.
+    private static func waitUntil(listing directory: URL? = nil, sourceLocation: SourceLocation = #_sourceLocation,
+                                  _ condition: () -> Bool) async throws {
         while !condition() {
-            try Task.checkCancellation()
-            await Task.yield()
+            do {
+                try await Task.sleep(for: .milliseconds(10))
+            } catch {
+                if let directory {
+                    Issue.record("cancelled while waiting; the cache directory holds: \(contents(of: directory))",
+                                 sourceLocation: sourceLocation)
+                }
+                throw error
+            }
         }
     }
 
     /// Waits until URLCache, which writes in the background, has put the stored response's body and its request's
     /// URL in files under `directory`.
-    private static func waitUntilOnDisk(under directory: URL) async throws {
-        try await waitUntil { file(under: directory, holding: marker) != nil && file(under: directory, holding: tilePath) != nil }
+    private static func waitUntilOnDisk(under directory: URL,
+                                        sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await waitUntil(listing: directory, sourceLocation: sourceLocation) {
+            file(under: directory, holding: marker) != nil && file(under: directory, holding: tilePath) != nil
+        }
     }
 
     /// Checks what `clearTileCaches` leaves under `directory` when it returns: no file holds the tile's URL. URLSession
     /// has moved the stored bodies aside by then and deletes them on its own thread (`fsCachedData_remove`, seen on
-    /// macOS), so the body is waited for: under load it outlives the call by a moment.
-    private static func expectCleared(under directory: URL) async throws {
-        #expect(file(under: directory, holding: tilePath) == nil)
-        try await waitUntil { file(under: directory, holding: marker) == nil }
+    /// macOS and the iOS Simulator), so the body is waited for: under load it outlives the call by a moment.
+    private static func expectCleared(under directory: URL,
+                                      sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        #expect(file(under: directory, holding: tilePath) == nil, sourceLocation: sourceLocation)
+        try await waitUntil(listing: directory, sourceLocation: sourceLocation) {
+            file(under: directory, holding: marker) == nil
+        }
     }
 
     @Test func clearingEmptiesTheOnlineTilesOnDiskAndTheTilesInMemory() async throws {
