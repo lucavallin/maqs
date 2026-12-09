@@ -245,7 +245,7 @@ jobs:
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - run: uv sync
         working-directory: pipeline
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: dist-*
           path: artifacts
