@@ -35,9 +35,12 @@ extension SharedGatewaySuite {
             try #require(URL(string: "https://tiles.example.org/maqs-tests/\(UUID().uuidString).json"))
         }
 
-        /// Puts `url` in MapLibre's ambient cache, as if MapLibre had fetched it, and returns once it is stored.
+        /// Puts `url` in MapLibre's ambient cache, as if MapLibre had fetched it, and returns once it is stored. MapLibre
+        /// hands the completion to the run loop of the thread that asks, so the call is made on the main thread, whose
+        /// run loop runs; from a thread of the cooperative pool the completion never comes.
         private func preload(_ url: URL) async throws {
             let error: (any Error)? = try await waitForCallback { done in
+                #expect(Thread.isMainThread, "preload's completion would go to a run loop that never runs")
                 MLNOfflineStorage.shared.preload(Data(repeating: 1, count: 4_096), for: url, modificationDate: nil,
                                                  expirationDate: nil, eTag: nil, mustRevalidate: false) { _, error in
                     done(error)

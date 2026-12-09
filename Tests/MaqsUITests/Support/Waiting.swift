@@ -25,16 +25,22 @@ func waitUntil(_ condition: @escaping @MainActor () -> Bool) async throws {
 }
 
 /// The value `start` hands the completion it is given, as `withCheckedContinuation` would return it. Cancellation
-/// throws `CancellationError` instead, so the suite's time limit ends a wait whose completion is never called instead
-/// of hanging the run; a completion called after that is ignored. `start` runs at once, in the caller's isolation.
+/// before the completion throws `CancellationError` instead, so the suite's time limit ends a wait whose completion is
+/// never called instead of hanging the run; a completion called after that is ignored. `start` runs at once, in the
+/// caller's isolation.
 func waitForCallback<Value: Sendable>(
     isolation: isolated (any Actor)? = #isolation, _ start: (@escaping @Sendable (Value) -> Void) -> Void
 ) async throws -> Value {
     let once = ResumeOnce<Value>()
+    // `start` is called here, where this function is isolated to `isolation`, not in the closure below: with Swift 6.3's
+    // `withTaskCancellationHandler` (Xcode 26.6) that closure runs on the global executor, so `start` ran on a thread of
+    // the cooperative pool. MapLibre's `preload` hands its completion to the run loop of the thread that called it,
+    // which a pool thread never runs, and the completion never came (CI, 2026-12-09). Swift 6.4's overloads are
+    // `nonisolated(nonsending)`, which hid this locally. `ResumeOnce` keeps a result that comes before `arm`.
+    start { once.resume(with: .success($0)) }
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
             once.arm(continuation)
-            start { once.resume(with: .success($0)) }
         }
     } onCancel: {
         once.resume(with: .failure(CancellationError()))
