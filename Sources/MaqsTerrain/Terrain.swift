@@ -44,18 +44,25 @@ public actor Terrain {
     private let cache: TileCache
     /// The cache bound; every call sizes its batches of tiles by it.
     private let memoryCacheBytes: Int
-    /// Bumped by `setArchives`; a load that started under an older value does not cache its tiles, whose provider indexes are stale.
+    /// Bumped by `setArchives` and `clearTileCaches`; a load that started under an older value does not cache its tiles,
+    /// whose provider indexes are stale or which the clear was to erase.
     private var generation = 0
     /// Told of every archive that fails to open in `setArchives`; nil unless a test passes one.
     private let logSink: (@Sendable (TerrainLogEvent) -> Void)?
     /// Runs `dropCachedTiles()` on the system's memory-pressure events while this terrain lives.
     private let memoryPressure: MemoryPressureWatch
+    /// The configuration's directory and size of the online tiles' disk cache, which `clearTileCaches` opens itself
+    /// when no online provider holds it: a terrain made without an online source still clears what an earlier launch
+    /// fetched. Nil when the configuration names no directory.
+    private let diskCache: (directory: URL, bytes: Int)?
 
     /// Local providers come first, the one with the highest zoom first; online providers last.
-    init(providers: [any TileProvider], memoryCacheBytes: Int, logSink: (@Sendable (TerrainLogEvent) -> Void)? = nil) {
+    init(providers: [any TileProvider], memoryCacheBytes: Int, diskCache: (directory: URL, bytes: Int)? = nil,
+         logSink: (@Sendable (TerrainLogEvent) -> Void)? = nil) {
         self.providers = Self.ordered(providers)
         self.cache = TileCache(byteLimit: memoryCacheBytes)
         self.memoryCacheBytes = memoryCacheBytes
+        self.diskCache = diskCache
         self.logSink = logSink
         // Stored before the handler captures `self`: after that capture the init may not touch a stored property.
         let memoryPressure = MemoryPressureWatch()
@@ -87,7 +94,8 @@ public actor Terrain {
                 cacheDirectory: configuration.cacheDirectory, diskCacheBytes: configuration.diskCacheBytes, now: configuration.now,
                 logSink: logSink))
         }
-        self.init(providers: providers, memoryCacheBytes: configuration.memoryCacheBytes, logSink: logSink)
+        self.init(providers: providers, memoryCacheBytes: configuration.memoryCacheBytes,
+                  diskCache: configuration.cacheDirectory.map { ($0, configuration.diskCacheBytes) }, logSink: logSink)
     }
 
     /// Opens every archive. One that fails is logged with its file name and the error case, reported to `logSink`, and
@@ -255,7 +263,8 @@ public actor Terrain {
                 }
                 next = batch.endIndex
                 // setArchives may have run while the batch loaded; the points still to sample were located with the old
-                // providers, whose indexes are stale, so they are located again.
+                // providers, whose indexes are stale, so they are located again. After clearTileCaches they find the
+                // same tiles.
                 if generation != locatedUnder, next < tiles.count {
                     unsampled = tiles[next...].flatMap { indexesByTile[$0] ?? [] }.sorted()
                     break
@@ -280,6 +289,31 @@ public actor Terrain {
         let bytes = cache.byteCount
         cache.removeAll()
         logger.debug("tile cache emptied on memory pressure, \(bytes, privacy: .public) bytes")
+    }
+
+    /// Erases the tiles this terrain keeps for the app: the online tiles in its HTTP cache on disk, which show roughly
+    /// where online calls looked, and the decoded tiles in memory. The archives it reads stay as they are; deleting an
+    /// installed region is the job of whatever installed it.
+    ///
+    /// The disk cache is emptied by `URLSession.reset`, through this terrain's online session or, without an online
+    /// source, a session opened on the same cache directory, so tiles an earlier launch fetched go too. When the call
+    /// returns, the cache answers no request and its database names no tile; URLSession has moved the tiles' bodies
+    /// aside and deletes them on its own thread a moment later. The call cannot fail and can be repeated. Afterwards
+    /// the online source fetches tiles again as calls need them, and the caches fill as before.
+    ///
+    /// Call it while no other call of this terrain runs, on the one `Terrain` the app shares. A call that runs
+    /// meanwhile still answers, and puts none of the tiles it loaded before the clear ended back in memory, but a tile
+    /// it is fetching online goes to the disk cache when it arrives.
+    public func clearTileCaches() async {
+        if let online = providers.lazy.compactMap({ $0 as? OnlineTileProvider }).first {
+            await online.clearCache()
+        } else if let diskCache {
+            await OnlineTileProvider.clearCache(at: diskCache.directory, diskCacheBytes: diskCache.bytes)
+        }
+        // After the disk, so a load that started before the clear ended does not cache its tiles (see `load`).
+        generation += 1
+        cache.removeAll()
+        logger.info("terrain tile caches cleared")
     }
 
     /// Bytes held by the tile cache, for tests.

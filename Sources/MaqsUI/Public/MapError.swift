@@ -1,6 +1,6 @@
 import Foundation
 
-/// What can go wrong when the map prepares its style or reads its bundled resources.
+/// What can go wrong when the map prepares its style, reads its bundled resources or clears its tile cache.
 ///
 /// Messages are in English. An app that localizes switches on the cases and supplies its own text.
 public enum MapError: Error, Equatable, LocalizedError {
@@ -12,6 +12,9 @@ public enum MapError: Error, Equatable, LocalizedError {
     case basemapNotConfigured
     /// A file bundled with the package is absent. The associated value is the file's last path component.
     case resourcesMissing(String)
+    /// MapLibre reported that it could not clear its tile cache (`MaqsMap.clearTileCache()`), so the tiles may still
+    /// be on the device.
+    case tileCacheNotCleared
 
     /// A message for the user that says what to do.
     public var errorDescription: String? {
@@ -24,6 +27,8 @@ public enum MapError: Error, Equatable, LocalizedError {
             "The map needs the basemap layer. Add .basemap to the layers of the MaqsConfiguration the app creates Maqs with."
         case .resourcesMissing(let name):
             "The map resource \(name) is missing from the app bundle. Rebuild the app and make sure the Maqs package resources are included."
+        case .tileCacheNotCleared:
+            "The map's tile cache could not be cleared, so the map tiles seen earlier may still be on this device. Try again."
         }
     }
 }

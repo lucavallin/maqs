@@ -15,8 +15,9 @@ the PMTiles archives of the installed regions. Every tile request of the map goe
 Inside an installed region it answers from the downloaded files and sends nothing, even with signal; elsewhere it
 fetches the online provider's tiles with the User-Agent the app configured in `Maqs`, and after a 429 it pauses them
 for at least a minute (``MaqsMap/onlineTilesPaused``). With no network the map shows what it cached from earlier
-viewing. Only the layers the app's `MaqsConfiguration` names are drawn or requested. A tile request carries tile
-coordinates, never the user's position.
+viewing; ``MaqsMap/clearTileCache()`` erases that cache, for an app that lets the user erase its data. Only the layers
+the app's `MaqsConfiguration` names are drawn or requested. A tile request carries tile coordinates, never the user's
+position.
 
 The module is the only one in the package that links MapLibre Native, and no public declaration names a MapLibre
 type. MapLibre's binary is iOS-only, so the map draws on iOS and iPadOS. On macOS the module still builds, with the

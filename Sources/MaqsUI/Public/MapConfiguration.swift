@@ -19,6 +19,7 @@ public struct MapConfiguration: Sendable, Equatable {
     /// The size of MapLibre's tile cache on disk, which keeps tiles seen online for use without a network. It applies
     /// only when the first `MaqsMap` of the process is created; `nil` keeps MapLibre's default of 50 MiB, and 0 turns
     /// the cache off. A negative size, or one MapLibre refuses to set, is only logged, and the cache keeps its size.
+    /// `MaqsMap.clearTileCache()` empties it.
     public var ambientCacheBytes: Int?
 
     /// Creates a configuration; every value has a default.

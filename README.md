@@ -146,9 +146,12 @@ let fan = try PanoramaBearings(centre: 22, halfWidth: 15, step: 0.5)
 let ridges = try await terrain.panorama(from: Observer(coordinate: here), bearings: fan,
                                         bands: [0, 10_000, 30_000, 60_000, 200_000])
 print(ridges.columns.first?.ridges.map { $0?.angle } as Any)       // radians above the eye, nil where a band has no ground
+
+// When the user erases the app's data: the online tiles on disk and the decoded tiles in memory go.
+await terrain.clearTileCaches()
 ```
 
-Inside an installed region the elevations come from the pack, and a look fetches online only the ground beyond the pack's border. Elsewhere the package fetches VersaTiles' tiles through the HTTP cache, at most four at a time and 128 per call, and pauses after a 429. A missing value carries its reason, so an app can tell "no data here" from "try again later". Create one `Terrain` and share it: the pause after a 429, the limit of four requests and the HTTP cache directory belong to one instance, so a second instance would double the requests and ignore the first one's pause. The tiles of one online look give away roughly where the user stands, to about 500 m; an app that must not reveal that sets `onlineTiles` to `false`, and `onlineSources` is then nil. After an install, an update or a removal, pass the new file URLs to `terrain.setArchives(_:)`. [`docs/architecture.md`](docs/architecture.md#terrain) describes the sources, the results and the online path, and ADR 0015 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
+Inside an installed region the elevations come from the pack, and a look fetches online only the ground beyond the pack's border. Elsewhere the package fetches VersaTiles' tiles through the HTTP cache, at most four at a time and 128 per call, and pauses after a 429. A missing value carries its reason, so an app can tell "no data here" from "try again later". Create one `Terrain` and share it: the pause after a 429, the limit of four requests and the HTTP cache directory belong to one instance, so a second instance would double the requests and ignore the first one's pause. The tiles of one online look give away roughly where the user stands, to about 500 m; an app that must not reveal that sets `onlineTiles` to `false`, and `onlineSources` is then nil. `terrain.clearTileCaches()` erases the tiles the terrain kept, including those an earlier launch fetched online; it cannot fail, and the archives stay. Call it while no other terrain call runs, since one that does stores the tiles it is fetching. After an install, an update or a removal, pass the new file URLs to `terrain.setArchives(_:)`. [`docs/architecture.md`](docs/architecture.md#terrain) describes the sources, the results and the online path, and ADR 0015 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
 
 `MaqsData` imports no other product either: it takes the SQLite files of the installed packs and works offline. Continuing the example (`MaqsCore` is imported only for `Layer` and the installed `pack`; `terrain`, `here` and `Observer` come from the `MaqsTerrain` block):
 
@@ -215,6 +218,9 @@ map.onTap = { [weak map] tap in                               // what the tap to
 }
 map.onLongPress = { tap in print("held at", tap.coordinate) }  // a half-second hold, reported once
 
+// When the user erases the app's data: MapLibre's tile cache, which every map of the process shares.
+Task { try await map.clearTileCache() }                       // throws MapError.tileCacheNotCleared if MapLibre fails
+
 struct MapScreen: View {
     let map: MaqsMap
     var body: some View {
@@ -225,7 +231,7 @@ struct MapScreen: View {
 }
 ```
 
-Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so.
+Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so. What the map cached shows the areas it showed; `clearTileCache()` erases it through MapLibre, for every map of the process, and leaves the installed packs and the tiles a map is drawing.
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
@@ -454,8 +460,9 @@ MaqsTerrain/
 ├── Providers/
 │   ├── TileProvider.swift         # the provider protocol; online failures are values, local errors are thrown
 │   ├── LocalTileProvider.swift    # tiles from an installed PMTiles archive
-│   ├── OnlineTileProvider.swift   # a terrarium source online: identifying User-Agent, HTTP cache, four requests
-│   │                              #   at once, one request per tile however many callers want it
+│   ├── OnlineTileProvider.swift   # a terrarium source online: identifying User-Agent, HTTP cache and its
+│   │                              #   clearing, no cookies, four requests at once, one request per tile however
+│   │                              #   many callers want it
 │   ├── SameOriginRedirects.swift  # online tiles follow a redirect only to the same scheme, host and port
 │   ├── AsyncLimiter.swift         # at most N bodies at once, in arrival order, cancellable while waiting
 │   └── CoolDown.swift             # the pause after a 429: 60 s, doubling to 900 s
@@ -542,13 +549,15 @@ MaqsUI/
 │   │                              #   connectivity, credits; the first one in a process sets up the gateway
 │   ├── MaqsMap+Packs.swift        # reads the packs, their archive headers and the online sources; the offer
 │   ├── MaqsMap+Style.swift        # builds the light and dark styles off the main actor; credits, gateway set-up
+│   ├── MaqsMap+TileCache.swift    # clearTileCache(): erases MapLibre's tile cache, which every map shares
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
 │   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
 │   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it
-│   ├── MapNetwork.swift           # MapLibre's network set-up, once per process, before the first map view
+│   ├── MapNetwork.swift           # MapLibre's network set-up, once per process, before the first map view; the
+│   │                              #   call that clears MapLibre's tile cache, only after it
 │   ├── MapInputs.swift            # the online sources and installed packs turned into the style's templates, the
 │   │                              #   gateway's routing table, the overlay sources and the credit inputs; each
 │   │                              #   archive's zoom range and bounds
@@ -613,7 +622,8 @@ Tests/
 ├── MaqsTerrainTests/               # terrarium decoding, Web Mercator, tiles and their cache, local and online
 │   │                               #   providers, the limiter and cool-down, sampling and batching, elevation,
 │   │                               #   grids, profiles, the Earth model, visibility, the panorama, zoom bands,
-│   │                               #   configuration and errors; FullLookMeasurement prints timings
+│   │                               #   clearing the caches, configuration and errors; FullLookMeasurement
+│   │                               #   prints timings
 │   └── Support/                    # SyntheticTerrain, GatedTerrain, Golden
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
 │   │                               #   kinds, roads and the lookahead, curvature, polylines, geodesy, files
@@ -627,7 +637,7 @@ Tests/
     │                               #   markers, marker images and accessibility, the gateway, router and
     │                               #   templates, the pause, region offers, style loads, tap runs; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
-    │                               #   behind a network tripwire
+    │                               #   behind a network tripwire, and MapLibre's tile cache cleared
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AccessibilityTree, Waiting
 ```
 
@@ -964,6 +974,14 @@ must not reveal the user's position sets `onlineTiles` to `false`: then
 request. `MaqsUI` never asks for location permission. Installed files are kept
 out of iCloud backups, and a download is verified by size and SHA-256 before it
 is installed.
+
+The tiles fetched online stay on the device, in two caches that show roughly
+where the user looked: `MaqsTerrain`'s HTTP cache under `Caches/Maqs/terrain-tiles`
+and MapLibre's tile cache of the areas the map showed. An app that lets the
+user erase its data calls `Terrain.clearTileCaches()` and
+`MaqsMap.clearTileCache()`, and removes the installed packs with
+`Maqs.remove(_:)`. The cached `manifest.json` and `sources.json` carry no
+position and stay.
 
 ## Conventions
 

@@ -32,8 +32,9 @@ that places them within about 500 m, by a rough estimate. An app with a strict p
 and the package then sends nothing. The package never logs a position in the clear.
 
 Decoded tiles are cached up to ``TerrainConfiguration/memoryCacheBytes``, 64 MiB by default, and the cache is emptied
-when the system reports memory pressure. The module builds for iOS and macOS alike and draws nothing. Its error
-messages are in English; an app that localizes switches on the cases.
+when the system reports memory pressure. ``Terrain/clearTileCaches()`` erases both caches, for an app that lets the user
+erase its data: the online tiles on disk place the observer as their requests did. The module builds for iOS and macOS
+alike and draws nothing. Its error messages are in English; an app that localizes switches on the cases.
 
 ## Topics
 

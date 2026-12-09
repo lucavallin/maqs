@@ -7,11 +7,13 @@ import UIKit
 import os
 
 /// What a map needs from its surroundings, replaced in tests: the base of the gateway's session, where connectivity
-/// comes from and how often the gateway's pause and counters are read.
+/// comes from, how often the gateway's pause and counters are read, and what clears MapLibre's tile cache.
 struct MapSeams {
     var gatewaySession: URLSessionConfiguration = .ephemeral
     var connectivity: () -> AsyncStream<Connectivity> = { Connectivity.updates() }
     var gatewayReadInterval: Duration = .seconds(5)
+    /// Clears MapLibre's tile cache and returns the error it reports, if any.
+    var clearTileCache: @MainActor () async -> (any Error)? = { await MapNetwork.clearAmbientCache() }
 }
 
 /// The two assembled styles; the view shows the one of its colour scheme.

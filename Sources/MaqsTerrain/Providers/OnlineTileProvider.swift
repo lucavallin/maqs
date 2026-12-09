@@ -70,7 +70,8 @@ actor OnlineTileProvider: TileProvider {
     private var nextID: UInt64 = 0
 
     /// `userAgent` is sent as given, so it already carries the package token; it goes on the session and again on each
-    /// request. `cacheDirectory` nil keeps the configuration's own `urlCache`.
+    /// request. `cacheDirectory` nil keeps the configuration's own `urlCache`, which `clearCache` then empties: a test
+    /// seam only, since every `Terrain` the public API makes names a directory.
     init(source: OnlineTerrainSource, userAgent: String, sessionConfiguration: URLSessionConfiguration,
          cacheDirectory: URL?, diskCacheBytes: Int, now: @escaping @Sendable () -> ContinuousClock.Instant,
          logSink: (@Sendable (TerrainLogEvent) -> Void)? = nil) {
@@ -82,6 +83,7 @@ actor OnlineTileProvider: TileProvider {
         if let cacheDirectory {
             configuration.urlCache = URLCache(memoryCapacity: 0, diskCapacity: diskCacheBytes, directory: cacheDirectory)
         }
+        Self.dropCookiesAndCredentials(configuration)
         // The server's Cache-Control decides: a repeated look within its lifetime costs no request.
         configuration.requestCachePolicy = .useProtocolCachePolicy
         configuration.timeoutIntervalForResource = Self.resourceTimeout
@@ -96,6 +98,33 @@ actor OnlineTileProvider: TileProvider {
     }
 
     deinit {
+        session.finishTasksAndInvalidate()
+    }
+
+    /// Tile requests need no cookie and no credential, and `URLSession.reset`, which `clearCache` runs, empties a
+    /// session's cookie and credential stores along with its cache: by default the app's shared ones.
+    private static func dropCookiesAndCredentials(_ configuration: URLSessionConfiguration) {
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+    }
+
+    /// Empties the session's HTTP cache. When it returns, the cache answers nothing and its database names no tile;
+    /// URLSession has moved the stored bodies aside (into `fsCachedData_remove`, seen on macOS) and deletes them on its
+    /// own thread a moment later. A request already sent stores its tile when it arrives.
+    nonisolated func clearCache() async {
+        await session.reset()
+    }
+
+    /// Empties the HTTP cache at `directory` that no provider of the process holds, such as one an earlier launch with
+    /// an online source left, through a session opened on it for this and invalidated after. Where no cache directory
+    /// exists, nothing is created.
+    static func clearCache(at directory: URL, diskCacheBytes: Int) async {
+        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = URLCache(memoryCapacity: 0, diskCapacity: diskCacheBytes, directory: directory)
+        dropCookiesAndCredentials(configuration)
+        let session = URLSession(configuration: configuration)
+        await session.reset()
         session.finishTasksAndInvalidate()
     }
 

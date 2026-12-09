@@ -35,5 +35,15 @@ import os
         }
         logger.info("map network prepared: the tile gateway answers first")
     }
+
+    /// Empties MapLibre's ambient cache through its own `clearAmbientCache` and returns the error MapLibre reports, if
+    /// any. Only after `prepare`: the first use of `MLNOfflineStorage` builds MapLibre's network file source, whose
+    /// session is made then, so a use before the gateway is in place would leave the gateway out of every tile request.
+    static func clearAmbientCache() async -> (any Error)? {
+        await withCheckedContinuation { continuation in
+            // MapLibre calls this on the main queue once its database thread has run the deletion.
+            MLNOfflineStorage.shared.clearAmbientCache { error in continuation.resume(returning: error) }
+        }
+    }
 }
 #endif

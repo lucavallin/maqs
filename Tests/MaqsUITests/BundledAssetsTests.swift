@@ -91,6 +91,9 @@ import Testing
          "Add .basemap to the layers of the MaqsConfiguration the app creates Maqs with."),
         (.resourcesMissing("x.json"), "The map resource x.json is missing from the app bundle.",
          "Rebuild the app and make sure the Maqs package resources are included."),
+        (.tileCacheNotCleared,
+         "The map's tile cache could not be cleared, so the map tiles seen earlier may still be on this device.",
+         "Try again."),
     ])
     func everyMapErrorSaysWhatWentWrongThenWhatToDo(error: MapError, wentWrong: String, whatToDo: String) {
         #expect(error.errorDescription == "\(wentWrong) \(whatToDo)")
