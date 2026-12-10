@@ -25,7 +25,10 @@ env:
   UV_LOCKED: 1
 
 concurrency:
-  group: pipeline-${{ github.ref }}
+  # A pull request's runs share a group, because each one diffs the whole pull request with its base.
+  # A push to main gets a group of its own: its `changes` job diffs that push alone, so a later run
+  # that cancelled or replaced it could skip the very jobs this push needed.
+  group: pipeline-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   # Only PR runs cancel each other; a run on main always finishes and uploads its artifact.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

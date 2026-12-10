@@ -359,6 +359,20 @@ def test_the_changes_job_diffs_the_whole_history_with_the_base_through_env(name)
     assert job["runs-on"] == "ubuntu-24.04"
 
 
+@pytest.mark.parametrize("name", GATED)
+def test_a_push_to_main_is_never_cancelled_by_a_later_run(name):
+    """A push's `changes` job diffs that push alone, so a later push that cancelled its run, or
+    replaced it while pending, could skip the jobs it needed (a docs-only push after a Swift one).
+    Each push gets a concurrency group of its own; a pull request's runs still share one, since
+    each diffs the whole pull request."""
+    stem = name.removesuffix(".yml")
+    group = load(name)["concurrency"]["group"]
+    assert (
+        group
+        == f"{stem}-${{{{ github.event_name == 'pull_request' && github.ref || github.sha }}}}"
+    )
+
+
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_pipeline_jobs_run_when_any_workflow_changes(name):
     # This file's tests read every workflow, and pipeline.yml's unit job is what runs them.
