@@ -41,4 +41,4 @@ MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Pac
 
 ## Pull requests
 
-Every change ships with its tests. Documentation that the change makes wrong is updated in the same pull request, and a decision that is expensive to reverse gets an ADR. Commit messages follow `type(scope): summary`, for example `fix(core): reject a manifest with a foreign host`.
+Every change ships with its tests. Documentation that the change makes wrong is updated in the same pull request, and a decision that is expensive to reverse gets an ADR. The pull request template lists the checks to run first; `main` takes a pull request once CI's required checks pass ([`README.md`](README.md#branch-protection--pr-policy-github-settings)). Commit messages follow `type(scope): summary`, for example `fix(core): reject a manifest with a foreign host`.
