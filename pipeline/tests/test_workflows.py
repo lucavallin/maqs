@@ -795,18 +795,25 @@ def test_gate_tools_are_pinned_exactly():
     assert [spec for spec in dev if not re.fullmatch(r"[\w.-]+==[\w.]+", spec)] == []
 
 
-def test_dependabot_proposes_monthly_updates_for_every_pinned_ecosystem():
+def test_dependabot_proposes_weekly_grouped_updates_for_every_pinned_ecosystem():
     """A SHA-pinned action gets no Dependabot alert, so version updates are the only signal for it.
-    Monthly, because a pull request that touches swift.yml or Package.resolved runs the macOS jobs;
-    one dependency per pull request (no groups). No workflow can merge them: only the release job,
-    which never runs on a pull request, gets more than `contents: read`
-    (test_token_is_read_only_unless_a_job_needs_more)."""
+    Weekly, as in the owner's other repositories, with an ecosystem's minor and patch updates in
+    one pull request, so a week starts the macOS jobs at most once per ecosystem; a major update
+    still comes alone. pytest and ruff stay out of the uv group, because they decide whether CI
+    passes: each arrives in a pull request of its own (test_gate_tools_are_pinned_exactly). No
+    workflow can merge them: only the release job, which never runs on a pull request, gets more
+    than `contents: read` (test_token_is_read_only_unless_a_job_needs_more)."""
     doc = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     assert doc["version"] == 2
     updates = {(u["package-ecosystem"], u["directory"]): u for u in doc["updates"]}
     assert len(updates) == len(doc["updates"])
     assert set(updates) == {("swift", "/"), ("uv", "/pipeline"), ("github-actions", "/")}
-    for update in updates.values():
-        assert update["schedule"] == {"interval": "monthly"}
-        assert "groups" not in update
+    for (ecosystem, _), update in updates.items():
+        assert update["schedule"] == {"interval": "weekly"}
+        assert update["open-pull-requests-limit"] == 5
+        [group] = update["groups"].values()
+        expected = {"update-types": ["minor", "patch"]}
+        if ecosystem == "uv":
+            expected["exclude-patterns"] = ["pytest", "ruff"]
+        assert group == expected, ecosystem
     assert changes(".github/dependabot.yml")["pipeline"]

@@ -1,7 +1,9 @@
-# Dependabot version updates for every pinned ecosystem (ADR 0013, amendment 2026-12-02). Dependabot only opens
-# pull requests, one dependency each; nothing merges them automatically, and each one passes the same CI gates and
-# review as any other change. Monthly, because a pull request that touches swift.yml or Package.resolved runs the
-# slow, queued macOS jobs. Security updates are a repository setting and stay on.
+# Dependabot version updates for every pinned ecosystem (ADR 0013, amendments 2026-12-02 and 2026-12-10). Dependabot
+# only opens pull requests; nothing merges them automatically, and each one passes the same CI gates and review as any
+# other change. Weekly and grouped, as in the owner's other repositories: an ecosystem's minor and patch updates arrive
+# together in one pull request, so a week costs at most one run of the slow, queued macOS jobs per ecosystem that
+# touches swift.yml or Package.resolved, and a major update still gets a pull request of its own. Security updates
+# are a repository setting and stay on.
 version: 2
 updates:
   # Package.swift and the root Package.resolved (MapLibre Native). Dependabot does not touch the demo's
@@ -11,20 +13,33 @@ updates:
   - package-ecosystem: swift
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      swift-minor-patch:
+        update-types: ["minor", "patch"]
 
-  # pipeline/pyproject.toml and pipeline/uv.lock. pytest and ruff are pinned exactly: raise one in its own pull
-  # request that also fixes what the new version reports.
+  # pipeline/pyproject.toml and pipeline/uv.lock. pytest and ruff are pinned exactly and decide whether CI passes, so
+  # they stay out of the group: each arrives in its own pull request, which also fixes what the new version reports.
   - package-ecosystem: uv
     directory: /pipeline
     schedule:
-      interval: monthly
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      uv-minor-patch:
+        update-types: ["minor", "patch"]
+        exclude-patterns: ["pytest", "ruff"]
 
-  # The actions in .github/workflows. A SHA-pinned action gets no Dependabot alert, so these pull requests are the
-  # only signal for it; each moves the SHA and its version comment together. Before merging a new major of
-  # astral-sh/setup-uv, read its release notes for the inputs the workflows rely on (enable-cache, and github-token,
-  # which defaults to the job's token).
+  # The actions in .github/workflows, every one pinned to a commit SHA (the repository refuses any other). A SHA-pinned
+  # action gets no Dependabot alert, so these pull requests are the only signal for it; each moves the SHA and its
+  # version comment together. Before merging a new major of astral-sh/setup-uv, read its release notes for the inputs
+  # the workflows rely on (enable-cache, and github-token, which defaults to the job's token).
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-patch:
+        update-types: ["minor", "patch"]
