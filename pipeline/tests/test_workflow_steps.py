@@ -601,3 +601,110 @@ def test_a_guard_fails_when_git_cannot_list_the_files(tmp_path, name):
     result = run_step(GUARDS[name], root, environment(tmp_path), tmp_path)
     assert result.returncode != 0
     assert "fatal: not a git repository" in result.stderr
+
+
+# The `changes` job of each gated workflow: scripts/ci-changes.sh over a throwaway git history,
+# run by the step's own body with BASE and GITHUB_SHA as a push or a pull request sets them. The
+# script is the repository's; test_workflows.py checks the answers for single paths with --files.
+
+CHANGES_STEP = "Which workflows does the change concern?"
+ALL_TRUE = {"pipeline": "true", "swift": "true", "claude": "true"}
+
+
+def git(root: Path, tmp_path: Path, *argv: str) -> str:
+    result = subprocess.run(
+        ["git", "-c", "user.name=ci", "-c", "user.email=ci@example.invalid", *argv],
+        cwd=root,
+        env=environment(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def history(tmp_path: Path, *commits: dict[str, str | None]) -> tuple[Path, list[str]]:
+    """A repository holding scripts/ci-changes.sh, then one commit per mapping of path to content
+    (None deletes the path); returns its root and every commit's SHA, the first one included."""
+    root = tmp_path / "repo"
+    script = root / "scripts" / "ci-changes.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copy(REPO / "scripts" / "ci-changes.sh", script)
+    git(root, tmp_path, "init", "-q")
+    shas = []
+    for files in ({}, *commits):
+        for rel, content in files.items():
+            if content is None:
+                (root / rel).unlink()
+            else:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(content, encoding="utf-8")
+        git(root, tmp_path, "add", "-A")
+        git(root, tmp_path, "commit", "-q", "--allow-empty", "-m", f"commit {len(shas)}")
+        shas.append(git(root, tmp_path, "rev-parse", "HEAD"))
+    return root, shas
+
+
+def run_changes(
+    tmp_path: Path, workflow: str, root: Path, base: str, head: str
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    step = job_steps(workflow, "changes")[CHANGES_STEP]
+    github_output = tmp_path / "github_output"
+    github_output.write_text("", encoding="utf-8")
+    env = environment(tmp_path, BASE=base, GITHUB_SHA=head, GITHUB_OUTPUT=str(github_output))
+    result = run_step(step, root, env, tmp_path)
+    return result, outputs(github_output.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("workflow", ["pipeline.yml", "swift.yml", "claude-config.yml"])
+def test_the_changes_step_answers_for_the_commits_between_base_and_head(tmp_path, workflow):
+    root, shas = history(
+        tmp_path,
+        {"docs/architecture.md": "docs\n"},
+        {"Sources/MaqsCore/MaqsVersion.swift": "enum MaqsVersion {}\n"},
+        {"CLAUDE.md": "# CLAUDE.md\n", "pipeline/src/maqs/cli.py": "x = 1\n"},
+    )
+    expected = {
+        (0, 1): {"pipeline": "false", "swift": "false", "claude": "false"},
+        (1, 2): {"pipeline": "false", "swift": "true", "claude": "false"},
+        (2, 3): {"pipeline": "true", "swift": "false", "claude": "true"},
+        (0, 3): {"pipeline": "true", "swift": "true", "claude": "true"},
+    }
+    for (base, head), answer in expected.items():
+        result, written = run_changes(tmp_path, workflow, root, shas[base], shas[head])
+        assert result.returncode == 0, result.stderr
+        assert written == answer, (base, head)
+        assert result.stdout.splitlines() == [f"{k}={v}" for k, v in answer.items()]
+
+
+def test_the_changes_step_sees_a_moved_file_at_its_old_path(tmp_path):
+    # A file moved out of pipeline/ changes what pipeline.yml tests, as a deletion would.
+    root, shas = history(
+        tmp_path,
+        {"pipeline/src/maqs/old.py": "x = 1\n"},
+        {"pipeline/src/maqs/old.py": None, "docs/old.py": "x = 1\n"},
+    )
+    assert git(root, tmp_path, "diff", "--name-only", "-M", shas[1], shas[2]) == "docs/old.py"
+    result, written = run_changes(tmp_path, "pipeline.yml", root, shas[1], shas[2])
+    assert result.returncode == 0, result.stderr
+    assert written["pipeline"] == "true"
+
+
+@pytest.mark.parametrize(
+    ("base", "head"),
+    [
+        pytest.param("", "HEAD", id="no-base"),  # a dispatch
+        pytest.param("0" * 40, "HEAD", id="zero-base"),  # a branch's first push
+        pytest.param("f" * 40, "HEAD", id="unreachable-base"),  # a force-pushed old tip
+        pytest.param("HEAD~1", "f" * 40, id="failed-diff"),
+    ],
+)
+def test_the_changes_step_runs_everything_when_it_cannot_tell(tmp_path, base, head):
+    """No base, an unreachable base or a failed diff answers true for every workflow: the script
+    fails towards running the checks, never towards skipping them."""
+    root, _ = history(tmp_path, {"docs/architecture.md": "docs\n"})
+    result, written = run_changes(tmp_path, "pipeline.yml", root, base, head)
+    assert result.returncode == 0, result.stderr
+    assert written == ALL_TRUE

@@ -370,8 +370,11 @@ maqs/
 │                            #   manifest.json (below)
 ├── scripts/                 # fixture, golden and map-asset generators (below)
 ├── docs/                    # architecture, data format, decisions, specs and plans
-├── .github/workflows/       # swift.yml, pipeline.yml, build-maps.yml (see Continuous integration)
-├── .github/dependabot.yml   # monthly update pull requests for the Swift package, the pipeline and the actions
+├── .github/workflows/       # swift.yml, pipeline.yml, claude-config.yml, build-maps.yml (see Continuous integration)
+├── .github/rulesets/        # the GitHub rulesets for main and the v* tags, as applied
+├── .github/dependabot.yml   # weekly, grouped update pull requests for the Swift package, the pipeline and the actions
+├── .github/ISSUE_TEMPLATE/  # the bug report and feature request templates, beside pull_request_template.md and
+│                            #   CODEOWNERS
 ├── .gitignore               # Xcode and Swift build output, .cache/, dist/, Python caches, machine-local tool state,
 │                            #   environment files, private keys, certificates and provisioning profiles
 ├── README.md                # this file
@@ -734,6 +737,7 @@ config/
 └── schemas/                       # manifest.schema.json, regions.schema.json, sources.schema.json
 
 scripts/
+├── ci-changes.sh                  # which jobs of pipeline.yml, swift.yml and claude-config.yml a change runs
 ├── update-fixtures.sh             # rebuilds the test fixtures with the pipeline, the goldens, the bundled
 │                                  #   sources.json
 ├── update-terrain-golden.sh       # only terrain-golden.json
@@ -750,11 +754,19 @@ docs/
 
 .github/workflows/
 ├── swift.yml                      # the package: guards, macOS, iOS Simulator and the demo build
-├── pipeline.yml                   # the pipeline: unit tests and the test-region smoke build
+├── pipeline.yml                   # the pipeline: unit tests and the test-region smoke build; the secret scan
+├── claude-config.yml              # the Claude Code configuration's tests
 └── build-maps.yml                 # the monthly data release
 
-.github/dependabot.yml             # Dependabot's monthly version updates: Package.swift, the pipeline's
-                                   #   pyproject.toml and uv.lock, the workflows' actions
+.github/rulesets/
+├── main.json                      # main: pull requests, linear history, the required checks
+└── release-tags.json              # v* tags: only the maintainer creates, moves or deletes one
+
+.github/dependabot.yml             # Dependabot's weekly version updates, minor and patch grouped: Package.swift,
+                                   #   the pipeline's pyproject.toml and uv.lock, the workflows' actions
+.github/ISSUE_TEMPLATE/            # bug report and feature request; blank issues off
+.github/pull_request_template.md   # summary, type of change, the verification commands
+.github/CODEOWNERS                 # the owner of everything
 ```
 
 ## Getting started
@@ -881,24 +893,44 @@ Outputs go to `dist/<region>/` at the repository root, even when you run from `p
 ## Continuous integration
 
 Public repository, so Actions minutes are free; macOS runners are slow and
-queue, so the Swift workflow runs only when Swift paths change.
+queue, so the Swift jobs run only when the package can be affected.
 
-- **`swift.yml`** (pushes and pull requests touching the package, the tests,
-  the fixture, golden and map-asset scripts, the examples or
-  `config/sources.json`):
+Every push to `main` and every pull request starts `pipeline.yml`, `swift.yml`
+and `claude-config.yml`; none has a `paths` filter, because a workflow a filter
+skips leaves its checks Pending and `main`'s ruleset requires them. Instead,
+each workflow's first job (`pipeline: detect changes` and so on) runs
+[`scripts/ci-changes.sh`](scripts/ci-changes.sh) on the pull request's base or
+the push's previous tip, and the jobs the change cannot affect skip themselves,
+which reports Success. When the script cannot tell (a dispatch, no base, an
+unreachable base, a failed diff), every job runs. For the same reason a pull
+request's commits must not carry `[skip ci]`.
+
+- **`pipeline.yml`**: `Secret scan (gitleaks)` scans the whole history on
+  every run, with gitleaks downloaded by version and checked against its
+  published digest. `unit` (ruff, and pytest with a text read, write or
+  subprocess that names no encoding as an error) and `smoke` (the test region
+  and the base packs built from cached tools and the cached extract, then a CI
+  manifest assembled and validated) run when the change touches `pipeline/`,
+  `config/`, a workflow, `.github/dependabot.yml`, `.github/rulesets/` or the
+  script.
+- **`swift.yml`**, when the change touches the package, the tests, the fixture,
+  golden and map-asset scripts, the examples or `config/sources.json`:
   - `guards`: the checks above;
   - `macos`: `swift build` and `swift test` with warnings as errors;
   - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build
     and its unit tests.
-- **`pipeline.yml`** (pushes and pull requests touching `pipeline/`, `config/`,
-  the workflows or `.github/dependabot.yml`): `unit` (ruff, and pytest with a
-  text read, write or subprocess that names no encoding as an error) and
-  `smoke` (the test region and the base packs built from cached tools and the
-  cached extract, then a CI manifest assembled and validated).
+- **`claude-config.yml`**, when the change touches `.claude/`, `CLAUDE.md`,
+  `.gitignore` or `.mcp.json`: the Claude Code configuration's tests, without
+  the smoke job's requests to Geofabrik and VersaTiles.
 - **`build-maps.yml`** (the 1st of each month at 03:00 UTC, or by hand): the
   data release — `prepare` plans the run and downloads each extract once,
   `build` builds each region in a matrix, `release` assembles the manifest,
   checks every asset and publishes. See [Releasing](#releasing).
+
+Every action, GitHub's own included, is pinned to a full commit SHA with its
+version in a comment; the repository allows no other pin. A push to `main`
+gets a concurrency group of its own, so a later push never cancels the run
+that tests it; a pull request's runs cancel each other.
 
 The pipeline's dependencies come from `pipeline/uv.lock` as committed: every
 workflow's `uv sync` fails when the lock does not match
@@ -909,13 +941,41 @@ that fixes what the new version reports. uv itself is pinned too:
 installs and which uv enforces locally (`uv self update <version>` to match).
 
 Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) checks once a
-month and opens a pull request for each outdated dependency of the Swift
-package, the pipeline and the workflows' actions; none is merged
-automatically. A Swift update changes only the root `Package.resolved`:
-resolve the demo's again in the same pull request
-([Building & testing](#building--testing)). A MapLibre update also runs the
-checks in [`CONTRIBUTING.md`](CONTRIBUTING.md#updating-maplibre). Read the
-release notes of a new `astral-sh/setup-uv` major before merging it.
+week for the Swift package, the pipeline and the workflows' actions. Each
+ecosystem's minor and patch updates come in one grouped pull request, and a
+major update in one of its own; pytest and ruff stay out of the pipeline's
+group, so each arrives alone. None is merged automatically. A Swift update
+changes only the root `Package.resolved`: resolve the demo's again in the same
+pull request ([Building & testing](#building--testing)). A MapLibre update also
+runs the checks in [`CONTRIBUTING.md`](CONTRIBUTING.md#updating-maplibre). Read
+the release notes of a new `astral-sh/setup-uv` major before merging it.
+
+### Branch protection & PR policy (GitHub settings)
+
+Two repository rulesets, kept as JSON in `.github/rulesets/` (apply a change
+with `gh api -X PUT repos/lucavallin/maqs/rulesets/<id> --input
+.github/rulesets/<file>.json`; `gh api repos/lucavallin/maqs/rulesets` lists
+the ids, and `gh api -X POST repos/lucavallin/maqs/rulesets --input …` creates
+one that is not there yet):
+
+- **main**: changes arrive by pull request (squash or rebase, linear history,
+  conversations resolved), the CI checks must pass, and force-pushes and
+  deletion are refused. The required checks are the names of every job in
+  `pipeline.yml`, `swift.yml` and `claude-config.yml`, matched by name, so the
+  names are unique and a renamed or added job changes `main.json` in the same
+  commit (`pipeline/tests/test_workflows.py` checks that the two agree). A job
+  skipped by its `if` counts as passed. No approving review is required: with
+  one maintainer it would only block. "Up to date before merge" is off too: it
+  would re-run the macOS jobs of every open pull request after each merge.
+- **Release tags**: only the maintainer can create, move or delete a `v*` tag.
+
+Both name the repository admin role as a bypass actor, always, which keeps a
+direct push to `main` from the maintainer's clone working; anyone else,
+Dependabot included, goes through the pull request and the checks. Also set:
+Actions may use only GitHub's own actions and `astral-sh/setup-uv`, each
+pinned to a full commit SHA (the repository refuses any other pin); GitHub
+secret scanning and push protection are on, alongside the gitleaks job; and
+Dependabot security updates are on.
 
 ## Releasing
 

@@ -1,48 +1,57 @@
 name: swift
 
+# Every push to main and every pull request starts it, with no `paths` filter: a workflow a filter
+# skips leaves its checks Pending, and main's ruleset requires them. The `changes` job runs
+# scripts/ci-changes.sh instead, and the other three skip themselves, which reports Success, unless
+# the change touches the package, its tests, the demo, the scripts that write what they check,
+# config/sources.json or this file, so data-only and docs-only changes spend no macOS minutes. A
+# dispatch has no base to compare with and runs every job.
+#
+# The job names are the checks .github/rulesets/main.json requires; pipeline/tests/test_workflows.py
+# keeps the two equal, so renaming a job means changing the ruleset in the same commit.
 on:
   push:
     branches: [main]
-    paths:
-      - Package.swift
-      - Package.resolved
-      - "Sources/**"
-      - "Tests/**"
-      - scripts/update-fixtures.sh
-      - scripts/update-terrain-golden.sh
-      - scripts/update-data-golden.sh
-      - scripts/update-map-assets.sh
-      - "Examples/**"
-      - config/sources.json
-      - .github/workflows/swift.yml
   pull_request:
-    paths:
-      - Package.swift
-      - Package.resolved
-      - "Sources/**"
-      - "Tests/**"
-      - scripts/update-fixtures.sh
-      - scripts/update-terrain-golden.sh
-      - scripts/update-data-golden.sh
-      - scripts/update-map-assets.sh
-      - "Examples/**"
-      - config/sources.json
-      - .github/workflows/swift.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: swift-${{ github.ref }}
+  # A pull request's runs share a group, because each one diffs the whole pull request with its base.
+  # A push to main gets a group of its own: its `changes` job diffs that push alone, so a later run
+  # that cancelled or replaced it could skip the very jobs this push needed.
+  group: swift-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: "swift: detect changes"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      swift: ${{ steps.diff.outputs.swift }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # A pull request is checked out as its merge commit, so base..HEAD is the pull request's own
+      # change; a push compares with the previous tip of main.
+      - name: Which workflows does the change concern?
+        id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/ci-changes.sh "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
   guards:
+    name: "swift: guards"
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       # The grep guards take grep's status 0 (a match) or 1 (none) as an answer and fail on any other: 2 is an
       # error, such as a bad pattern or an unreadable file, and must not read as a clean tree. Each pipeline is
@@ -147,12 +156,12 @@ jobs:
             exit 1
           fi
           echo "MapLibre: $root_pin"
-      # pipeline/bootstrap.sh is outside this workflow's paths, which keep pipeline-only changes off the macOS
-      # runners, so a change to it alone is linted on this workflow's next run.
+      # pipeline/bootstrap.sh and scripts/ci-changes.sh are outside the paths that start this workflow's jobs, which
+      # keep pipeline-only changes off the macOS runners, so a change to one alone is linted on the next run here.
       - name: Shell scripts pass shellcheck
         run: shellcheck pipeline/bootstrap.sh scripts/*.sh
-      # The pipeline's golden tests tie the committed goldens to its decoder and sampler. pipeline.yml does not run
-      # on Tests/**, so a change to the fixtures alone is checked here, on Ubuntu, with no provider request.
+      # The pipeline's golden tests tie the committed goldens to its decoder and sampler. pipeline.yml's jobs do not
+      # run for Tests/**, so a change to the fixtures alone is checked here, on Ubuntu, with no provider request.
       # --locked fails on a stale uv.lock, as UV_LOCKED does in pipeline.yml, instead of relocking.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
@@ -162,10 +171,13 @@ jobs:
         run: cd pipeline && uv run pytest -q tests/test_terrain_golden.py tests/test_data_golden.py
 
   macos:
+    name: "swift: macOS"
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: swift --version
       # Warnings are errors from the command line, not Package.swift: Xcode 26.6 rejects a manifest warning flag
@@ -174,10 +186,13 @@ jobs:
       - run: swift test -Xswiftc -warnings-as-errors
 
   ios-simulator:
+    name: "swift: iOS Simulator"
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: xcodebuild -version
       - name: Test on the iOS Simulator

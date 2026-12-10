@@ -1,14 +1,19 @@
 name: pipeline
 
+# Every push to main and every pull request starts it, with no `paths` filter: a workflow a filter
+# skips leaves its checks Pending, and main's ruleset requires them. The `changes` job runs
+# scripts/ci-changes.sh instead, and `unit` and `smoke` skip themselves, which reports Success,
+# unless the change touches pipeline/, config/, a workflow, dependabot.yml, the rulesets or that
+# script: this file's tests read them all. Files with their own test workflow (claude-config.yml)
+# are left out, so their tests run without the smoke job's Geofabrik and VersaTiles requests. A
+# dispatch has no base to compare with and runs every job. The secret scan runs every time.
+#
+# The job names are the checks .github/rulesets/main.json requires; tests/test_workflows.py keeps
+# the two equal, so renaming a job means changing the ruleset in the same commit.
 on:
   push:
     branches: [main]
-    # Every workflow and dependabot.yml are listed because tests/test_workflows.py checks them all, and requires
-    # each one here. Files that have their own test workflow are not, so their tests run without the smoke job's
-    # Geofabrik and VersaTiles requests.
-    paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml", ".github/workflows/claude-config.yml", ".github/dependabot.yml"]
   pull_request:
-    paths: ["pipeline/**", "config/**", ".github/workflows/pipeline.yml", ".github/workflows/build-maps.yml", ".github/workflows/swift.yml", ".github/workflows/claude-config.yml", ".github/dependabot.yml"]
   workflow_dispatch:
 
 permissions:
@@ -20,17 +25,63 @@ env:
   UV_LOCKED: 1
 
 concurrency:
-  group: pipeline-${{ github.ref }}
+  # A pull request's runs share a group, because each one diffs the whole pull request with its base.
+  # A push to main gets a group of its own: its `changes` job diffs that push alone, so a later run
+  # that cancelled or replaced it could skip the very jobs this push needed.
+  group: pipeline-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   # Only PR runs cancel each other; a run on main always finishes and uploads its artifact.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: "pipeline: detect changes"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      pipeline: ${{ steps.diff.outputs.pipeline }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # A pull request is checked out as its merge commit, so base..HEAD is the pull request's own
+      # change; a push compares with the previous tip of main.
+      - name: Which workflows does the change concern?
+        id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/ci-changes.sh "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The whole history, every run: the scan takes seconds, and a secret in an old commit is as
+      # public as one in the newest. GitHub's secret scanning and push protection are on as well.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # Pinned release, checked against its published digest. A .gitleaksignore at the root (read
+      # automatically) would list the findings that are not secrets; there are none today.
+      - name: Install gitleaks 8.30.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o gitleaks.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Scan the history
+        run: ./gitleaks git --redact --no-banner .
+
   unit:
+    name: "pipeline: unit"
+    needs: changes
+    if: needs.changes.outputs.pipeline == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults: { run: { working-directory: pipeline } }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
@@ -41,9 +92,11 @@ jobs:
       - run: uv run python -X warn_default_encoding -W error::EncodingWarning -m pytest -q
 
   smoke:
+    name: "pipeline: smoke"
+    needs: [changes, unit]
+    if: needs.changes.outputs.pipeline == 'true'
     # Pins, cached binaries and runtime-library names verified on 24.04 only; moving images is deliberate: bump the runner, add the image to the cache key, re-bootstrap.
     runs-on: ubuntu-24.04
-    needs: unit
     timeout-minutes: 30
     permissions:
       contents: read
@@ -52,13 +105,13 @@ jobs:
       # Must match the pins in pipeline/bootstrap.sh and maqs.tools.PINS; tests/test_tool_pins.py checks it.
       TOOLS_KEY: versatiles-5.16.0-pmtiles-1.31.2-osmium-1.19.1-tippecanoe-2.79.0
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - name: Cache tool binaries
         id: tools-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /usr/local/bin/versatiles
@@ -101,7 +154,7 @@ jobs:
           echo "::warning::Geofabrik is unreachable - building the test region from the cached extract $key"
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Cache the Geofabrik extract
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/geofabrik
           key: ${{ steps.geofabrik.outputs.key }}
@@ -138,7 +191,7 @@ jobs:
         # the 5 MB budget, so a fixture regression fails CI instead of warning.
         run: uv run pytest tests/test_integration_network.py --run-network -q
         working-directory: pipeline
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-region-fixtures
           path: |
