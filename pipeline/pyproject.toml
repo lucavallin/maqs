@@ -16,12 +16,12 @@ dev = ["pytest==9.1.1", "ruff==0.17.0"]
 [tool.uv]
 # CI's setup-uv steps install exactly this uv (their version-file), and uv refuses to run under any
 # other, so CI and local runs use one uv. Raise it with `uv self update` in a commit of its own.
-required-version = "==0.11.3"
+required-version = "==0.13.7"
 
 [build-system]
 # uv's own backend, which the pinned uv carries and needs no hashes for (ADR 0024 change 4,
 # ADR 0034); its range follows required-version above. It finds the package in src/maqs.
-requires = ["uv_build>=0.11.3,<0.12"]
+requires = ["uv_build>=0.13.7,<0.14"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
