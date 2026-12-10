@@ -4,12 +4,16 @@ name: claude-config
 # They run here rather than in pipeline.yml so that a change to these files never starts the smoke
 # job, which builds the test region against Geofabrik and VersaTiles. pipeline.yml still runs them
 # with the rest of pytest.
+#
+# Every push to main and every pull request starts it, with no `paths` filter: a workflow a filter
+# skips leaves its checks Pending, and main's ruleset requires them. The `changes` job runs
+# scripts/ci-changes.sh instead, and `config` skips itself, which reports Success, unless the change
+# touches .claude/, CLAUDE.md, .gitignore, .mcp.json or this file. A dispatch runs it always. The
+# job names are the checks .github/rulesets/main.json requires (pipeline/tests/test_workflows.py).
 on:
   push:
     branches: [main]
-    paths: [".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json", ".github/workflows/claude-config.yml"]
   pull_request:
-    paths: [".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json", ".github/workflows/claude-config.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,12 +28,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: "claude-config: detect changes"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      claude: ${{ steps.diff.outputs.claude }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      # A pull request is checked out as its merge commit, so base..HEAD is the pull request's own
+      # change; a push compares with the previous tip of main.
+      - name: Which workflows does the change concern?
+        id: diff
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/ci-changes.sh "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+
   config:
+    name: "claude-config: tests"
+    needs: changes
+    if: needs.changes.outputs.claude == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults: { run: { working-directory: pipeline } }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }

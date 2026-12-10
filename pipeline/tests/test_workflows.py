@@ -1,7 +1,10 @@
 """Shape assertions on the workflows: pinned actions, least privilege, no cancellation, locked uv
-syncs; and on what CI installs beside them: the gate tools' pins and Dependabot's updates."""
+syncs, which jobs a change starts (scripts/ci-changes.sh) and the checks main's ruleset requires;
+and on what CI installs beside them: the gate tools' pins and Dependabot's updates."""
 
+import json
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -15,6 +18,11 @@ WORKFLOWS = REPO / ".github" / "workflows"
 ALL_WORKFLOWS = sorted(p.name for p in WORKFLOWS.glob("*.y*ml"))
 assert ALL_WORKFLOWS, f"no workflow files in {WORKFLOWS}"
 EVENTS = ("push", "pull_request")
+CI_CHANGES = REPO / "scripts" / "ci-changes.sh"
+# The workflows that run on every push and pull request, and the ci-changes.sh answer their jobs
+# wait for. pipeline.yml's secret scan is the one job that runs whatever the answer.
+GATED = {"pipeline.yml": "pipeline", "swift.yml": "swift", "claude-config.yml": "claude"}
+UNGATED_JOBS = {"pipeline.yml": {"changes", "secrets"}}
 
 
 def load(name: str) -> dict:
@@ -33,18 +41,20 @@ def steps(doc: dict) -> list[dict]:
 
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
 def test_every_action_is_pinned(name):
+    """Every action, GitHub's own `actions/*` included, is pinned to a full commit SHA with its
+    version in a comment on the same line: the repository refuses an action pinned any other way,
+    and Dependabot moves the SHA and the comment together."""
     doc = load(name)
     uses = [s["uses"] for s in steps(doc) if "uses" in s]
     uses += [job["uses"] for job in doc["jobs"].values() if "uses" in job]
     assert uses, name
     lines = (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
     for ref in uses:
-        if ref.startswith("actions/"):
-            assert re.fullmatch(r"actions/[\w.-]+(/[\w.-]+)*@v\d+", ref), ref
-        else:
-            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref), ref
-            for line in (ln for ln in lines if ref in ln):
-                assert re.search(r"#\s*v\d", line), line
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+(/[\w.-]+)*@[0-9a-f]{40}", ref), ref
+        on_lines = [ln for ln in lines if re.search(rf"\buses:\s*{re.escape(ref)}(\s|$)", ln)]
+        assert on_lines, ref
+        for line in on_lines:
+            assert re.search(r"#\s*v\d", line), line
 
 
 def test_gh_token_is_scoped_to_the_steps_that_call_gh():
@@ -277,15 +287,100 @@ def test_uv_syncs_fail_on_a_stale_lock(name):
         assert [line for line in syncs if "--locked" not in line] == []
 
 
-@pytest.mark.parametrize("event", EVENTS)
+def changes(*paths: str) -> dict[str, bool]:
+    """What scripts/ci-changes.sh answers for a change to `paths`, by workflow."""
+    result = subprocess.run(
+        ["bash", str(CI_CHANGES), "--files"],
+        input="".join(f"{path}\n" for path in paths),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
+    )
+    pairs = [line.split("=", 1) for line in result.stdout.splitlines()]
+    assert [key for key, _ in pairs] == list(GATED.values()), result.stdout
+    assert {value for _, value in pairs} <= {"true", "false"}, result.stdout
+    return {key: value == "true" for key, value in pairs}
+
+
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
-def test_pipeline_workflow_runs_when_any_workflow_changes(name, event):
-    # This file's tests read every workflow, and pipeline.yml is what runs them.
-    paths = triggers(load("pipeline.yml"))[event]["paths"]
-    assert f".github/workflows/{name}" in paths or ".github/workflows/**" in paths
+def test_no_workflow_is_path_filtered(name):
+    """A workflow that a `paths` or `paths-ignore` filter skips leaves its checks Pending, and
+    main's ruleset requires them, so the pull request can never merge; a job skipped by its `if`
+    reports Success. ci-changes.sh decides which jobs run instead."""
+    on = triggers(load(name))
+    events = on if isinstance(on, dict) else {}
+    for event, spec in events.items():
+        # `schedule` is a list of crons; every other event is null or a mapping of its filters.
+        if isinstance(spec, dict):
+            assert not {"paths", "paths-ignore"} & set(spec), (name, event)
 
 
-CLAUDE_CONFIG_PATHS = {".claude/**", "CLAUDE.md", ".gitignore", ".mcp.json"}
+@pytest.mark.parametrize("name", GATED)
+def test_gated_workflows_start_on_every_push_to_main_and_every_pull_request(name):
+    assert triggers(load(name)) == {
+        "push": {"branches": ["main"]},
+        "pull_request": None,
+        "workflow_dispatch": None,
+    }
+
+
+@pytest.mark.parametrize(("name", "answer"), GATED.items())
+def test_every_job_but_the_secret_scan_waits_for_its_workflows_answer(name, answer):
+    jobs = load(name)["jobs"]
+    assert jobs["changes"]["outputs"] == {answer: f"${{{{ steps.diff.outputs.{answer} }}}}"}
+    ungated = UNGATED_JOBS.get(name, {"changes"})
+    for job_id, job in jobs.items():
+        if job_id in ungated:
+            assert "needs" not in job and "if" not in job, job_id
+            continue
+        needs = [job["needs"]] if isinstance(job["needs"], str) else job["needs"]
+        assert "changes" in needs, job_id
+        assert job["if"] == f"needs.changes.outputs.{answer} == 'true'", job_id
+
+
+@pytest.mark.parametrize("name", GATED)
+def test_the_changes_job_diffs_the_whole_history_with_the_base_through_env(name):
+    """A pull request's base is its base branch's commit, a push's the previous tip of main; a
+    dispatch has neither, and ci-changes.sh then runs every job. The SHA reaches the script through
+    `env`, never an expression in the run body (test_run_bodies_take_no_expressions)."""
+    job = load(name)["jobs"]["changes"]
+    checkout, diff = job["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert diff["id"] == "diff" and diff["shell"] == "bash"
+    assert diff["env"] == {
+        "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}"
+    }
+    assert diff["run"] == (
+        'bash scripts/ci-changes.sh "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"'
+    )
+    assert job["runs-on"] == "ubuntu-24.04"
+
+
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_pipeline_jobs_run_when_any_workflow_changes(name):
+    # This file's tests read every workflow, and pipeline.yml's unit job is what runs them.
+    assert changes(f".github/workflows/{name}")["pipeline"]
+
+
+@pytest.mark.parametrize(
+    "path", [".github/dependabot.yml", ".github/rulesets/main.json", "scripts/ci-changes.sh"]
+)
+def test_pipeline_jobs_run_when_anything_else_these_tests_read_changes(path):
+    assert changes(path)["pipeline"]
+
+
+# One file of each kind claude-config.yml tests: settings, hooks, rules, CLAUDE.md and the rest.
+CLAUDE_CONFIG_FILES = [
+    ".claude/settings.json",
+    ".claude/hooks/guard-edit.py",
+    ".claude/rules/ci-release.md",
+    "CLAUDE.md",
+    ".gitignore",
+    ".mcp.json",
+]
 
 
 def test_unit_tests_fail_on_a_text_call_without_an_encoding():
@@ -298,10 +393,11 @@ def test_unit_tests_fail_on_a_text_call_without_an_encoding():
     ]
 
 
-@pytest.mark.parametrize("event", EVENTS)
-def test_claude_config_changes_do_not_start_the_smoke_build(event):
+@pytest.mark.parametrize("path", CLAUDE_CONFIG_FILES)
+def test_claude_config_changes_do_not_start_the_smoke_build(path):
     # The smoke job makes Geofabrik and VersaTiles requests; these files need neither.
-    assert not CLAUDE_CONFIG_PATHS & set(triggers(load("pipeline.yml"))[event]["paths"])
+    assert not changes(path)["pipeline"]
+    assert load("pipeline.yml")["jobs"]["smoke"]["if"] == "needs.changes.outputs.pipeline == 'true'"
 
 
 @pytest.mark.parametrize("name", ALL_WORKFLOWS)
@@ -392,15 +488,21 @@ def test_smoke_shows_the_build_report_after_a_failed_build():
     assert step["run"] == "cat dist/test/build-report.json"
 
 
-@pytest.mark.parametrize("event", EVENTS)
-def test_claude_config_workflow_runs_when_those_files_change(event):
-    paths = triggers(load("claude-config.yml"))[event]["paths"]
-    assert CLAUDE_CONFIG_PATHS | {".github/workflows/claude-config.yml"} <= set(paths)
+@pytest.mark.parametrize("path", [*CLAUDE_CONFIG_FILES, ".github/workflows/claude-config.yml"])
+def test_claude_config_workflow_runs_when_those_files_change(path):
+    assert changes(path)["claude"]
+
+
+@pytest.mark.parametrize(
+    "path", ["pipeline/src/maqs/cli.py", "Sources/MaqsCore/MaqsVersion.swift", "README.md"]
+)
+def test_claude_config_workflow_skips_other_changes(path):
+    assert not changes(path)["claude"]
 
 
 def test_claude_config_workflow_runs_only_the_config_tests():
-    doc = load("claude-config.yml")
-    assert [s["run"] for job in doc["jobs"].values() for s in job["steps"] if "run" in s] == [
+    config = load("claude-config.yml")["jobs"]["config"]
+    assert [s["run"] for s in config["steps"] if "run" in s] == [
         "uv sync",
         "uv run pytest -q tests/test_claude_config.py tests/test_claude_hooks.py",
     ]
@@ -502,9 +604,9 @@ def test_swift_guards_lint_the_shell_scripts():
 
 
 def test_swift_guards_run_the_pipeline_golden_tests_with_pipeline_yml_setup():
-    """pipeline.yml does not run on Tests/**, so a fixture-only change runs the golden tests here.
-    The run lines carry their own cd: no working-directory, defaults or env, so a replay of the run
-    bodies from the repository root runs them as CI does."""
+    """pipeline.yml's jobs do not run for Tests/**, so a fixture-only change runs the golden tests
+    here. The run lines carry their own cd: no working-directory, defaults or env, so a replay of
+    the run bodies from the repository root runs them as CI does."""
     guards = load("swift.yml")["jobs"]["guards"]
     steps = guards["steps"]
     setup = [s for s in steps if s.get("uses", "").startswith("astral-sh/setup-uv@")]
@@ -576,24 +678,98 @@ def test_swift_jobs_make_warnings_errors():
     assert "SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test" in test_run
 
 
-@pytest.mark.parametrize("event", EVENTS)
-def test_swift_workflow_is_path_filtered(event):
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Package.swift",
+        "Package.resolved",
+        "Sources/MaqsCore/MaqsVersion.swift",
+        "Tests/MaqsTestSupport/Fixtures/test/manifest.json",
+        "Examples/MaqsDemo/MaqsDemo.xcodeproj/project.pbxproj",
+        "config/sources.json",
+        ".github/workflows/swift.yml",
+    ],
+)
+def test_swift_jobs_run_when_the_package_changes(path):
     # Its permissions and checkouts are checked with every workflow's, above.
-    paths = triggers(load("swift.yml"))[event]["paths"]
-    assert "Package.swift" in paths and "Sources/**" in paths and "Tests/**" in paths
-    assert not any(p.startswith("pipeline") or p.startswith("docs") for p in paths)
+    assert changes(path)["swift"]
 
 
-@pytest.mark.parametrize("event", EVENTS)
-def test_swift_workflow_runs_when_a_script_that_writes_what_it_checks_changes(event):
-    # Each rewrites files the Swift tests or the guards read; the guards also shellcheck them.
-    paths = triggers(load("swift.yml"))[event]["paths"]
-    assert {
+@pytest.mark.parametrize(
+    "path",
+    [
+        "pipeline/src/maqs/cli.py",
+        "pipeline/bootstrap.sh",
+        "config/regions.yaml",
+        "docs/architecture.md",
+        "README.md",
+        ".github/workflows/build-maps.yml",
+        ".claude/settings.json",
+    ],
+)
+def test_swift_jobs_skip_data_and_docs_changes(path):
+    # macOS runners are slow and queue; a change the package cannot see spends none of them.
+    assert not changes(path)["swift"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
         "scripts/update-fixtures.sh",
         "scripts/update-terrain-golden.sh",
         "scripts/update-data-golden.sh",
         "scripts/update-map-assets.sh",
-    } <= set(paths)
+    ],
+)
+def test_swift_jobs_run_when_a_script_that_writes_what_they_check_changes(path):
+    # Each rewrites files the Swift tests or the guards read; the guards also shellcheck them.
+    assert changes(path)["swift"]
+
+
+def test_a_change_to_nothing_any_workflow_tests_starts_no_gated_job():
+    assert changes("docs/decisions.md", "README.md", "LICENSE", ".github/CODEOWNERS") == {
+        "pipeline": False,
+        "swift": False,
+        "claude": False,
+    }
+
+
+@pytest.mark.parametrize("name", ALL_WORKFLOWS)
+def test_every_job_has_a_timeout(name):
+    for job_id, job in load(name)["jobs"].items():
+        assert isinstance(job.get("timeout-minutes"), int), (name, job_id)
+
+
+def test_main_ruleset_requires_every_gated_job_by_its_name():
+    """Required checks are matched by job name, so every job of the gated workflows has a name of
+    its own, and main's ruleset lists exactly those names: a renamed job would otherwise leave the
+    ruleset waiting for a check that never reports, and every pull request Pending."""
+    names = [job.get("name") for name in GATED for job in load(name)["jobs"].values()]
+    assert all(names) and len(names) == len(set(names)), names
+    ruleset = json.loads((REPO / ".github" / "rulesets" / "main.json").read_text(encoding="utf-8"))
+    assert ruleset["target"] == "branch"
+    assert ruleset["conditions"]["ref_name"]["include"] == ["refs/heads/main"]
+    rule = next(r for r in ruleset["rules"] if r["type"] == "required_status_checks")
+    required = rule["parameters"]["required_status_checks"]
+    assert sorted(check["context"] for check in required) == sorted(names)
+    # 15368 is GitHub Actions: a status from anything else cannot satisfy the check.
+    assert {check["integration_id"] for check in required} == {15368}
+
+
+def test_the_secret_scan_reads_the_whole_history_on_every_run():
+    secrets = load("pipeline.yml")["jobs"]["secrets"]
+    assert secrets["name"] == "Secret scan (gitleaks)"
+    checkout, install, scan = secrets["steps"]
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    # The release is pinned and checked against its published digest before it runs.
+    assert install["name"] == "Install gitleaks 8.30.1" and install["shell"] == "bash"
+    assert (
+        "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/"
+        "gitleaks_8.30.1_linux_x64.tar.gz" in install["run"]
+    )
+    assert re.search(r'echo "[0-9a-f]{64}  gitleaks.tar.gz" \| sha256sum -c -', install["run"])
+    assert install["run"].index("sha256sum -c") < install["run"].index("tar -xzf")
+    assert scan["run"] == "./gitleaks git --redact --no-banner ."
 
 
 def test_gate_tools_are_pinned_exactly():
@@ -619,5 +795,4 @@ def test_dependabot_proposes_monthly_updates_for_every_pinned_ecosystem():
     for update in updates.values():
         assert update["schedule"] == {"interval": "monthly"}
         assert "groups" not in update
-    for event in EVENTS:
-        assert ".github/dependabot.yml" in triggers(load("pipeline.yml"))[event]["paths"]
+    assert changes(".github/dependabot.yml")["pipeline"]

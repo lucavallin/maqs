@@ -43,7 +43,7 @@ jobs:
       geofabrik-key: ${{ steps.geofabrik.outputs.key }}
       geofabrik-fallback: ${{ steps.geofabrik.outputs.fallback }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
@@ -134,7 +134,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "fallback=true" >> "$GITHUB_OUTPUT"
       - name: Cache the Geofabrik extracts
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/geofabrik
           key: ${{ steps.geofabrik.outputs.key }}
@@ -171,13 +171,13 @@ jobs:
           avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
           echo "free: ${avail} GB"
           [[ "$avail" -ge 9 ]] || { echo "less than 9 GB free (the extracts take about 3 GB)" >&2; exit 1; }
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - name: Cache tool binaries
         id: tools-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /usr/local/bin/versatiles
@@ -200,7 +200,7 @@ jobs:
         working-directory: pipeline
       - name: Restore the Geofabrik extracts
         if: matrix.target != 'base'
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/geofabrik
           key: ${{ needs.prepare.outputs.geofabrik-key }}
@@ -221,7 +221,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: cat "dist/$TARGET/build-report.json"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
           path: dist/${{ matrix.target }}
@@ -239,13 +239,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE: ${{ needs.prepare.outputs.release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - run: uv sync
         working-directory: pipeline
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
           path: artifacts
