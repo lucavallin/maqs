@@ -76,6 +76,7 @@ uv run maqs release-check --dist DIR --manifest PATH [--previous PATH] [--notes 
 # Data release (only build-maps.yml publishes; skill /dispatch-build-maps)
 gh workflow run build-maps.yml                 # full run on main: every non-fixture region + base, publishes data-YYYY-MM (cron: 03:00 UTC on the 1st)
 gh workflow run build-maps.yml -f region=test  # subset run: one target, artifact dist-<target>, never publishes
+gh workflow run build-maps.yml -f reuse=false  # copy no tile file from the last release, cut everything; still publishes (ADR 0036)
 gh release view --json tagName,assets          # inspect the latest data release
 ```
 - Swift Testing prints a fake XCTest summary ("Executed 0 tests"): read the `Test run with N tests` lines: `swift test` prints one per test target (`MaqsUITests`, `MaqsTerrainTests`, `MaqsPMTilesTests`, `MaqsDataTests`, `MaqsCoreTests`), and you read every one. Grep xcodebuild output for `": error:"`; a bare `error` matches unrelated tool paths.

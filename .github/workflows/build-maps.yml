@@ -13,6 +13,10 @@ on:
         description: "Comma-separated layers; empty builds the default layers"
         default: ""
         type: string
+      reuse:
+        description: "Copy unchanged tile files from the latest release; off cuts everything"
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -91,11 +95,16 @@ jobs:
       # The build legs copy a tile file whose source and settings have not changed from the release
       # this manifest describes (ADR 0036). It is the public URL every client reads, so no token.
       # Reuse only saves time: without a manifest, as before the first release, the legs build all.
+      # A dispatch with `reuse` off leaves it out for that, to replace a bad file that passes
+      # validation. On the cron REUSE is empty, which reuses.
       - name: Fetch the latest published manifest
         id: previous
         shell: bash
+        env:
+          REUSE: ${{ inputs.reuse }}
         run: |
           set -euo pipefail
+          if [[ "$REUSE" == false ]]; then echo "reuse is off: every tile file is cut"; exit 0; fi
           mkdir previous
           url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/manifest.json"
           if curl -fsSL --proto '=https' --retry 3 --max-time 60 -o previous/manifest.json "$url" \

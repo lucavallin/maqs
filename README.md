@@ -984,16 +984,16 @@ Dependabot security updates are on.
 ### Data
 
 Only `build-maps.yml` publishes; a release is never uploaded by hand. A run on
-`main` with no inputs builds every region and the base packs and publishes this
-month's `data-YYYY-MM`, marked latest. A run in a month that already has a
-release deletes and re-uploads that release's files of the same name, the
+`main` with no `region` or `layers` builds every region and the base packs and
+publishes this month's `data-YYYY-MM`, marked latest. A run in a month that
+already has a release deletes and re-uploads that release's files of the same name, the
 manifest last; it never touches an older release, and when it succeeds every
 file the new manifest names is there. A dispatch with `-f region=…`,
 `-f layers=…` or `--ref` only builds and keeps its outputs as artifacts for 7
 days. Each asset must stay under 1.9 GiB (GitHub's limit is 2 GiB), checked
 before anything is uploaded. A tile file whose source and settings have not
-changed is copied from the latest release instead of cut again. ADRs 0013 and
-0036 have the reasons.
+changed is copied from the latest release instead of cut again;
+`-f reuse=false` cuts everything. ADRs 0013 and 0036 have the reasons.
 
 ### The package
 

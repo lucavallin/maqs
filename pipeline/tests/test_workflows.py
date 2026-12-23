@@ -284,7 +284,7 @@ def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
     jobs = load("build-maps.yml")["jobs"]
     fetch = job_step("prepare", "Fetch the latest published manifest")
     assert "/releases/latest/download/manifest.json" in fetch["run"]
-    assert "env" not in fetch and "permissions" not in jobs["prepare"]
+    assert set(fetch["env"]) == {"REUSE"} and "permissions" not in jobs["prepare"]
     assert jobs["prepare"]["outputs"]["previous"] == f"${{{{ steps.{fetch['id']}.outputs.found }}}}"
     upload = job_step("prepare", "Hand the manifest to the build legs")
     assert upload["if"] == f"steps.{fetch['id']}.outputs.found == 'true'"
@@ -293,6 +293,20 @@ def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
     assert upload["with"]["name"] == download["with"]["name"] == "previous-manifest"
     assert upload["with"]["path"] == "previous/manifest.json"
     assert download["with"]["path"] == "previous"
+
+
+def test_a_dispatch_can_turn_reuse_off_and_still_publish():
+    """`reuse` is on unless a dispatch says otherwise, and only the manifest's fetch reads it: the
+    plan, which decides whether a run is full, doesn't. No leg passes `--force`, which would fetch
+    and merge the extracts again (ADR 0036)."""
+    doc = load("build-maps.yml")
+    reuse = triggers(doc)["workflow_dispatch"]["inputs"]["reuse"]
+    assert (reuse["type"], reuse["default"]) == ("boolean", True)
+    readers = [s["name"] for s in steps(doc) if "inputs.reuse" in str(s)]
+    assert readers == ["Fetch the latest published manifest"]
+    fetch = job_step("prepare", "Fetch the latest published manifest")
+    assert fetch["env"]["REUSE"] == "${{ inputs.reuse }}"
+    assert not any("--force" in s.get("run", "") for s in steps(doc))
 
 
 def test_a_lost_previous_manifest_never_fails_the_run():

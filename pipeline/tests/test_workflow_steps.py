@@ -165,6 +165,30 @@ def test_the_plan_decides_the_targets_and_whether_the_run_publishes(
 FETCH_MANIFEST = "Fetch the latest published manifest"
 
 
+def run_fetch(
+    tmp_path: Path, prints: str, *, reuse: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Runs the fetch step with a `curl` that runs `prints` and the input `reuse` as the runner
+    writes it (empty on the cron); returns the result and what it wrote to GITHUB_OUTPUT."""
+    url = "https://github.com/owner/maqs/releases/latest/download/manifest.json"
+    out = "previous/manifest.json"
+    flags = "-fsSL --proto =https --retry 3 --max-time 60"
+    stub(tmp_path, "curl", f"{flags} -o {out} {url}", f"{prints} {out}")
+    root = tmp_path / "repo"
+    root.mkdir()
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = environment(
+        tmp_path,
+        GITHUB_REPOSITORY="owner/maqs",
+        GITHUB_OUTPUT=str(github_output),
+        REUSE=reuse,
+    )
+    step = job_steps("build-maps.yml", "prepare")[FETCH_MANIFEST]
+    result = run_step(step, root, env, tmp_path)
+    return result, github_output.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("prints", "found"),
     [
@@ -175,21 +199,27 @@ FETCH_MANIFEST = "Fetch the latest published manifest"
     ],
 )
 def test_a_previous_manifest_that_cannot_be_read_is_a_warning(tmp_path, prints, found):
-    url = "https://github.com/owner/maqs/releases/latest/download/manifest.json"
-    out = "previous/manifest.json"
-    flags = "-fsSL --proto =https --retry 3 --max-time 60"
-    stub(tmp_path, "curl", f"{flags} -o {out} {url}", f"{prints} {out}")
-    root = tmp_path / "repo"
-    root.mkdir()
-    github_output = tmp_path / "github_output"
-    github_output.touch()
-    env = environment(tmp_path, GITHUB_REPOSITORY="owner/maqs", GITHUB_OUTPUT=str(github_output))
-    step = job_steps("build-maps.yml", "prepare")[FETCH_MANIFEST]
-    result = run_step(step, root, env, tmp_path)
+    result, written = run_fetch(tmp_path, prints, reuse="true")
     assert result.returncode == 0, result.stderr
-    assert github_output.read_text(encoding="utf-8") == found
+    assert written == found
     assert ("::warning::" in result.stdout) == (not found)
     assert "unexpected call" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("reuse", "found"),
+    [
+        pytest.param("", "found=true\n", id="the-cron-has-no-inputs"),
+        pytest.param("true", "found=true\n", id="reuse"),
+        pytest.param("false", "", id="cut-everything"),
+    ],
+)
+def test_only_a_run_told_not_to_reuse_leaves_the_manifest_out(tmp_path, reuse, found):
+    result, written = run_fetch(tmp_path, 'echo \'{"release": "data-2026-11"}\' >', reuse=reuse)
+    assert result.returncode == 0, result.stderr
+    assert written == found
+    assert (tmp_path / "repo" / "previous" / "manifest.json").exists() == bool(found)
+    assert "::warning::" not in result.stdout
 
 
 @pytest.mark.parametrize("previous", [True, False])
