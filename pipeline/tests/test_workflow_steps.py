@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,8 @@ from click.testing import CliRunner
 
 from maqs.cli import main
 from maqs.osm.extract import extract_name
+from tests.test_release import live_asset, write_assets
+from tests.test_schemas import MANIFEST
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO / ".github" / "workflows"
@@ -432,6 +435,125 @@ def test_a_region_leg_stops_when_an_extract_did_not_arrive(tmp_path, extracts, p
     assert (result.returncode == 0) == (missing is None), result.stderr
     if missing:
         assert missing in result.stderr and "fresh run" in result.stderr
+
+
+# build-maps.yml's upload: the step that compares the run's files with the ones on the release and
+# the step that uploads. A stub `gh` answers the two reads with `live` and logs every write, and the
+# comparison is maqs's own.
+
+RELEASE = "data-2026-11"
+COMPARE, UPLOAD = "Compare with the files on the release", "Upload the assets, then the manifest"
+
+
+def run_upload(
+    tmp_path: Path, doc: dict, pages: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Runs both steps on a dist holding every file of `doc`, with a `gh api` that runs `pages`;
+    returns the last step run and the writes gh was asked for. Stops at a step that fails, as a job
+    does."""
+    root = tmp_path / "repo"
+    (root / "pipeline").mkdir(parents=True)
+    (root / "dist" / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+    maqs = shlex.quote(str(Path(sys.executable).with_name("maqs")))
+    args = f"--dist {root}/dist --manifest {root}/dist/manifest.json --live {root}/live.json"
+    stub(tmp_path, "uv", f"run maqs release-uploads {args}", f'shift 2; exec {maqs} "$@"')
+    log = tmp_path / "gh-writes"
+    log.touch()
+    gh = tmp_path / "stubs" / "gh"
+    gh.write_text(
+        f"""#!/bin/sh
+case "$*" in
+  "release view {RELEASE} --json databaseId --jq .databaseId") echo 42 ;;
+  "api repos/owner/maqs/releases/42/assets?per_page=100 --paginate") {pages} ;;
+  "release upload {RELEASE} --clobber") echo "requires at least 2 arg(s)" >&2; exit 1 ;;
+  "release upload {RELEASE} "*|"release edit {RELEASE} "*) echo "$*" >> {shlex.quote(str(log))} ;;
+  *) echo "unexpected call: gh $*" >&2; exit 2 ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    env = environment(
+        tmp_path,
+        GITHUB_WORKSPACE=str(root),
+        GH_TOKEN="token",
+        GH_REPO="owner/maqs",
+        RELEASE=RELEASE,
+    )
+    steps = job_steps("build-maps.yml", "release")
+    for name in (COMPARE, UPLOAD):
+        result = run_step(steps[name], root, env, tmp_path)
+        if result.returncode != 0:
+            break
+    return result, log.read_text(encoding="utf-8").splitlines()
+
+
+MANIFEST_LAST = [
+    f"release upload {RELEASE} dist/manifest.json --clobber",
+    f"release edit {RELEASE} --latest --notes-file notes.md",
+]
+
+
+@pytest.fixture
+def built(tmp_path):
+    """A manifest whose files are all in the dist of run_upload, and each file's entry by path."""
+    doc = json.loads(json.dumps(MANIFEST))
+    write_assets(tmp_path / "repo" / "dist", doc)
+    entries = {
+        f"{region['id']}/{e['file']}": e
+        for region in doc["regions"]
+        for layer in region["layers"].values()
+        for e in layer
+    }
+    entries |= {f"base/{e['file']}": e for p in doc["base"] for e in p["layers"]["basemap"]}
+    return doc, entries
+
+
+def test_a_new_release_gets_every_file_in_one_upload_then_its_manifest(tmp_path, built):
+    doc, entries = built
+    result, writes = run_upload(tmp_path, doc, "echo '[]'")
+    assert result.returncode == 0, result.stderr
+    files = " ".join(f"dist/{path}" for path in entries)
+    assert writes == [f"release upload {RELEASE} {files} --clobber", *MANIFEST_LAST]
+
+
+def test_a_second_run_uploads_new_files_then_changed_ones_then_the_manifest(tmp_path, built):
+    """The release's files come on two pages; the first of the run's files changed, the second is
+    not there yet and the others are the same."""
+    doc, entries = built
+    changed, new, *same = entries
+    live = [live_asset(entries[changed], digest=f"sha256:{'0' * 64}")]
+    live += [live_asset(entries[path]) for path in same]
+    pages = [json.dumps(live[:2]), json.dumps([*live[2:], {"name": "manifest.json"}])]
+    result, writes = run_upload(tmp_path, doc, f"printf '%s' {' '.join(map(shlex.quote, pages))}")
+    assert result.returncode == 0, result.stderr
+    assert writes == [
+        f"release upload {RELEASE} dist/{new} --clobber",
+        f"release upload {RELEASE} dist/{changed} --clobber",
+        *MANIFEST_LAST,
+    ]
+
+
+def test_a_run_whose_files_are_all_there_uploads_only_the_manifest(tmp_path, built):
+    doc, entries = built
+    live = json.dumps([live_asset(e) for e in entries.values()])
+    result, writes = run_upload(tmp_path, doc, f"echo {shlex.quote(live)}")
+    assert result.returncode == 0, result.stderr
+    assert writes == MANIFEST_LAST
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        pytest.param("echo 'HTTP 502' >&2; exit 1", id="gh-fails"),
+        pytest.param("echo '[]'; exit 1", id="gh-fails-after-the-first-page"),
+        pytest.param("echo '{}'", id="no-asset-list"),
+    ],
+)
+def test_nothing_is_uploaded_when_the_release_s_files_cannot_be_read(tmp_path, built, pages):
+    result, writes = run_upload(tmp_path, built[0], pages)
+    assert result.returncode != 0
+    assert writes == []
 
 
 # pipeline.yml's smoke job: the cache key for the nord-est extract. The stub `curl` answers the md5

@@ -1,5 +1,5 @@
 """Command-line entry point: build, regions, fetch, check-tools, check-config, manifest,
-previous-manifest, release-check."""
+previous-manifest, release-check, release-uploads."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from maqs.release import (
     carried_count,
     choose_previous,
     local_assets,
+    plan_uploads,
     release_notes,
 )
 from maqs.schemas import SchemaError, validate
@@ -461,8 +462,8 @@ def release_check(
 ) -> None:
     """Assert every asset the manifest names for its release is in dist with the right bytes.
 
-    Prints one `<label>/<file> <bytes>` line per file to upload (relative to dist), a total
-    line, and how many entries were carried from earlier releases.
+    Prints one `<label>/<file> <bytes>` line per file of this release in dist (relative to it),
+    a total line, and how many entries were carried from earlier releases.
     """
     doc = _load_document(manifest_file, "manifest", label=str(manifest_file))
     previous_doc = (
@@ -480,3 +481,45 @@ def release_check(
     if notes is not None:
         notes.write_text(release_notes(doc, carried), encoding="utf-8")
         click.echo(f"wrote {notes}")
+
+
+@main.command("release-uploads")
+@click.option(
+    "--dist", type=click.Path(path_type=Path, exists=True, file_okay=False), required=True
+)
+@click.option(
+    "--manifest",
+    "manifest_file",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    required=True,
+)
+@click.option(
+    "--live",
+    "live_file",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    required=True,
+    help="The JSON array of `gh api repos/<owner>/<repo>/releases/<id>/assets --paginate"
+    " | jq -s add`, read just before the upload.",
+)
+def release_uploads(dist: Path, manifest_file: Path, live_file: Path) -> None:
+    """Print which files of a checked release to upload, given the assets it has now.
+
+    One line per file, `new`, `changed` or `unchanged` and its `<label>/<file>` path relative to
+    dist, then the counts. `unchanged` files stay as they are on the release.
+    """
+    doc = _load_document(manifest_file, "manifest", label=str(manifest_file))
+    try:
+        live = json.loads(live_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(f"{live_file}: {exc}") from exc
+    try:
+        plan = plan_uploads(doc, dist, live)
+    except ReleaseStateError as exc:
+        raise click.ClickException(f"{live_file}: {exc}") from exc
+    except ReleaseError as exc:
+        raise click.ClickException(str(exc)) from exc
+    kinds = {"new": plan.new, "changed": plan.changed, "unchanged": plan.unchanged}
+    for kind, paths in kinds.items():
+        for path in paths:
+            click.echo(f"{kind} {path}")
+    click.echo("total " + ", ".join(f"{len(paths)} {kind}" for kind, paths in kinds.items()))

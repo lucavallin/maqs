@@ -72,7 +72,8 @@ uv run maqs manifest --release data-ci --regions test        # CI-only manifest 
 uv run maqs regions [--json]                                 # regions, base packs and extracts; build-maps.yml plans its matrix from --json
 uv run maqs fetch --extract europe/italy/nord-est            # download and MD5-check one Geofabrik extract into .cache/; a no-op when present
 uv run maqs previous-manifest --releases PATH --release data-YYYY-MM   # the release whose manifest.json to carry over; exits 1 when the newest month has none
-uv run maqs release-check --dist DIR --manifest PATH [--previous PATH] [--notes PATH]   # every file the manifest names is in DIR or already released; prints uploads
+uv run maqs release-check --dist DIR --manifest PATH [--previous PATH] [--notes PATH]   # every file the manifest names is in DIR or already released; prints this release's files
+uv run maqs release-uploads --dist DIR --manifest PATH --live PATH   # which of them the release lacks or has with other content, by GitHub's digests; prints new, changed, unchanged
 # Data release (only build-maps.yml publishes; skill /dispatch-build-maps)
 gh workflow run build-maps.yml                 # full run on main: every non-fixture region + base, publishes data-YYYY-MM (cron: 03:00 UTC on the 1st)
 gh workflow run build-maps.yml -f region=test  # subset run: one target, artifact dist-<target>, never publishes

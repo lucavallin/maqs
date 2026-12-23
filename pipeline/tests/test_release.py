@@ -13,6 +13,7 @@ from maqs.release import (
     carried_count,
     choose_previous,
     local_assets,
+    plan_uploads,
     release_notes,
 )
 from tests.test_schemas import ENTRY, MANIFEST
@@ -139,6 +140,99 @@ def test_asset_names_must_be_unique_in_the_release(tmp_path, doc):
     write_assets(tmp_path, doc)
     with pytest.raises(ReleaseError, match="veneto-trails.v1.sqlite: named twice"):
         local_assets(doc, tmp_path)
+
+
+def live_asset(entry: dict, **changes: object) -> dict:
+    """The entry's file as `gh api repos/<owner>/<repo>/releases/<id>/assets` lists it once it is
+    up (the fields read), with `changes` on top."""
+    return {
+        "name": entry["file"],
+        "size": entry["bytes"],
+        "state": "uploaded",
+        "digest": f"sha256:{entry['sha256']}",
+        **changes,
+    }
+
+
+TRAILS = "veneto/veneto-trails.v1.sqlite"
+
+
+def trails_entry(doc: dict) -> dict:
+    return doc["regions"][0]["layers"]["trails"][0]
+
+
+def test_every_file_is_new_on_a_release_without_assets(tmp_path, doc):
+    write_assets(tmp_path, doc)
+    plan = plan_uploads(doc, tmp_path, [])
+    assert plan.new == [f"{a.label}/{a.file}" for a in local_assets(doc, tmp_path)]
+    assert (plan.changed, plan.unchanged) == ([], [])
+
+
+def test_a_file_the_release_already_has_is_not_uploaded_again(tmp_path, doc):
+    write_assets(tmp_path, doc)
+    plan = plan_uploads(doc, tmp_path, [live_asset(trails_entry(doc))])
+    assert plan.unchanged == [TRAILS]
+    assert TRAILS not in plan.new and plan.changed == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"digest": f"sha256:{'0' * 64}"}, id="other-content"),
+        pytest.param({"digest": None}, id="no-digest"),
+        pytest.param({"digest": "sha512:abc"}, id="another-kind-of-digest"),
+        pytest.param({"state": "starter"}, id="an-upload-that-never-finished"),
+        pytest.param({"size": 1}, id="another-size"),
+    ],
+)
+def test_a_live_file_that_may_differ_is_uploaded_again(tmp_path, doc, changes):
+    write_assets(tmp_path, doc)
+    plan = plan_uploads(doc, tmp_path, [live_asset(trails_entry(doc), **changes)])
+    assert plan.changed == [TRAILS]
+    assert TRAILS not in plan.new and plan.unchanged == []
+
+
+@pytest.mark.parametrize("field", ["digest", "state", "size"])
+def test_a_live_file_without_a_field_is_uploaded_again(tmp_path, doc, field):
+    write_assets(tmp_path, doc)
+    asset = live_asset(trails_entry(doc))
+    del asset[field]
+    assert plan_uploads(doc, tmp_path, [asset]).changed == [TRAILS]
+
+
+def test_files_the_manifest_does_not_name_under_this_tag_are_left_out(tmp_path, doc):
+    """manifest.json has its own upload, and a carried file lives on an older release."""
+    write_assets(tmp_path, doc)
+    carried = copy.deepcopy(trails_entry(doc))
+    carried["file"] = "veneto-trails.v0.sqlite"
+    carried["url"] = carried["url"].replace("data-2026-11", "data-2026-10")
+    doc["regions"][0]["layers"]["trails"].append(carried)
+    plan = plan_uploads(doc, tmp_path, [{"name": "manifest.json"}, {"name": "old.sqlite"}])
+    assert len(plan.new) == len(local_assets(doc, tmp_path))
+    assert (plan.changed, plan.unchanged) == ([], [])
+
+
+def test_a_file_only_the_release_has_is_left_there(tmp_path, doc):
+    """After a schema bump release-check accepts the month's first v1 without it being in dist."""
+    doc, _ = bumped(doc, tmp_path)
+    v1 = doc["regions"][0]["layers"]["curvature"][1]
+    plan = plan_uploads(doc, tmp_path, [live_asset(v1, digest=None)])
+    assert plan.unchanged == ["veneto/veneto-curvature.v1.sqlite"]
+    assert "veneto/veneto-curvature.v2.sqlite" in plan.new and plan.changed == []
+
+
+def test_a_file_neither_in_dist_nor_on_the_release_stops_the_upload(tmp_path, doc):
+    write_assets(tmp_path, doc)
+    (tmp_path / TRAILS).unlink()
+    with pytest.raises(ReleaseError, match=r"veneto-trails.v1.sqlite: missing"):
+        plan_uploads(doc, tmp_path, [])
+
+
+@pytest.mark.parametrize("live", [None, {"message": "Not Found"}, [{"size": 1}], ["x"]])
+def test_an_answer_that_is_no_asset_list_is_refused(tmp_path, doc, live):
+    write_assets(tmp_path, doc)
+    with pytest.raises(ReleaseStateError, match="assets"):
+        plan_uploads(doc, tmp_path, live)
 
 
 def test_release_notes_name_regions_layers_timestamps_and_carried(doc):

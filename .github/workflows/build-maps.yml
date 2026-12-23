@@ -337,7 +337,7 @@ jobs:
           if [[ -s "$GITHUB_WORKSPACE/previous/manifest.json" ]]; then args+=(--previous "$GITHUB_WORKSPACE/previous/manifest.json"); fi
           uv run maqs manifest "${args[@]}"
           uv run maqs check-config --manifest "$GITHUB_WORKSPACE/dist/manifest.json"
-      # Prints `<label>/<file> <bytes>` per file to upload (relative to dist/), then a total.
+      # Prints `<label>/<file> <bytes>` per file of this release (relative to dist/), then a total.
       # With --previous, a file of this tag that an earlier run of the month uploaded and the
       # new manifest still names (same sha256) is accepted without being in dist/.
       - name: Check the assets and write the notes
@@ -355,23 +355,40 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$RELEASE" >/dev/null 2>&1; then
-            echo "release $RELEASE exists; assets will be replaced"
+            echo "release $RELEASE exists; its changed assets will be replaced"
           else
             gh release create "$RELEASE" --target "$GITHUB_SHA" --title "Map data ${RELEASE#data-}" --notes-file notes.md --latest=false
           fi
+      # A second run in a month finds the month's files on the release. Replacing one deletes it
+      # first, and the live manifest names it until the new manifest is up, so a file whose content
+      # is already there is left alone (ADR 0013). GitHub's digest of each asset decides, read here,
+      # right before the upload. A release just created has no assets, and every file is new.
+      - name: Compare with the files on the release
+        shell: bash
+        working-directory: pipeline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh release view "$RELEASE" --json databaseId --jq .databaseId)
+          gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" --paginate | jq -s 'add' > "$GITHUB_WORKSPACE/live.json"
+          uv run maqs release-uploads --dist "$GITHUB_WORKSPACE/dist" --manifest "$GITHUB_WORKSPACE/dist/manifest.json" \
+            --live "$GITHUB_WORKSPACE/live.json" | tee "$GITHUB_WORKSPACE/uploads.txt"
+      # New files first: nobody reads them yet. The changed ones follow, so the time in which the
+      # live manifest names a replaced file is only theirs. `gh release upload` refuses an empty list.
       - name: Upload the assets, then the manifest
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          files=()
-          while read -r path _; do
-            [[ "$path" == total ]] && break
-            [[ -f "dist/$path" ]] || { echo "missing dist/$path" >&2; exit 1; }
-            files+=("dist/$path")
-          done < assets.txt
-          gh release upload "$RELEASE" "${files[@]}" --clobber
+          for kind in new changed; do
+            files=()
+            while read -r what path; do
+              if [[ "$what" == "$kind" ]]; then files+=("dist/$path"); fi
+            done < uploads.txt
+            if [[ ${#files[@]} -gt 0 ]]; then gh release upload "$RELEASE" "${files[@]}" --clobber; fi
+          done
           gh release upload "$RELEASE" dist/manifest.json --clobber
           gh release edit "$RELEASE" --latest --notes-file notes.md
       - name: Summary

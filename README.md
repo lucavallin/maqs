@@ -688,7 +688,8 @@ pipeline/
 │                                  #   nothing and prints each tool's version; maqs check-tools checks the pins
 ├── src/maqs/
 │   ├── cli.py                     # maqs build, regions, fetch, check-tools, check-config, manifest,
-│   │                              #   previous-manifest, release-check: options, messages, exit codes
+│   │                              #   previous-manifest, release-check, release-uploads: options, messages,
+│   │                              #   exit codes
 │   ├── build.py                   # a build run: --region resolved into targets, their steps run in
 │   │                              #   layer order, one build report per target
 │   ├── config.py                  # loads and validates config/regions.yaml

@@ -79,6 +79,64 @@ def local_assets(manifest: dict, dist: Path, previous: dict | None = None) -> li
     return assets
 
 
+@dataclass(frozen=True)
+class Uploads:
+    """This release's files as `<label>/<file>` paths, by what the upload does with each: `new`
+    ones the release doesn't have, `changed` ones to replace, `unchanged` ones to leave alone."""
+
+    new: list[str]
+    changed: list[str]
+    unchanged: list[str]
+
+
+def _check_live(live: object) -> dict[str, dict]:
+    """The release's assets by name, from the list `gh api …/releases/<id>/assets` returns."""
+    if not isinstance(live, list) or not all(isinstance(a, dict) and "name" in a for a in live):
+        raise ReleaseStateError("assets: expected a JSON array of release assets with names")
+    return {a["name"]: a for a in live}
+
+
+def _same_content(asset: dict, entry: dict) -> bool:
+    """Whether GitHub says the asset is fully uploaded and has the entry's bytes and sha256."""
+    return (
+        asset.get("state") == "uploaded"
+        and asset.get("size") == entry["bytes"]
+        and asset.get("digest") == f"sha256:{entry['sha256']}"
+    )
+
+
+def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
+    """Which of this release's files to upload, given the assets the release has now (`live`).
+
+    Replacing an asset deletes it first, and the old manifest names it until the new one is up. So
+    a file whose live asset has the same content stays, and new files are kept apart from changed
+    ones, to go first: they break nothing for a client. The answer comes from the digest GitHub
+    computed, not from the previous manifest, because a run that failed halfway may have replaced
+    files that manifest describes. Any doubt (no digest, an unfinished upload) means an upload.
+
+    `local_assets` has checked the files in `dist` already. One that is only on the release was
+    accepted there from the previous manifest, and stays.
+    """
+    on_release = _check_live(live)
+    plan = Uploads([], [], [])
+    for label, entry in iter_entries(manifest):
+        if url_tag(entry["url"]) != manifest["release"]:
+            continue
+        name = entry["file"]
+        path = f"{label}/{name}"
+        asset = on_release.get(name)
+        in_dist = (dist / path).exists()
+        if asset is None:
+            if not in_dist:
+                raise ReleaseError(f"{name}: missing in {dist} and on {manifest['release']}")
+            plan.new.append(path)
+        elif not in_dist or _same_content(asset, entry):
+            plan.unchanged.append(path)
+        else:
+            plan.changed.append(path)
+    return plan
+
+
 def release_notes(manifest: dict, carried: int) -> str:
     """The release notes, in Markdown.
 

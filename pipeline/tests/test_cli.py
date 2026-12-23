@@ -17,7 +17,7 @@ from maqs.tools import ToolStatus
 from tests.helpers import terrain_tile, write_pmtiles
 from tests.manifest_fixtures import base_report, region_report, write_dist
 from tests.step_fixtures import serve
-from tests.test_release import bumped, rel, write_assets
+from tests.test_release import bumped, live_asset, rel, write_assets
 from tests.test_schemas import MANIFEST
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -805,3 +805,43 @@ def test_previous_manifest_exits_1_on_unreadable_or_malformed_input(tmp_path):
 def test_previous_manifest_refuses_a_release_that_is_not_a_month(tmp_path, tag):
     result = previous_manifest(tmp_path, [], release=tag)
     assert result.exit_code == 2 and "data-YYYY-MM" in result.output
+
+
+def release_uploads(tmp_path, doc: dict, live: str):
+    (tmp_path / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+    (tmp_path / "live.json").write_text(live, encoding="utf-8")
+    args = ["--dist", str(tmp_path / "dist"), "--manifest", str(tmp_path / "manifest.json")]
+    return CliRunner().invoke(
+        main, ["release-uploads", *args, "--live", str(tmp_path / "live.json")]
+    )
+
+
+def test_release_uploads_prints_what_to_do_with_each_file_then_the_counts(tmp_path):
+    doc = json.loads(json.dumps(MANIFEST))
+    write_assets(tmp_path / "dist", doc)
+    layers = doc["regions"][0]["layers"]
+    live = [live_asset(layers["trails"][0]), live_asset(layers["places"][0], digest=None)]
+    result = release_uploads(tmp_path, doc, json.dumps(live))
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert "unchanged veneto/veneto-trails.v1.sqlite" in lines
+    assert "changed veneto/veneto-places.v1.sqlite" in lines
+    assert "new base/base-triveneto-basemap.v1.pmtiles" in lines
+    assert lines[-1] == "total 5 new, 1 changed, 1 unchanged"
+    assert len(lines) == 8
+
+
+@pytest.mark.parametrize("live", ["{not json", '{"message": "Not Found"}'])
+def test_release_uploads_refuses_an_unreadable_asset_list(tmp_path, live):
+    doc = json.loads(json.dumps(MANIFEST))
+    write_assets(tmp_path / "dist", doc)
+    result = release_uploads(tmp_path, doc, live)
+    assert result.exit_code == 1 and "live.json" in result.output
+
+
+def test_release_uploads_fails_on_a_file_that_is_nowhere(tmp_path):
+    doc = json.loads(json.dumps(MANIFEST))
+    write_assets(tmp_path / "dist", doc)
+    (tmp_path / "dist" / "base" / "base-triveneto-basemap.v1.pmtiles").unlink()
+    result = release_uploads(tmp_path, doc, "[]")
+    assert result.exit_code == 1 and "base-triveneto-basemap.v1.pmtiles: missing" in result.output
