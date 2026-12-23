@@ -16,7 +16,7 @@ from maqs import tools
 from maqs.config import Bbox
 from maqs.context import BuildContext
 from maqs.layers import output_name
-from maqs.steps.base import StepError, StepOutcome
+from maqs.steps.base import Step, StepError, StepOutcome
 from maqs.steps.tiles import format_bbox
 from maqs.tools import ToolError
 from maqs.validate import Expectation
@@ -58,7 +58,7 @@ def parse_dry_run_tiles(output: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-class TerrainHDStep:
+class TerrainHDStep(Step):
     """Opt-in terrain from z13 to `max_zoom`: Mapterhorn's zoom-6 archives over the box, merged."""
 
     name = "terrain-hd"

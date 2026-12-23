@@ -365,11 +365,20 @@ A `data-YYYY-MM` manifest lists every region in `regions.yaml` that is not `fixt
 | `url` | `https://github.com/lucavallin/maqs/releases/download/<tag>/<asset>`, where `<tag>` is `data-YYYY-MM` (month 01 to 12) or `data-ci` and `<asset>` matches the `file` pattern; never `latest`. The schema cannot tie `url` to the entry's `file` or to `release`, so `maqs manifest` checks that the last path segment is `file`. It builds each new URL from `release` and `file`, and an entry carried over from the previous release keeps that release's tag |
 | `bytes` | the file size, from 1 to 2,040,109,465 (1.9 GiB) |
 | `sha256` | 64 lowercase hex digits |
-| `data_date` | `YYYY-MM-DD`: the UTC date of the build run that wrote the region's report, also for an output that run skipped because it already existed. It is one value per build run, taken when the run starts, so a run that crosses midnight does not mix two dates. In CI `dist/` starts empty, so this is the date of the build run that produced the release |
+| `data_date` | `YYYY-MM-DD`: the UTC date of the build run that wrote the region's report, also for an output that run skipped because it already existed. It is one value per build run, taken when the run starts, so a run that crosses midnight does not mix two dates. In CI `dist/` starts empty, so this is the date of the build run that produced the release, except for a file [reused from the previous release](#reused-files), which keeps the date it was cut |
 | `osm_timestamp` | `YYYY-MM-DDTHH:MM:SSZ` or null; the build report's `source_data_date`. Basemap and base packs: the OSM replication time of the VersaTiles build (`planetiler:osm:osmosisreplicationtime`), which lags the Geofabrik data by months ([ADR 0004](decisions.md)). Trails, places and curvature SQLite files: the Geofabrik extract's replication timestamp, as in their `metadata` row. Land cover, terrain, terrain-hd and the two overlays: null, because their archives carry no date |
 | `role` | `"overlay"` on the trails and places tile archives, absent on every other entry |
+| `build_key` | optional: 64 lowercase hex digits that stand for everything the file was made from ([Reused files](#reused-files)). On basemap, land cover, terrain and base-pack files whose source gave a version; absent on every other entry and in older releases. For the pipeline alone; a client ignores it |
 
 A layer's entries are sorted by `layer_schema_version`, highest first. Within one version the SQLite file comes first, then the overlay with `role: "overlay"`.
+
+### Reused files
+
+A basemap, land cover, terrain or base-pack file is cut from a VersaTiles archive that changes a few times a year. When neither the archive nor the way the file is cut has changed since the latest release, `maqs build --previous <manifest.json>` downloads that release's file instead of cutting it again ([ADR 0036](decisions.md)).
+
+`build_key` decides. It is the SHA-256 of a JSON object with sorted keys and no spaces: `layer`, `schema_version` (the `layer_schema_version`), `source` (the archive's URL), `version` (the ETag a HEAD request of that URL answers) and `settings` (the `versatiles` arguments except the source and the output path, then `versatiles <version>`). The build works it out before it cuts the file. A file is reused when the previous manifest has an entry with the same `file` and the same `build_key`, the download has that entry's `bytes` and `sha256`, and it passes the [validation rules](#validation-rules) like a new one. In every other case it is built, and a source without an ETag gives no key.
+
+The file is uploaded again under the new release, so its `url` names the new tag like any other entry's. `sha256`, `bytes`, `data_date`, `osm_timestamp` and `build_key` stay as they were. A client compares `sha256` with what it has installed, so a reused file is not an update.
 
 ### Compatibility rule
 
@@ -470,14 +479,14 @@ Every run writes `dist/<region>/build-report.json`, also when a step fails. `--r
 | `region` | the region id, or `base` for the base packs |
 | `built_at` | ISO 8601 UTC, `YYYY-MM-DDTHH:MM:SSZ` |
 | `tools` | tool name → version found (`dev` for the Homebrew `pmtiles` build) |
-| `steps[]` | `name`, `status` (`built`, `skipped` or `failed`), `seconds`, `command` (the argv of the step's main tool run: the tile tool, or tippecanoe for trails and places; empty for curvature and when skipped), `outputs[]`, `anomalies`, `anomaly_count`, `anomaly_kinds`, and `error` when failed |
-| `steps[].outputs[]` | `file`, `layer` (the step's layer; `basemap` for a base pack), `layer_schema_version` (the layer's version, as in the file name), `data_date` (the UTC date of this run, `YYYY-MM-DD`, one value for the whole run, also for the outputs of a skipped step), `bytes`, `sha256`, `tile_type`, `min_zoom`, `max_zoom`, `tiles`, `compression`, `attribution`, `source_data_date` (both null when the archive metadata has no value), and `source`: the archive the output was cut from (`https://download.versatiles.org/osm-vector/osm-vector.versatiles` for basemap and base packs, `https://download.versatiles.org/landcover-vector/landcover-vector.versatiles` for land cover, `https://download.versatiles.org/elevation-raster/elevation-raster.versatiles` for terrain, `https://download.mapterhorn.com` for terrain-hd, which reads several archives there; null for the overlays and SQLite files). A SQLite output has `tile_type`, `min_zoom`, `max_zoom`, `tiles` and `compression` null, takes `attribution` and `source_data_date` from its metadata row (`attribution`, `osm_timestamp`), and adds `rows`: table → row count (`trails`; `places`; `segments`, `corners` and `junctions`) |
+| `steps[]` | `name`, `status` (`built`, `reused` from the previous release, `skipped` or `failed`), `seconds`, `command` (the argv of the step's main tool run: the tile tool, or tippecanoe for trails and places; empty for curvature and when skipped or reused), `outputs[]`, `anomalies`, `anomaly_count`, `anomaly_kinds`, and `error` when failed |
+| `steps[].outputs[]` | `file`, `layer` (the step's layer; `basemap` for a base pack), `layer_schema_version` (the layer's version, as in the file name), `data_date` (the UTC date of this run, `YYYY-MM-DD`, one value for the whole run, also for the outputs of a skipped step; a reused output keeps the previous manifest's date), `build_key` (as in the manifest; null for a layer without one, for a source without an ETag and for a skipped step, whose file may come from an older source), `bytes`, `sha256`, `tile_type`, `min_zoom`, `max_zoom`, `tiles`, `compression`, `attribution`, `source_data_date` (both null when the archive metadata has no value), and `source`: the archive the output was cut from (`https://download.versatiles.org/osm-vector/osm-vector.versatiles` for basemap and base packs, `https://download.versatiles.org/landcover-vector/landcover-vector.versatiles` for land cover, `https://download.versatiles.org/elevation-raster/elevation-raster.versatiles` for terrain, `https://download.mapterhorn.com` for terrain-hd, which reads several archives there; null for the overlays and SQLite files). A SQLite output has `tile_type`, `min_zoom`, `max_zoom`, `tiles` and `compression` null, takes `attribution` and `source_data_date` from its metadata row (`attribution`, `osm_timestamp`), and adds `rows`: table → row count (`trails`; `places`; `segments`, `corners` and `junctions`) |
 | `steps[].anomalies` | data problems the step recorded and built past, each `{kind, id, message}`, in the order found and capped at 1,000 entries. `id` names the object: `way/<id>`, `relation/<id>`, `node/<id>`, the region id (`terrain_missing`) or the terrain file name (`terrain_unreadable`) |
 | `steps[].anomaly_count` | the total before the cap |
 | `steps[].anomaly_kinds` | kind → count over all anomalies, not capped, sorted by kind |
 | `validation` | `ok`, and `failures`: a list of `<step>: <message>` |
 
-A skipped step builds nothing, so it reports no anomalies; they are in the report of the run that built its outputs. The tile steps record none. The data steps record these kinds:
+A skipped or reused step builds nothing, so it reports no anomalies; they are in the report of the run that built its outputs. The tile steps record none. The data steps record these kinds:
 
 | Step | Kind | Recorded for |
 |---|---|---|
@@ -500,7 +509,7 @@ Compatibility rule: readers ignore unknown fields. A new `report_version` means 
 
 ## Validation rules
 
-Every output is checked, including the outputs of a step skipped because they already exist. Every tile archive, overlays included:
+Every output is checked, including the outputs of a step skipped because they already exist. A file reused from the previous release that fails a check is built instead. Every tile archive, overlays included:
 
 - smaller than 1.9 GiB (`1.9 × 2^30` bytes);
 - a readable PMTiles v3 header, and every section (root directory, metadata, leaf directories, tile data) ends within the file, so a tail-truncated archive is rejected;

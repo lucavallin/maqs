@@ -21,7 +21,9 @@ class BuildContext:
     """One build target: a region, or, with `region` None, every base pack together.
 
     `data_date` is the UTC date of the build run, read once when the context is made, so every
-    output of the run carries the same date even when the run crosses midnight.
+    output of the run carries the same date even when the run crosses midnight. `previous` is the
+    manifest of the latest published release, whose unchanged tile files the steps may take
+    (`maqs.reuse`); None builds every file.
     """
 
     config: Config
@@ -30,6 +32,7 @@ class BuildContext:
     force: bool
     region: Region | None = None
     data_date: str = field(default_factory=_today)
+    previous: dict | None = None
 
     @property
     def label(self) -> str:

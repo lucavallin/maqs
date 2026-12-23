@@ -27,7 +27,7 @@ from maqs.geometry import (
 from maqs.layers import output_name
 from maqs.osm import extract
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
-from maqs.steps.base import Anomaly, StepOutcome
+from maqs.steps.base import Anomaly, Step, StepOutcome
 from maqs.steps.data import metadata_for
 from maqs.validate import Expectation, SqliteExpectation
 
@@ -248,7 +248,7 @@ def _corner_row(c: Corner, corner_id: int, segment_id: int, ordinal: int) -> Cor
     )
 
 
-class CurvatureStep:
+class CurvatureStep(Step):
     """The curvature layer: scored road segments, their corners and their junctions."""
 
     name = "curvature"

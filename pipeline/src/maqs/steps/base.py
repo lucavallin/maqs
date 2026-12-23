@@ -12,6 +12,7 @@ from typing import Literal, Protocol
 
 from maqs.context import BuildContext
 from maqs.layers import LAYER_SCHEMA_VERSION
+from maqs.reuse import discard, fetch_previous, previous_entry
 from maqs.tools import ToolError, ToolMissing
 from maqs.validate import (
     Expectation,
@@ -56,10 +57,12 @@ class StepOutcome:
 class Step(Protocol):
     """One build step, run by `run_step`; `name` labels it in the report, `layer` tags its outputs.
 
-    `run_step` calls `build` unless every output exists and the run has no --force, then validates
-    each output against its `expectation`. `build` raises ToolError, ToolMissing, StepError, OSError
-    or a SQLite I/O error for an expected failure, which fails the step but not the run, and
-    returns data problems as anomalies instead of raising.
+    Unless every output exists and the run has no --force, `run_step` takes the outputs from the
+    previous release when their `build_key` is unchanged and otherwise calls `build`; then it
+    validates each output against its `expectation`. `build` raises ToolError, ToolMissing,
+    StepError, OSError or a SQLite I/O error for an expected failure, which fails the step but not
+    the run, and returns data problems as anomalies instead of raising. A step inherits from this
+    class, so one without a `build_key` of its own is always built.
     """
 
     name: str
@@ -71,6 +74,11 @@ class Step(Protocol):
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation:
         """What `output` must pass: an Expectation for PMTiles, a SqliteExpectation for SQLite."""
 
+    def build_key(self, ctx: BuildContext) -> str | None:
+        """What the outputs are made from, as one digest (`maqs.reuse.build_key`), or None when a
+        build cannot tell; it never raises for a source it cannot reach."""
+        return None
+
     def build(self, ctx: BuildContext) -> StepOutcome:
         """Write every output, or raise one of the expected failures."""
 
@@ -79,11 +87,12 @@ class Step(Protocol):
 class StepResult:
     """One step's entry in build-report.json: status, time, command, validated outputs and error.
 
+    A `reused` step's outputs came from the previous release, so it ran no command.
     `anomalies` is capped at MAX_REPORTED_ANOMALIES; `anomaly_count` and `anomaly_kinds` stay exact.
     """
 
     name: str
-    status: Literal["built", "skipped", "failed"]
+    status: Literal["built", "reused", "skipped", "failed"]
     seconds: float
     command: list[str] = field(default_factory=list)
     outputs: list[OutputInfo] = field(default_factory=list)
@@ -110,8 +119,49 @@ def _failed(partial: StepResult, started: float, error: str) -> StepResult:
     return replace(partial, status="failed", seconds=time.monotonic() - started, error=error)
 
 
+def _validated(
+    step: Step, ctx: BuildContext, path: Path, *, data_date: str, key: str | None
+) -> OutputInfo:
+    """The report entry of an output that passes its expectation; ValidationError or OSError."""
+    return replace(
+        validate_output(path, step.expectation(ctx, path)),
+        layer=step.layer,
+        layer_schema_version=LAYER_SCHEMA_VERSION[step.layer],
+        data_date=data_date,
+        build_key=key,
+    )
+
+
+def _reused(
+    step: Step, ctx: BuildContext, key: str | None, outputs: list[Path]
+) -> list[OutputInfo] | None:
+    """The outputs taken from the previous release, or None when the step has to build them.
+
+    Each keeps its previous entry's `data_date`, the day it was cut. A file that cannot be fetched
+    or no longer passes its expectation is a warning, and is not left in place.
+    """
+    if ctx.previous is None or key is None:
+        return None
+    infos: list[OutputInfo] = []
+    for path in outputs:
+        entry = previous_entry(ctx.previous, path.name, key)
+        if entry is None:
+            log.info("%s: no file with the same build key in the previous release", step.name)
+            return None
+        if not fetch_previous(entry, path):
+            return None
+        try:
+            infos.append(_validated(step, ctx, path, data_date=entry["data_date"], key=key))
+        except (ValidationError, OSError) as exc:
+            log.warning("%s: the previous release's file is not reused: %s", step.name, exc)
+            discard(path)
+            return None
+    log.info("%s: reused from the previous release", step.name)
+    return infos
+
+
 def run_step(step: Step, ctx: BuildContext) -> StepResult:
-    """Build (unless skipped) and validate one step; expected failures become a failed result.
+    """Skip, reuse or build one step, and validate it; expected failures become a failed result.
 
     Tool, step, filesystem (SQLite's I/O errors included) and validation failures are recorded
     so the build report is still written and `--region all` moves on to the next region.
@@ -119,10 +169,17 @@ def run_step(step: Step, ctx: BuildContext) -> StepResult:
     """
     started = time.monotonic()
     outputs = step.outputs(ctx)
+    # A skipped output keeps None: an earlier run cut it, maybe from an older source than today's.
+    key: str | None = None
     if all(p.exists() for p in outputs) and not ctx.force:
         log.info("%s: skipped: outputs present", step.name)
         partial = StepResult(step.name, "skipped", 0.0)
     else:
+        # Read before the build, so a source replaced meanwhile leaves the old version's key.
+        key = step.build_key(ctx)
+        reused = None if ctx.force else _reused(step, ctx, key, outputs)
+        if reused is not None:
+            return StepResult(step.name, "reused", time.monotonic() - started, outputs=reused)
         try:
             ctx.out_dir.mkdir(parents=True, exist_ok=True)
             outcome = step.build(ctx)
@@ -147,15 +204,7 @@ def run_step(step: Step, ctx: BuildContext) -> StepResult:
     infos: list[OutputInfo] = []
     for path in outputs:
         try:
-            info = validate_output(path, step.expectation(ctx, path))
-            infos.append(
-                replace(
-                    info,
-                    layer=step.layer,
-                    layer_schema_version=LAYER_SCHEMA_VERSION[step.layer],
-                    data_date=ctx.data_date,
-                )
-            )
+            infos.append(_validated(step, ctx, path, data_date=ctx.data_date, key=key))
         except (ValidationError, OSError) as exc:
             hint = " Rerun with --force to rebuild it." if partial.status == "skipped" else ""
             log.error("%s: validation failed: %s", step.name, exc)

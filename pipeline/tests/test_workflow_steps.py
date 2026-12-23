@@ -160,6 +160,55 @@ def test_the_plan_decides_the_targets_and_whether_the_run_publishes(
     assert (json.loads(planned["targets"]), planned["full"]) == (expected, full)
 
 
+# build-maps.yml's previous manifest: a stub `curl` answers the one URL the step may ask for.
+
+FETCH_MANIFEST = "Fetch the latest published manifest"
+
+
+@pytest.mark.parametrize(
+    ("prints", "found"),
+    [
+        pytest.param('echo \'{"release": "data-2026-11"}\' >', "found=true\n", id="published"),
+        pytest.param("exit 22; :", "", id="no-release-or-no-network"),
+        pytest.param("echo '<html>' >", "", id="not-json"),
+        pytest.param("echo '{}' >", "", id="not-a-manifest"),
+    ],
+)
+def test_a_previous_manifest_that_cannot_be_read_is_a_warning(tmp_path, prints, found):
+    url = "https://github.com/owner/maqs/releases/latest/download/manifest.json"
+    out = "previous/manifest.json"
+    flags = "-fsSL --proto =https --retry 3 --max-time 60"
+    stub(tmp_path, "curl", f"{flags} -o {out} {url}", f"{prints} {out}")
+    root = tmp_path / "repo"
+    root.mkdir()
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = environment(tmp_path, GITHUB_REPOSITORY="owner/maqs", GITHUB_OUTPUT=str(github_output))
+    step = job_steps("build-maps.yml", "prepare")[FETCH_MANIFEST]
+    result = run_step(step, root, env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert github_output.read_text(encoding="utf-8") == found
+    assert ("::warning::" in result.stdout) == (not found)
+    assert "unexpected call" not in result.stderr
+
+
+@pytest.mark.parametrize("previous", [True, False])
+def test_a_leg_builds_with_the_previous_manifest_when_it_arrived(tmp_path, previous):
+    workspace = tmp_path / "repo"
+    (workspace / "pipeline").mkdir(parents=True)
+    manifest = workspace / "previous" / "manifest.json"
+    args = f"run maqs build --region alpha --dist {workspace}/dist --cache {workspace}/.cache"
+    if previous:
+        manifest.parent.mkdir()
+        manifest.write_text("{}", encoding="utf-8")
+        args += f" --previous {manifest}"
+    stub(tmp_path, "uv", args, "echo built")
+    env = environment(tmp_path, GITHUB_WORKSPACE=str(workspace), TARGET="alpha", LAYERS="")
+    step = job_steps("build-maps.yml", "build")["Build ${{ matrix.target.id }}"]
+    result = run_step(step, workspace, env, tmp_path)
+    assert (result.returncode, result.stdout) == (0, "built\n"), result.stderr
+
+
 @pytest.mark.parametrize(
     ("region", "extracts"),
     [

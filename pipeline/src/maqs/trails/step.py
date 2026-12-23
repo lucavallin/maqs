@@ -14,7 +14,7 @@ from maqs.osm.terrain_sampler import TerrainSampler, ascent_descent
 from maqs.overlay import build_overlay
 from maqs.pmtiles_header import PMTilesError
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
-from maqs.steps.base import Anomaly, StepOutcome
+from maqs.steps.base import Anomaly, Step, StepOutcome
 from maqs.steps.data import metadata_for
 from maqs.trails.merge import merge
 from maqs.trails.model import TrailRecord
@@ -113,7 +113,7 @@ def _open_sampler(terrain: Path, label: str, anomalies: list[Anomaly]) -> Terrai
         return None
 
 
-class TrailsStep:
+class TrailsStep(Step):
     """The trails layer: merged trails with ascent and descent, as a SQLite index and an overlay."""
 
     name = "trails"

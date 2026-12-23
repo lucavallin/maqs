@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from maqs import __version__, cli, tools
+from maqs import __version__, cli, reuse, tools
 from maqs import build as build_module
 from maqs.build import LAYER_STEPS
 from maqs.cache import USER_AGENT
@@ -15,6 +15,7 @@ from maqs.steps.base import StepResult
 from maqs.tools import ToolStatus
 from tests.helpers import terrain_tile, write_pmtiles
 from tests.manifest_fixtures import base_report, region_report, write_dist
+from tests.step_fixtures import serve
 from tests.test_release import bumped, rel, write_assets
 from tests.test_schemas import MANIFEST
 
@@ -22,6 +23,8 @@ REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 
 
 def ok_tools(monkeypatch):
+    """Every tool at its pin, and the tile sources answering one ETag for the build keys."""
+    monkeypatch.setattr(reuse, "source_version", lambda url: '"etag"')
     statuses = [ToolStatus(n, v, v, Path(f"/fake/{n}"), True, "ok") for n, v in tools.PINS.items()]
     monkeypatch.setattr(cli, "check_tools", lambda: statuses)
 
@@ -320,6 +323,72 @@ def test_build_base_puts_every_pack_in_one_report(monkeypatch, tmp_path):
     assert report["region"] == "base"
     assert [s["name"] for s in report["steps"]] == ["base-north", "base-south"]
     assert [s["outputs"][0]["max_zoom"] for s in report["steps"]] == [8, 9]
+
+
+def previous_manifest_of(tmp_path, dist):
+    """The manifest a release of `dist`'s test region and base packs would have published."""
+    path = tmp_path / "previous.json"
+    result = manifest_cmd(
+        "--release", "data-ci", "--regions", "test", "--dist", str(dist), "--out", str(path)
+    )
+    assert result.exit_code == 0, result.output
+    return path
+
+
+def test_build_takes_unchanged_files_from_the_previous_manifest(monkeypatch, tmp_path):
+    ok_tools(monkeypatch)
+    monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/fake/{name}"))
+    monkeypatch.setattr(tools, "run", fake_run_writing_archives)
+    first = tmp_path / "first"
+    layers = ("--layers", "basemap,terrain")
+    assert build("--region", "test", *layers, "--dist", str(first)).exit_code == 0
+    report_path = first / "test" / "build-report.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    full = region_report("test")
+    built = {step["name"]: step for step in report["steps"]}
+    full["steps"] = [built.get(step["name"], step) for step in full["steps"]]
+    full["built_at"] = report["built_at"]
+    write_dist(first, {"test": full, "base": base_report(["triveneto"])})
+    previous = previous_manifest_of(tmp_path, first)
+    release = "https://github.com/lucavallin/maqs/releases/download/data-ci/"
+    serve(
+        monkeypatch,
+        files={release + p.name: p.read_bytes() for p in (first / "test").glob("*.pmtiles")},
+    )
+
+    def must_not_run(argv, **kw):
+        raise AssertionError(f"an unchanged file was cut again: {argv}")
+
+    monkeypatch.setattr(tools, "run", must_not_run)
+    second = tmp_path / "second"
+    result = build("--region", "test", *layers, "--dist", str(second), "--previous", str(previous))
+    assert result.exit_code == 0, result.output
+    assert "test: basemap reused in" in result.output
+    again = json.loads((second / "test" / "build-report.json").read_text(encoding="utf-8"))
+    assert [s["status"] for s in again["steps"]] == ["reused", "reused"]
+    assert [s["outputs"] for s in again["steps"]] == [s["outputs"] for s in report["steps"]]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("<html>", id="not-json"),
+        pytest.param('{"manifest_version": 2}', id="not-the-schema"),
+    ],
+)
+def test_build_goes_on_without_an_unreadable_previous_manifest(monkeypatch, tmp_path, content):
+    ok_tools(monkeypatch)
+    monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/fake/{name}"))
+    monkeypatch.setattr(tools, "run", fake_run_writing_archives)
+    previous = tmp_path / "previous.json"
+    if content is not None:
+        previous.write_text(content, encoding="utf-8")
+    args = ("--region", "test", "--layers", "basemap", "--dist", str(tmp_path / "dist"))
+    result = build(*args, "--previous", str(previous))
+    assert result.exit_code == 0, result.output
+    assert f"warning: --previous {previous}: " in result.output
+    assert "test: basemap built in" in result.output
 
 
 def test_default_layers_are_the_layers_the_manifest_requires_in_build_order():

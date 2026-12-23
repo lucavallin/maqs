@@ -42,20 +42,27 @@ class TargetResult:
 
 
 def resolve_targets(
-    cfg: Config, target: str, *, dist: Path, cache: Path, force: bool
+    cfg: Config,
+    target: str,
+    *,
+    dist: Path,
+    cache: Path,
+    force: bool,
+    previous: dict | None = None,
 ) -> list[BuildContext]:
     """The build contexts `--region` names: a region id, `all` or `base`.
 
     `base` is one context with no region: every base pack is a step of it, so all packs share
-    `dist/base/` and one build report.
+    `dist/base/` and one build report. `previous` is the manifest whose unchanged files the build
+    may take (`BuildContext.previous`).
     """
     if target == BASE_TARGET:
         if not cfg.base_packs:
             raise BuildTargetError(f"--region {BASE_TARGET}: no base_packs are configured")
-        return [BuildContext(cfg, dist, cache, force)]
+        return [BuildContext(cfg, dist, cache, force, previous=previous)]
     if target == "all":
         return [
-            BuildContext(cfg, dist, cache, force, region=cfg.region(rid))
+            BuildContext(cfg, dist, cache, force, region=cfg.region(rid), previous=previous)
             for rid in cfg.region_ids(include_fixtures=True)
         ]
     try:
@@ -68,7 +75,7 @@ def resolve_targets(
                 f" (valid: {valid})"
             ) from None
         raise BuildTargetError(f"unknown region '{target}'; valid: {valid}") from None
-    return [BuildContext(cfg, dist, cache, force, region=region)]
+    return [BuildContext(cfg, dist, cache, force, region=region, previous=previous)]
 
 
 def _fixture_warning(ctx: BuildContext, results: list[StepResult]) -> str | None:

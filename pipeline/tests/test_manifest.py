@@ -59,6 +59,44 @@ def test_entry_from_output_maps_report_fields_and_marks_overlays():
     assert "role" not in entry_from_output(output("veneto", "basemap", "pmtiles"), "data-2026-11")
 
 
+def test_entry_from_output_carries_the_build_key_of_a_file_that_has_one():
+    keyed = output("veneto", "basemap", "pmtiles") | {"build_key": "ab" * 32}
+    assert entry_from_output(keyed, "data-2026-11")["build_key"] == "ab" * 32
+    keyless = keyed | {"build_key": None}
+    assert "build_key" not in entry_from_output(keyless, "data-2026-11")
+
+
+def test_a_reused_file_is_published_under_the_new_release(cfg, full_dist):
+    """A copy, not a link: only the URL changes, so the file outlives the release it came from and
+    carry_over's one-release window still reads the tag of the release that lists it."""
+    report = region_report("veneto")
+    basemap = report["steps"][0]["outputs"][0]
+    basemap |= {"build_key": "ab" * 32, "data_date": "2026-09-01"}
+    write_dist(full_dist, {"veneto": report})
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    report["steps"][0]["status"] = "reused"
+    write_dist(full_dist, {"veneto": report})
+    november = build_manifest(cfg, full_dist, "data-2026-11", previous=october, now=NOW)
+
+    def entries(manifest):
+        veneto = next(r for r in manifest["regions"] if r["id"] == "veneto")
+        return veneto["layers"]["basemap"]
+
+    (old,), (new,) = entries(october), entries(november)
+    assert new["url"] == asset_url("data-2026-11", "veneto-basemap.v1.pmtiles")
+    assert old | {"url": None} == new | {"url": None}
+    assert (new["data_date"], new["build_key"]) == ("2026-09-01", "ab" * 32)
+
+
+@pytest.mark.parametrize("key", ["AB" * 32, "ab" * 31, 7])
+def test_a_malformed_build_key_fails_the_schema(cfg, full_dist, key):
+    report = region_report("veneto")
+    report["steps"][0]["outputs"][0]["build_key"] = key
+    write_dist(full_dist, {"veneto": report})
+    with pytest.raises(SchemaError):
+        build_manifest(cfg, full_dist, "data-2026-11", now=NOW)
+
+
 def test_build_manifest_assembles_every_region_and_base_pack(cfg, full_dist):
     m = build_manifest(cfg, full_dist, "data-2026-11", now=NOW)
     validate(m, "manifest")

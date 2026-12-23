@@ -1,10 +1,15 @@
-"""Shared stand-ins for the data-step tests: the build context, the osmium tags-filter cut and
-the tippecanoe run. None of them touches a real binary or the network."""
+"""Shared stand-ins for the step tests: the build context, the osmium tags-filter cut, the
+tippecanoe run and the servers the tile files come from. None of them touches a real binary or the
+network."""
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
+import urllib.error
+import urllib.request
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -65,3 +70,37 @@ def stub_tippecanoe(
 
     monkeypatch.setattr(tools, "run", fake_run)
     return calls
+
+
+class FakeResponse(io.BytesIO):
+    """What urlopen returns, as far as the pipeline reads it: a body, the final URL, headers."""
+
+    def __init__(self, body: bytes, url: str, headers: dict[str, str]) -> None:
+        super().__init__(body)
+        self.url = url
+        self.headers = headers
+
+
+def serve(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    etag: str | None = None,
+    files: dict[str, bytes] | None = None,
+    redirect: str | None = None,
+) -> list[urllib.request.Request]:
+    """Stand in for the network: a HEAD of any URL answers `etag`, a GET of a URL in `files` its
+    bytes and of any other a 404. Every response comes from `redirect` when it is given. Returns
+    the list the requests are recorded in."""
+    seen: list[urllib.request.Request] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float | None = None) -> FakeResponse:
+        seen.append(request)
+        url = request.full_url
+        if request.get_method() == "HEAD":
+            return FakeResponse(b"", redirect or url, {"ETag": etag} if etag else {})
+        if url not in (files or {}):
+            raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
+        return FakeResponse(files[url], redirect or url, {})
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return seen

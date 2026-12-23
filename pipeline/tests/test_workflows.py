@@ -278,6 +278,32 @@ def job_step(job: str, name: str) -> dict:
     return next(s for s in steps if s.get("name") == name)
 
 
+def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
+    """`prepare` reads the public URL, so it needs neither a grant nor GH_TOKEN; the file travels
+    as an artifact whose name no other download's pattern (`dist-*`, `osm-*`) takes."""
+    jobs = load("build-maps.yml")["jobs"]
+    fetch = job_step("prepare", "Fetch the latest published manifest")
+    assert "/releases/latest/download/manifest.json" in fetch["run"]
+    assert "env" not in fetch and "permissions" not in jobs["prepare"]
+    assert jobs["prepare"]["outputs"]["previous"] == f"${{{{ steps.{fetch['id']}.outputs.found }}}}"
+    upload = job_step("prepare", "Hand the manifest to the build legs")
+    assert upload["if"] == f"steps.{fetch['id']}.outputs.found == 'true'"
+    download = job_step("build", "Take the previous manifest")
+    assert download["if"] == "needs.prepare.outputs.previous == 'true'"
+    assert upload["with"]["name"] == download["with"]["name"] == "previous-manifest"
+    assert upload["with"]["path"] == "previous/manifest.json"
+    assert download["with"]["path"] == "previous"
+
+
+def test_a_lost_previous_manifest_never_fails_the_run():
+    """Reuse only saves time: without the artifact a leg builds everything."""
+    for job, name in [
+        ("prepare", "Hand the manifest to the build legs"),
+        ("build", "Take the previous manifest"),
+    ]:
+        assert job_step(job, name)["continue-on-error"] is True
+
+
 def test_release_runs_only_for_a_full_run_on_main():
     # test_workflow_steps.py runs the plan that sets `full`; the release job checks the ref again.
     release_if = load("build-maps.yml")["jobs"]["release"]["if"]

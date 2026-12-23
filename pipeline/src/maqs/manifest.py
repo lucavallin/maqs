@@ -142,7 +142,8 @@ def read_report(dist: Path, label: str) -> dict:
 def entry_from_output(output: dict, release: str) -> dict:
     """The manifest's file entry for one report output, its URL pinned to `release`.
 
-    A trails or places PMTiles file is marked `role: overlay`.
+    A trails or places PMTiles file is marked `role: overlay`, and a file with a build key keeps it
+    for the next release's build to compare (`maqs.reuse`).
     """
     entry = {
         "layer_schema_version": output["layer_schema_version"],
@@ -155,6 +156,8 @@ def entry_from_output(output: dict, release: str) -> dict:
     }
     if output["layer"] in OVERLAY_LAYERS and output["file"].endswith(".pmtiles"):
         entry["role"] = "overlay"
+    if output.get("build_key") is not None:
+        entry["build_key"] = output["build_key"]
     return entry
 
 

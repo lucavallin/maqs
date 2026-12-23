@@ -72,7 +72,8 @@ class OutputInfo:
     """A validated output as build-report.json lists it.
 
     The tile fields are None for a SQLite file and `rows` is None for a PMTiles one; `run_step`
-    fills in `layer`, `layer_schema_version` and `data_date`.
+    fills in `layer`, `layer_schema_version`, `data_date` and, for a file this run cut or reused
+    whose step has one, `build_key` (`maqs.reuse`).
     """
 
     file: str
@@ -91,6 +92,7 @@ class OutputInfo:
     layer: str | None = None
     layer_schema_version: int | None = None
     data_date: str | None = None
+    build_key: str | None = None
 
 
 def sha256(path: Path) -> str:

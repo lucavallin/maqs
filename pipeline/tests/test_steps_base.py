@@ -1,5 +1,6 @@
 import sqlite3
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -7,15 +8,16 @@ import pytest
 from maqs.config import RowRange, load_config
 from maqs.context import BuildContext
 from maqs.sqlite_out import COUNT_TABLES, TABLES, Metadata, write_sqlite
-from maqs.steps.base import Anomaly, StepError, StepOutcome, run_step
+from maqs.steps.base import Anomaly, Step, StepError, StepOutcome, run_step
 from maqs.tools import ToolError, ToolMissing
 from maqs.validate import Expectation, SqliteExpectation
 from tests.helpers import write_pmtiles
+from tests.step_fixtures import serve
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 
 
-class FakeStep:
+class FakeStep(Step):
     name = "fake"
     layer = "basemap"
 
@@ -333,3 +335,157 @@ def test_every_output_of_a_run_carries_the_context_date_not_the_clock(ctx):
     skipped = run_step(FakeStep(), ctx)
     assert (built.status, skipped.status) == ("built", "skipped")
     assert [o.data_date for o in built.outputs + skipped.outputs] == ["2000-01-01", "2000-01-01"]
+
+
+KEY = "ab" * 32
+PREVIOUS_URL = (
+    "https://github.com/lucavallin/maqs/releases/download/data-2026-11/test-basemap.v1.pmtiles"
+)
+
+
+class KeyedStep(FakeStep):
+    """A step whose build key is `key`."""
+
+    def __init__(self, key=KEY, **kwargs):
+        super().__init__(**kwargs)
+        self.key = key
+
+    def outputs(self, ctx):
+        return [ctx.out_dir / "test-basemap.v1.pmtiles"]
+
+    def build_key(self, ctx):
+        return self.key
+
+
+def archive(tmp_path, max_zoom=14):
+    """The bytes of a published archive, unlike the ones FakeStep builds."""
+    path = tmp_path / "published.pmtiles"
+    return write_pmtiles(path, max_zoom=max_zoom, metadata={"of": "last month"}).read_bytes()
+
+
+def previous_with(body, **changes):
+    """What run_step reads of a previous manifest: one region's basemap entry for `body`."""
+    entry = {
+        "layer_schema_version": 1,
+        "file": "test-basemap.v1.pmtiles",
+        "url": PREVIOUS_URL,
+        "bytes": len(body),
+        "sha256": sha256(body).hexdigest(),
+        "data_date": "2026-11-01",
+        "osm_timestamp": None,
+        "build_key": KEY,
+        **changes,
+    }
+    layers = {"basemap": [entry]}
+    return {"release": "data-2026-11", "regions": [{"id": "test", "layers": layers}], "base": []}
+
+
+def test_an_unchanged_file_is_taken_from_the_previous_release(ctx, tmp_path, monkeypatch):
+    body = archive(tmp_path)
+    serve(monkeypatch, files={PREVIOUS_URL: body})
+    ctx.previous = previous_with(body)
+    step = KeyedStep()
+    result = run_step(step, ctx)
+    assert (result.status, step.calls, result.command) == ("reused", 0, [])
+    info = result.outputs[0]
+    assert (info.data_date, info.build_key) == ("2026-11-01", KEY)
+    assert (info.layer, info.layer_schema_version) == ("basemap", 1)
+    assert info.sha256 == sha256(body).hexdigest() and info.metadata == {"of": "last month"}
+    assert [p.read_bytes() for p in ctx.out_dir.iterdir()] == [body]
+
+
+def test_a_built_file_records_its_key_and_the_runs_date(ctx):
+    ctx.data_date = "2026-12-01"
+    result = run_step(KeyedStep(), ctx)
+    assert result.status == "built"
+    assert (result.outputs[0].build_key, result.outputs[0].data_date) == (KEY, "2026-12-01")
+
+
+def test_a_skipped_file_has_no_key(ctx):
+    """An earlier run cut it, maybe from an older source, so today's key could be a wrong one."""
+    run_step(KeyedStep(), ctx)
+    result = run_step(KeyedStep(), ctx)
+    assert (result.status, result.outputs[0].build_key) == ("skipped", None)
+
+
+def test_the_key_is_read_before_the_build(ctx):
+    """A source replaced during the build must not lend its new version to the old one's tiles."""
+    order = []
+
+    class Ordered(KeyedStep):
+        def build_key(self, ctx):
+            order.append("key")
+            return KEY
+
+        def build(self, ctx):
+            order.append("build")
+            return super().build(ctx)
+
+    run_step(Ordered(), ctx)
+    assert order == ["key", "build"]
+
+
+@pytest.mark.parametrize("key", [None, "cd" * 32])
+def test_a_step_without_the_same_key_builds_and_downloads_nothing(ctx, tmp_path, monkeypatch, key):
+    seen = serve(monkeypatch)
+    ctx.previous = previous_with(archive(tmp_path))
+    result = run_step(KeyedStep(key), ctx)
+    assert (result.status, result.outputs[0].build_key) == ("built", key)
+    assert seen == []
+
+
+def test_a_manifest_without_keys_builds_everything(ctx, tmp_path, monkeypatch):
+    seen = serve(monkeypatch)
+    ctx.previous = previous_with(archive(tmp_path))
+    del ctx.previous["regions"][0]["layers"]["basemap"][0]["build_key"]
+    assert run_step(KeyedStep(), ctx).status == "built"
+    assert seen == []
+
+
+def test_force_never_reuses(ctx, tmp_path, monkeypatch):
+    body = archive(tmp_path)
+    seen = serve(monkeypatch, files={PREVIOUS_URL: body})
+    ctx.previous = previous_with(body)
+    ctx.force = True
+    result = run_step(KeyedStep(), ctx)
+    assert (result.status, result.outputs[0].build_key, seen) == ("built", KEY, [])
+
+
+@pytest.mark.parametrize(
+    ("served", "changes", "warning"),
+    [
+        pytest.param(False, {}, "404", id="missing"),
+        pytest.param(True, {"bytes": 1}, "bytes, the manifest says 1", id="wrong-size"),
+        pytest.param(True, {"sha256": "0" * 64}, "sha256", id="wrong-hash"),
+    ],
+)
+def test_a_missing_or_damaged_previous_file_builds(
+    ctx, tmp_path, monkeypatch, caplog, served, changes, warning
+):
+    body = archive(tmp_path)
+    serve(monkeypatch, files={PREVIOUS_URL: body} if served else {})
+    ctx.previous = previous_with(body, **changes)
+    step = KeyedStep()
+    result = run_step(step, ctx)
+    assert (result.status, step.calls) == ("built", 1)
+    assert result.outputs[0].metadata == {}  # FakeStep's own archive
+    assert [r.levelname for r in caplog.records] == ["WARNING"] and warning in caplog.text
+    assert [p.name for p in ctx.out_dir.iterdir()] == ["test-basemap.v1.pmtiles"]
+
+
+def test_a_previous_file_that_fails_validation_is_built_again(ctx, tmp_path, monkeypatch, caplog):
+    body = archive(tmp_path, max_zoom=9)  # published before the layer went to z14, say
+    serve(monkeypatch, files={PREVIOUS_URL: body})
+    ctx.previous = previous_with(body)
+    result = run_step(KeyedStep(), ctx)
+    assert (result.status, result.outputs[0].max_zoom) == ("built", 14)
+    assert "zoom range 0-9, expected 0-14" in caplog.text
+
+
+def test_a_refused_previous_file_is_gone_when_the_build_fails_too(ctx, tmp_path, monkeypatch):
+    """Left behind, the next run would skip the step and fail on the file."""
+    body = archive(tmp_path, max_zoom=9)
+    serve(monkeypatch, files={PREVIOUS_URL: body})
+    ctx.previous = previous_with(body)
+    assert run_step(KeyedStep(fail=True), ctx).status == "failed"
+    assert list(ctx.out_dir.iterdir()) == []

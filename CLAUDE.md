@@ -62,6 +62,7 @@ scripts/update-map-assets.sh      # download the pinned VersaTiles fonts, styles
 pipeline/bootstrap.sh                                        # install the pinned CLIs (macOS / Ubuntu)
 uv run maqs build --region test                              # end to end in < 5 min; the pipeline's "done" bar
 uv run maqs build --region veneto --layers basemap,terrain   # one real region, some layers (default: all six; terrain-hd is opt-in)
+uv run maqs build --region veneto --previous PATH            # take tile files whose build key is unchanged from the release of that manifest.json (ADR 0036)
 uv run pytest                                                # unit tests, no network
 uv run pytest --run-network                                  # plus the live test-region build (CI's smoke job); downloads the Geofabrik extract into .cache/ once
 uv run ruff check . && uv run ruff format --check .          # lint and format

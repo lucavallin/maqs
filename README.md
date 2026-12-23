@@ -24,7 +24,7 @@ cover, terrain, trails, places, curvature) and the bundled base packs. The
 latest release is `data-2026-12`, with four regions. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0034).
+behind it (ADRs 0001–0034 and 0036).
 
 | | |
 |---|---|
@@ -695,6 +695,7 @@ pipeline/
 │   ├── layers.py                  # layer names, schema versions, versioned output names
 │   ├── tools.py                   # the only way external CLIs run: logged, pinned, shell-free
 │   ├── cache.py                   # downloads into .cache/: identifying User-Agent, streamed, verified, atomic
+│   ├── reuse.py                   # takes a tile file from the previous release when its build key is unchanged
 │   ├── geometry.py                # polyline6, distances, resampling, circles
 │   ├── steps/base.py              # the Step protocol and the runner: the skip rule, validation
 │   ├── steps/tiles.py             # basemap, land cover, terrain from VersaTiles by range requests
@@ -747,7 +748,7 @@ scripts/
 docs/
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
-├── decisions.md                   # ADRs 0001–0034 in one file
+├── decisions.md                   # ADRs 0001–0034 and 0036 in one file
 └── superpowers/                   # historical: one dated spec and plan per piece of work, as written before it
                                    #   was built: pipeline skeleton, data layers, manifest and config formats,
                                    #   MaqsCore, release workflow, MaqsTerrain, MaqsData, MaqsUI
@@ -990,7 +991,9 @@ manifest last; it never touches an older release, and when it succeeds every
 file the new manifest names is there. A dispatch with `-f region=…`,
 `-f layers=…` or `--ref` only builds and keeps its outputs as artifacts for 7
 days. Each asset must stay under 1.9 GiB (GitHub's limit is 2 GiB), checked
-before anything is uploaded. ADR 0013 has the reasons.
+before anything is uploaded. A tile file whose source and settings have not
+changed is copied from the latest release instead of cut again. ADRs 0013 and
+0036 have the reasons.
 
 ### The package
 
@@ -1071,7 +1074,7 @@ position and stay.
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
   manifest, `sources.json` and the compatibility rule.
-- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0034 in one file: the
+- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0034 and 0036 in one file: the
   Phase 0 verification, Mapterhorn terrain, MaqsUI and macOS, VersaTiles as the
   one provider, road curvature, trail sources, the base pack, the consuming apps'
   requirements, regions, geometry encoding, the data-layer formulas, the

@@ -17,7 +17,7 @@ from maqs.layers import output_name
 from maqs.osm import extract
 from maqs.overlay import build_overlay
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
-from maqs.steps.base import Anomaly, StepOutcome
+from maqs.steps.base import Anomaly, Step, StepOutcome
 from maqs.steps.data import metadata_for
 from maqs.validate import Expectation, SqliteExpectation
 
@@ -145,7 +145,7 @@ def _place_feature(record: PlaceRecord, place_id: int) -> dict[str, Any]:
     return {"type": "Feature", "properties": properties, "geometry": geometry}
 
 
-class PlacesStep:
+class PlacesStep(Step):
     """The places layer: a SQLite index with full-text search and an MVT overlay of every place."""
 
     name = "places"

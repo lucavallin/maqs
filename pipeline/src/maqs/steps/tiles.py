@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from maqs import tools
+from maqs import reuse, tools
 from maqs.config import BasePack, Bbox, Region
 from maqs.context import BuildContext
-from maqs.layers import output_name
-from maqs.steps.base import StepOutcome
+from maqs.layers import LAYER_SCHEMA_VERSION, output_name
+from maqs.steps.base import Step, StepOutcome
 from maqs.validate import BASE_PACK_CAP, SIZE_CAP, Expectation
 
 OSM_SOURCE = "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
@@ -34,7 +34,7 @@ def _border_args(region: Region) -> list[str]:
     return ["--bbox-border", str(region.bbox_border)] if region.bbox_border > 0 else []
 
 
-class _VersatilesStep:
+class _VersatilesStep(Step):
     """`versatiles convert` of one VersaTiles container over the region's box and border.
 
     The subclasses are data: the container, the zooms and tile types the output must have, whether
@@ -63,16 +63,36 @@ class _VersatilesStep:
     def outputs(self, ctx: BuildContext) -> list[Path]:
         return [ctx.out_dir / output_name(self._file_label(ctx), self.layer, "pmtiles")]
 
-    def argv(self, ctx: BuildContext) -> list[str]:
+    def _arguments(self, ctx: BuildContext) -> list[str]:
+        """The command and its options, for `argv` and `build_key` alike, so neither can change
+        without the other; the source and the output path follow them."""
         return [
-            str(tools.find_tool("versatiles")),
             "convert",
             *self._extent(ctx),
             *(["--max-zoom", str(self.max_zoom)] if self.cap_zoom else []),
             *(["--compress", "gzip"] if self.recompress else []),
+        ]
+
+    def argv(self, ctx: BuildContext) -> list[str]:
+        return [
+            str(tools.find_tool("versatiles")),
+            *self._arguments(ctx),
             self.source,
             str(self.outputs(ctx)[0]),
         ]
+
+    def build_key(self, ctx: BuildContext) -> str | None:
+        version = reuse.source_version(self.source)
+        if version is None:
+            return None
+        return reuse.build_key(
+            layer=self.layer,
+            schema_version=LAYER_SCHEMA_VERSION[self.layer],
+            source=self.source,
+            version=version,
+            # The pin is the version that runs: `maqs build` refuses any other.
+            settings=[*self._arguments(ctx), f"versatiles {tools.PINS['versatiles']}"],
+        )
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
         return Expectation(

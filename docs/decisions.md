@@ -1571,3 +1571,28 @@ Rows 38 and 49 stay contested with the status quo, as ADR 0022 records.
 
 **Consequences.** Each accepted ruling lands as its own reviewed change with its tests first; until then the record's status says "not implemented yet". 0029 and the MapLibre update come before the first package tag. 0031 changes the schema of a production file and 0030 the published manifest schema, so both go through review; the rulings 56 and 58 need one live run each, at the providers' pace, not more.
 
+
+---
+
+## 0036 — A tile file whose source did not change is copied from the last release
+
+**Date:** 2026-12-23 · **Status:** accepted; not yet run on GitHub
+
+**Context.** Every monthly run cuts each region's basemap, land cover and terrain, and the base packs, out of VersaTiles' planet archives with range requests. Those archives change a few times a year, so most months the run asks a free provider for the bytes it already gave, and the regions are about to grow from four to eighteen. All three archives answer a HEAD request with a strong ETag (checked 2026-12-23, land cover included), so a run can tell that nothing changed without reading them.
+
+**Decision.**
+- **A build key** stands for everything a tile file is made from: the layer and its `layer_schema_version`, the archive's URL and ETag, the `versatiles` arguments without the output path, and the version of `versatiles`. It is a SHA-256, published as the optional `build_key` of the file's manifest entry ([`data-format.md`](data-format.md#reused-files)). The step makes the key and the command from one argument list, so the two can't drift apart, and reads the ETag before it cuts. When an archive is replaced during a cut, the file therefore carries the old version's key, which never matches again.
+- **`maqs build --previous <manifest.json>`** downloads the previous release's file when that manifest lists the same file name with the same key. The download must have the manifest's size and SHA-256 and pass the validation a new file passes. The report says `reused`, and `data_date` stays the day the file was cut.
+- **Any doubt means a build.** No ETag, a network error, a missing or unreadable manifest, a file that is gone, damaged or refused by validation: each is a warning, and the step builds as before. `--force` never reuses. A manifest without keys, which is every one published so far, builds everything.
+- **`prepare` reads the manifest from `releases/latest/download/manifest.json`**, the URL every client reads. That takes no token and no permission. It hands the file to the legs as an artifact, so all of them see the same release. `release` still picks its previous manifest with `maqs previous-manifest`, because the compatibility window depends on that choice and must stop on a broken state. Reuse doesn't depend on which release it reads: the key and the hash decide.
+
+**Copied, not linked.** The new manifest could have named the old release's URL and saved the upload. But the tag in a URL is what ends the one-release window (ADR 0012): `carry_over` keeps an older version of a layer only when its URL names the previous release, and it would drop a linked file a month too early. A release would also depend on files of any age, so no old one could ever be deleted. A copy keeps each release complete.
+
+**Consequences.**
+- Clients compare SHA-256, and a copy has the same one, so a reused file is not an update for anyone. `MaqsCore` ignores the new field, as the compatibility rule asks, and `manifest_version` stays 1.
+- The first run with this change builds everything and publishes the first keys; the second is the first that can reuse. After that, a month in which VersaTiles changed nothing cuts no tile file. The cost is one HEAD request per tile file and run, about 55 with eighteen regions.
+- A new `versatiles` pin, another box or border, or a schema bump changes the key, and those files are cut again once. So does any change to how the key is made. Something that changes the file without showing in the arguments must be added to the key's settings.
+- There is no input to force a full cut on GitHub. If a published file is bad although it passes validation, tighten the validation, or change the settings the key is made of.
+- **Rollback:** revert the code, but keep `build_key` in `config/schemas/manifest.schema.json` until no manifest the workflow reads has it. The schema refuses unknown fields, so without it `maqs manifest --previous` would refuse the last release and stop the run.
+
+**Rejected:** linking to the old file (above); comparing `Last-Modified` or the archive's length (the ETag identifies the content, and the servers sent no `Last-Modified`); the Actions cache (10 GB for the repository, evicted after 7 unused days, and the release already holds the files); keys for trails, places and curvature (Geofabrik's extracts change daily) and for terrain-hd (opt-in, cut from several archives).

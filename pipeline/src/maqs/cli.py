@@ -206,6 +206,18 @@ def _parse_layers(raw: str | None) -> list[str]:
     return [layer for layer in LAYER_ORDER if layer in layers]
 
 
+def _reusable_manifest(path: Path | None) -> dict | None:
+    """The manifest `maqs build` may take files from. Reuse only saves time, so one that is
+    missing or fails the schema is a warning and None, where `maqs manifest` would refuse it."""
+    if path is None:
+        return None
+    try:
+        return _load_document(path, "manifest", label=f"--previous {path}")
+    except click.ClickException as exc:
+        click.echo(f"warning: {exc.message}; every file is built")
+        return None
+
+
 @main.command()
 @click.option("--region", "target", required=True, help="A region id, 'all', or 'base'.")
 @click.option(
@@ -232,6 +244,13 @@ def _parse_layers(raw: str | None) -> list[str]:
     show_default=".cache/ under the repo root",
     help="Download cache; a given path is relative to the current directory.",
 )
+@click.option(
+    "--previous",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="The latest published manifest; its tile files whose source and settings have not changed"
+    " are downloaded instead of built. One that cannot be read is a warning.",
+)
 @click.pass_context
 def build(
     ctx: click.Context,
@@ -240,6 +259,7 @@ def build(
     force: bool,
     dist: Path | None,
     cache: Path | None,
+    previous: Path | None,
 ) -> None:
     """Build layers for a region (or all regions, or the base packs)."""
     config_path = _config_path(ctx)
@@ -250,7 +270,14 @@ def build(
         cache = _repo_root(config_path) / ".cache"
     layer_names = _parse_layers(layers)
     try:  # resolved before the tools are checked, so a typo fails at once
-        contexts = resolve_targets(cfg, target, dist=dist, cache=cache, force=force)
+        contexts = resolve_targets(
+            cfg,
+            target,
+            dist=dist,
+            cache=cache,
+            force=force,
+            previous=_reusable_manifest(previous),
+        )
     except BuildTargetError as exc:
         raise click.UsageError(str(exc)) from exc
     versions = _checked_tool_versions()
