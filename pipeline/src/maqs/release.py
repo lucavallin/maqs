@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from maqs.manifest import RELEASE_TAG, iter_entries, url_tag
 from maqs.validate import sha256
+
+log = logging.getLogger(__name__)
 
 MANIFEST_ASSET = "manifest.json"
 RELEASE_FIELDS = ("tag_name", "draft", "prerelease", "created_at", "assets")
@@ -115,7 +118,8 @@ def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
     files that manifest describes. Any doubt (no digest, an unfinished upload) means an upload.
 
     `local_assets` has checked the files in `dist` already. One that is only on the release was
-    accepted there from the previous manifest, and stays.
+    accepted there from the previous manifest, and stays, with a warning when GitHub has another
+    digest for it: a client that installs it refuses it.
     """
     on_release = _check_live(live)
     plan = Uploads([], [], [])
@@ -130,7 +134,18 @@ def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
             if not in_dist:
                 raise ReleaseError(f"{name}: missing in {dist} and on {manifest['release']}")
             plan.new.append(path)
-        elif not in_dist or _same_content(asset, entry):
+        elif not in_dist:
+            wanted, found = f"sha256:{entry['sha256']}", asset.get("digest")
+            if found and found != wanted:
+                log.warning(
+                    "%s: %s has %s, the manifest names %s, and this run has no file to replace it",
+                    name,
+                    manifest["release"],
+                    found,
+                    wanted,
+                )
+            plan.unchanged.append(path)
+        elif _same_content(asset, entry):
             plan.unchanged.append(path)
         else:
             plan.changed.append(path)

@@ -221,6 +221,29 @@ def test_a_file_only_the_release_has_is_left_there(tmp_path, doc):
     assert "veneto/veneto-curvature.v2.sqlite" in plan.new and plan.changed == []
 
 
+@pytest.mark.parametrize(
+    ("digest", "warned"),
+    [
+        pytest.param("sha256:" + "0" * 64, True, id="other-content"),
+        pytest.param(None, False, id="no-digest-says-nothing"),
+        pytest.param("the entry's", False, id="same-content"),
+    ],
+)
+def test_a_file_only_the_release_has_is_compared_with_the_manifest(
+    tmp_path, doc, caplog, digest, warned
+):
+    """There is nothing to replace it with, so it stays, but clients would refuse it."""
+    doc, _ = bumped(doc, tmp_path)
+    v1 = doc["regions"][0]["layers"]["curvature"][1]
+    asset = live_asset(v1) if digest == "the entry's" else live_asset(v1, digest=digest)
+    plan = plan_uploads(doc, tmp_path, [asset])
+    assert plan.unchanged == ["veneto/veneto-curvature.v1.sqlite"]
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == int(warned)
+    if warned:
+        assert v1["file"] in warnings[0] and digest in warnings[0] and v1["sha256"] in warnings[0]
+
+
 def test_a_file_neither_in_dist_nor_on_the_release_stops_the_upload(tmp_path, doc):
     write_assets(tmp_path, doc)
     (tmp_path / TRAILS).unlink()
