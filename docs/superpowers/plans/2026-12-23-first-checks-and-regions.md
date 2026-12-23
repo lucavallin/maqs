@@ -170,7 +170,7 @@ Extract names are under `europe/`. All use `places.extent: bbox`. Neighbours are
 
 - [ ] **Step 1: Failing test** `test_the_published_regions`: the eighteen non-fixture ids in file order; every new region has a clip, `places_extent == "bbox"`, and neighbours that are some region's own extract or `europe/croatia`.
 - [ ] **Step 2:** Run it. Expected: FAIL. Add the entries without `expect`; it passes, as do `maqs check-config` and `maqs regions`.
-- [ ] **Step 3:** Build three locally, reusing Task 2's extracts: `switzerland` (two extracts), `austria-east` (the largest box) and `rhone-alpes` (eight clip relations). Expected: every step ok, every file under 1.9 GiB, and the clip holding every relation's outline. A larger file means a split by ADR and a stop to ask.
+- [ ] **Step 3:** Build three locally, reusing Task 2's extracts: `switzerland` (two extracts), `austria-east` (the second largest box, after `bayern`) and `rhone-alpes` (eight clip relations). Expected: every step ok, every file under 1.9 GiB, and the clip holding every relation's outline. A larger file means a split by ADR and a stop to ask.
 - [ ] **Step 4:** Open the three in the demo on the simulator and check the map, the places and the hillshade at one border and one pass.
 - [ ] **Step 5:** README region list, `docs/architecture.md`, ADR 0037 with the three measured sizes.
 - [ ] **Step 6:** Commit: `feat(regions): the Alps, southern Germany, northern Italy, Slovenia and south-eastern France`
