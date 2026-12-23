@@ -261,6 +261,15 @@ def test_release_check_gets_the_previous_manifest_when_there_is_one():
     assert 'uv run maqs release-check "${args[@]}" | tee "$GITHUB_WORKSPACE/assets.txt"' in run
 
 
+def test_the_release_job_checks_the_disk_before_it_downloads_every_region():
+    steps = load("build-maps.yml")["jobs"]["release"]["steps"]
+    downloads = [
+        i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/download-artifact@")
+    ]
+    assert len(downloads) == 1
+    assert steps[downloads[0] - 1].get("name") == "Disk space"
+
+
 def test_the_release_s_files_are_read_right_before_the_upload():
     """Anything between the two could take long enough for the answer to be out of date."""
     names = [s.get("name") for s in load("build-maps.yml")["jobs"]["release"]["steps"]]

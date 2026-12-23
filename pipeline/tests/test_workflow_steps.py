@@ -437,6 +437,21 @@ def test_a_region_leg_stops_when_an_extract_did_not_arrive(tmp_path, extracts, p
         assert missing in result.stderr and "fresh run" in result.stderr
 
 
+@pytest.mark.parametrize(
+    ("job", "needed"),
+    [pytest.param("build", 9, id="build"), pytest.param("release", 25, id="release")],
+)
+@pytest.mark.parametrize("short", [0, 1])
+def test_a_job_says_how_much_disk_is_free_and_stops_below_its_need(tmp_path, job, needed, short):
+    free = needed - short
+    stub(tmp_path, "df", "-BG --output=avail /", f"printf ' Avail\\n  {free}G\\n'")
+    step = job_steps("build-maps.yml", job)["Disk space"]
+    result = run_step(step, tmp_path, environment(tmp_path), tmp_path)
+    assert f"free: {free} GB" in result.stdout
+    assert (result.returncode != 0) == bool(short)
+    assert (f"less than {needed} GB" in result.stderr) == bool(short)
+
+
 # build-maps.yml's upload: the step that compares the run's files with the ones on the release and
 # the step that uploads. A stub `gh` answers the two reads with `live` and logs every write, and the
 # comparison is maqs's own.
