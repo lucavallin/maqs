@@ -247,6 +247,68 @@ def test_clip_poly_runs_getid_and_export(veneto, osmium_bin, no_download, monkey
     assert not admin_pbf.exists()  # intermediates removed
 
 
+def box(west, south, east, north):
+    return [[west, south], [east, south], [east, north], [west, north], [west, south]]
+
+
+def relation(osm_id, *rings):
+    return {
+        "type": "Feature",
+        "geometry": {"type": "MultiPolygon", "coordinates": [list(rings)]},
+        "properties": {"@id": osm_id},
+    }
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        pytest.param(box(4.2, 45.2, 4.4, 45.4), id="inside"),
+        pytest.param(box(4.0, 45.2, 4.4, 45.4), id="inside-on-the-border"),
+        pytest.param(box(4.5, 45.5, 5.5, 46.5), id="across-the-border"),
+        pytest.param(box(4.0, 45.0, 5.0, 46.0), id="the-same-outline"),
+    ],
+)
+def test_refuses_relations_that_overlap(inner):
+    # osmium extract takes a point in two rings for one outside, so the overlap would be cut out
+    features = [relation(7378, box(4.0, 45.0, 5.0, 46.0)), relation(4850450, inner)]
+    with pytest.raises(FetchError, match="relations 7378 and 4850450 overlap near"):
+        extract.refuse_overlaps(features)
+
+
+def test_accepts_relations_that_share_a_border():
+    # the same slanted border, drawn in opposite directions as two neighbours' rings draw it
+    west = [[4.0, 45.0], [5.1, 45.0], [4.9, 45.7], [5.3, 46.0], [4.0, 46.0], [4.0, 45.0]]
+    east = [[6.0, 45.0], [6.0, 46.0], [5.3, 46.0], [4.9, 45.7], [5.1, 45.0], [6.0, 45.0]]
+    extract.refuse_overlaps([relation(1, west), relation(2, east)])
+
+
+def test_accepts_a_relation_that_fills_the_hole_of_another():
+    hole = box(4.4, 45.4, 4.6, 45.6)
+    extract.refuse_overlaps([relation(1, box(4.0, 45.0, 5.0, 46.0), hole), relation(2, hole)])
+
+
+def test_clip_poly_leaves_no_clip_when_relations_overlap(
+    cfg, tmp_path, osmium_bin, no_download, monkeypatch
+):
+    region = dataclasses.replace(cfg.region("veneto"), clip={"admin": [7378, 4850450]})
+    ctx = dataclasses.replace(make_ctx(cfg, tmp_path, "veneto"), region=region)
+    features = [
+        relation(7378, box(4.0, 45.0, 5.0, 46.0)),
+        relation(4850450, box(4.2, 45.2, 4.4, 45.4)),
+    ]
+
+    def fake_run(argv, **kw):
+        out = Path(argv[argv.index("-o") + 1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("".join(f"\x1e{json.dumps(f)}\n" for f in features), encoding="utf-8")
+
+    monkeypatch.setattr(tools, "run", fake_run)
+    seed_geofabrik(ctx)
+    with pytest.raises(FetchError, match="relations 7378 and 4850450 overlap"):
+        extract.clip_poly(ctx)
+    assert not list((ctx.cache / "veneto").iterdir())
+
+
 def test_clip_poly_is_none_without_clip(test_region, osmium_bin, monkeypatch):
     record_runs(monkeypatch)
     assert extract.clip_poly(test_region) is None

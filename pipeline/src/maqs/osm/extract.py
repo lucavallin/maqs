@@ -11,9 +11,12 @@ a relation that crosses a region border keeps all its member ways (ADR 0006).
 
 from __future__ import annotations
 
+import itertools
 import json
+import math
 import os
 import tempfile
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -24,6 +27,12 @@ from maqs.context import BuildContext
 from maqs.steps.tiles import format_bbox
 
 GEOFABRIK_BASE = "https://download.geofabrik.de"
+
+# refuse_overlaps looks along one line of latitude every 0.001 degrees (about 110 m), and calls it
+# an overlap from 0.000001 degrees of longitude (about 8 cm) on: a shared border, computed from both
+# sides, differs by far less.
+SCAN_STEP_DEG = 0.001
+OVERLAP_MIN_DEG = 1e-6
 
 
 def extract_name(extract: str) -> str:
@@ -174,6 +183,44 @@ def write_poly(features: Iterable[dict[str, Any]], path: Path, name: str) -> int
     return count
 
 
+def refuse_overlaps(features: Sequence[dict[str, Any]]) -> None:
+    """FetchError naming two relations whose areas overlap, by the `@id` osmium export gives each.
+
+    All rings of a clip go into one .poly file, and osmium extract takes a point inside two of them
+    for one outside: where two relations overlap, the region would lose its data without an error.
+    A shared border is no overlap, and neither is a relation that fills another one's hole.
+
+    Along a line of latitude, a relation's rings are crossed on the way into its area and on the way
+    out, in turn, so its sorted crossings pair up into the stretches inside it. Two relations
+    overlap where their stretches do. An overlap that falls between two lines is not seen.
+    """
+    if len(features) < 2:
+        return
+    crossings: dict[int, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for feature in features:
+        relation = feature["properties"]["@id"]
+        for ring, _ in _rings(feature):
+            for (lon1, lat1), (lon2, lat2) in itertools.pairwise(ring):
+                rows = sorted((math.ceil(lat1 / SCAN_STEP_DEG), math.ceil(lat2 / SCAN_STEP_DEG)))
+                for row in range(*rows):
+                    share = (row * SCAN_STEP_DEG - lat1) / (lat2 - lat1)
+                    crossings[row][relation].append(lon1 + share * (lon2 - lon1))
+    for row, by_relation in crossings.items():
+        stretches: list[tuple[float, float, int]] = []
+        for relation, unsorted in by_relation.items():
+            lons = sorted(unsorted)
+            stretches += [(w, e, relation) for w, e in zip(lons[::2], lons[1::2], strict=True)]
+        stretches.sort()
+        for (_, end, one), (start, _, other) in itertools.pairwise(stretches):
+            if one != other and start < end - OVERLAP_MIN_DEG:
+                first, second = sorted((one, other))
+                raise FetchError(
+                    f"clip.admin relations {first} and {second} overlap near"
+                    f" {row * SCAN_STEP_DEG:.3f}, {start:.3f} (lat, lon), and osmium would cut the"
+                    " overlap out of the region; drop one of them"
+                )
+
+
 def clip_poly(ctx: BuildContext) -> Path | None:
     """The `.poly` clip from the region's `clip.admin` relations, cached; None without one."""
     region = ctx.require_region()
@@ -213,6 +260,7 @@ def clip_poly(ctx: BuildContext) -> Path | None:
                 "-f",
                 "geojsonseq",
                 "--geometry-types=polygon",
+                "--attributes=id",
                 "-o",
                 str(seq),
                 "--overwrite",
@@ -223,6 +271,7 @@ def clip_poly(ctx: BuildContext) -> Path | None:
             for line in seq.read_text(encoding="utf-8").splitlines()
             if line.strip("\x1e \n")
         ]
+        refuse_overlaps(features)
         write_poly(features, poly, region.id)
     finally:
         admin_pbf.unlink(missing_ok=True)
