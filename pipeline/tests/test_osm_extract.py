@@ -344,14 +344,14 @@ def test_clip_poly_names_the_only_relation_when_it_is_missing(two_relations):
         extract.clip_poly(ctx)
 
 
-def fail_getid(monkeypatch, stderr):
+def fail_getid(monkeypatch, stderr, returncode=1):
     """Let `osmium getid` write its file and still exit 1, as it does when an object is missing."""
     export = tools.run
 
     def fake_run(argv, **kw):
         export(argv, **kw)
         if argv[1] == "getid":
-            raise tools.ToolError([str(a) for a in argv], 1, stderr)
+            raise tools.ToolError([str(a) for a in argv], returncode, stderr)
 
     monkeypatch.setattr(tools, "run", fake_run)
 
@@ -368,17 +368,42 @@ def test_clip_poly_names_the_relation_whose_border_way_getid_did_not_find(
     assert not list((ctx.cache / "veneto").iterdir())
 
 
-@pytest.mark.parametrize("stderr", ["", "PBF error: truncated data"])
-def test_clip_poly_still_fails_when_getid_does_and_every_relation_has_its_area(
-    two_relations, monkeypatch, stderr
+def test_clip_poly_warns_of_a_missing_member_that_no_outline_needs(
+    two_relations, monkeypatch, caplog
+):
+    # a label node or a subarea outside the extract: getid exits 1 as for a border way, but both
+    # areas come out whole
+    ctx, features = two_relations
+    features += [
+        relation(7378, box(4.0, 45.0, 5.0, 46.0)),
+        relation(4850450, box(5.0, 45.0, 6.0, 46.0)),
+    ]
+    fail_getid(monkeypatch, stderr="")
+    text = extract.clip_poly(ctx).read_text(encoding="utf-8")
+    assert text.count("END\n") == 3  # two rings + the file terminator
+    [warning] = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert "veneto: clip.admin 7378, 4850450" in warning
+    assert "a member that isn't part of the outline is missing" in warning
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stderr"),
+    [
+        pytest.param(1, "PBF error: truncated data", id="getid-says-why"),
+        pytest.param(2, "", id="another-exit-code"),
+        pytest.param(-9, "", id="killed"),
+    ],
+)
+def test_clip_poly_still_fails_when_getid_breaks_and_every_relation_has_its_area(
+    two_relations, monkeypatch, returncode, stderr
 ):
     ctx, features = two_relations
     features += [
         relation(7378, box(4.0, 45.0, 5.0, 46.0)),
         relation(4850450, box(5.0, 45.0, 6.0, 46.0)),
     ]
-    fail_getid(monkeypatch, stderr)
-    with pytest.raises(tools.ToolError, match="exited 1"):
+    fail_getid(monkeypatch, stderr, returncode)
+    with pytest.raises(tools.ToolError, match=f"exited {returncode}"):
         extract.clip_poly(ctx)
     assert not list((ctx.cache / "veneto").iterdir())
 

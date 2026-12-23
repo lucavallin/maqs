@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 import math
 import os
 import tempfile
@@ -25,6 +26,8 @@ from maqs import tools
 from maqs.cache import FetchError, download, md5_of, parse_md5_sidecar
 from maqs.context import BuildContext
 from maqs.steps.tiles import format_bbox
+
+log = logging.getLogger(__name__)
 
 GEOFABRIK_BASE = "https://download.geofabrik.de"
 
@@ -251,7 +254,7 @@ def clip_poly(ctx: BuildContext) -> Path | None:
     seq = poly.with_name("admin.geojsonseq")
     poly.parent.mkdir(parents=True, exist_ok=True)
     osmium = _osmium()
-    not_found: tools.ToolError | None = None
+    member_missing = False
     try:
         ids = [f"r{i}" for i in admin]
         try:
@@ -272,10 +275,12 @@ def clip_poly(ctx: BuildContext) -> Path | None:
             )
         except tools.ToolError as exc:
             # getid writes what it found and exits 1 without a word when the extract lacks a
-            # relation or a member of one. Go on, so that refuse_missing can name the relation.
+            # relation or a member of one. Go on: export makes no area of an outline that misses a
+            # way or a node, and refuse_missing names its relation. With every area there, what is
+            # missing is a label node or a subarea, which the clip doesn't use.
             if exc.returncode != 1 or exc.stderr_tail.strip():
                 raise
-            not_found = exc
+            member_missing = True
         tools.run(
             [
                 osmium,
@@ -296,8 +301,14 @@ def clip_poly(ctx: BuildContext) -> Path | None:
             if line.strip("\x1e \n")
         ]
         refuse_missing(features, admin, region.id)
-        if not_found:
-            raise not_found
+        if member_missing:
+            log.warning(
+                "%s: clip.admin %s: a member that isn't part of the outline is missing from the"
+                " extract, such as a label or a subarea; every outline is complete, so the clip is"
+                " too",
+                region.id,
+                ", ".join(map(str, admin)),
+            )
         refuse_overlaps(features)
         write_poly(features, poly, region.id)
     finally:
