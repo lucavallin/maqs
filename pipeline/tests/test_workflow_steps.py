@@ -16,6 +16,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from click.testing import CliRunner
+
+from maqs.cli import main
+from maqs.osm.extract import extract_name
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO / ".github" / "workflows"
@@ -86,24 +90,30 @@ def outputs(written: str) -> dict[str, str]:
 # (test_cli.py pins the whole document) and the stub `date` a fixed month.
 
 PLAN = job_steps("build-maps.yml", "prepare")["Plan the run"]
+NORD_EST, AUSTRIA, CROATIA = "europe/italy/nord-est", "europe/austria", "europe/croatia"
+EXTRACTS = {"test": [NORD_EST], "alpha": [NORD_EST, AUSTRIA], "beta-gamma": [CROATIA, AUSTRIA]}
 REGIONS = {
     "regions": [
-        {"id": "test", "fixture": True},
-        {"id": "alpha", "fixture": False},
-        {"id": "beta-gamma", "fixture": False},
+        {"id": region, "fixture": region == "test", "extracts": extracts}
+        for region, extracts in EXTRACTS.items()
     ],
-    "geofabrik_extracts": ["europe/italy/nord-est", "europe/austria"],
+    "geofabrik_extracts": [NORD_EST, AUSTRIA, CROATIA],
 }
 EVERY_REGION = ["alpha", "beta-gamma"]
 
 
 def run_plan(
-    tmp_path: Path, *, ref: str = "refs/heads/main", region: str = "", layers: str = ""
+    tmp_path: Path,
+    *,
+    ref: str = "refs/heads/main",
+    region: str = "",
+    layers: str = "",
+    regions_json: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """Runs the plan step as a run on `ref` with the dispatch inputs `region` and `layers` (both
     empty on the cron) and returns the result and what it wrote to GITHUB_OUTPUT."""
     regions = tmp_path / "regions.json"
-    regions.write_text(json.dumps(REGIONS), encoding="utf-8")
+    regions.write_text(regions_json or json.dumps(REGIONS), encoding="utf-8")
     stub(tmp_path, "uv", "run maqs regions --json", f"cat {shlex.quote(str(regions))}")
     stub(tmp_path, "date", "-u +%Y-%m", "echo 2026-12")
     root = tmp_path / "repo"
@@ -146,16 +156,56 @@ def test_the_plan_decides_the_targets_and_whether_the_run_publishes(
     result, written = run_plan(tmp_path, ref=ref, region=region, layers=layers)
     assert result.returncode == 0, result.stderr
     planned = outputs(written)
-    assert (json.loads(planned["targets"]), planned["full"]) == (targets, full)
+    expected = [{"id": target, "extracts": EXTRACTS.get(target, [])} for target in targets]
+    assert (json.loads(planned["targets"]), planned["full"]) == (expected, full)
 
 
-def test_the_plan_names_the_month_and_passes_the_layers_and_extracts_on(tmp_path):
+@pytest.mark.parametrize(
+    ("region", "extracts"),
+    [
+        pytest.param("", [AUSTRIA, CROATIA, NORD_EST], id="every-region-names-each-once"),
+        pytest.param("alpha", [AUSTRIA, NORD_EST], id="one-region"),
+        pytest.param("base", [], id="the-base-packs-need-none"),
+    ],
+)
+def test_the_plan_lists_each_extract_the_targets_need_once(tmp_path, region, extracts):
+    result, written = run_plan(tmp_path, region=region)
+    assert result.returncode == 0, result.stderr
+    planned = outputs(written)
+    assert json.loads(planned["extracts"]) == extracts
+    # The extract job's `if` compares the text.
+    assert (planned["extracts"] == "[]") == (not extracts)
+
+
+@pytest.mark.parametrize(
+    ("region", "extracts"),
+    [
+        pytest.param(
+            "trentino-alto-adige",
+            [NORD_EST, AUSTRIA, "europe/switzerland", "europe/italy/nord-ovest"],
+            id="trentino-alto-adige",
+        ),
+        pytest.param("base", [], id="base"),
+    ],
+)
+def test_a_region_job_takes_only_its_own_extracts(tmp_path, region, extracts):
+    """The plan over the committed config, so a change to either side of the JSON fails here."""
+    config = ["--config", str(REPO / "config" / "regions.yaml")]
+    listed = CliRunner().invoke(main, [*config, "regions", "--json"])
+    assert listed.exit_code == 0, listed.output
+    result, written = run_plan(tmp_path, region=region, regions_json=listed.stdout)
+    assert result.returncode == 0, result.stderr
+    planned = outputs(written)
+    assert json.loads(planned["targets"]) == [{"id": region, "extracts": extracts}]
+    assert json.loads(planned["extracts"]) == sorted(extracts)
+
+
+def test_the_plan_names_the_month_and_passes_the_layers_on(tmp_path):
     result, written = run_plan(tmp_path, layers="basemap,terrain")
     assert result.returncode == 0, result.stderr
     planned = outputs(written)
     assert planned["release"] == "data-2026-12"
     assert planned["layers"] == "basemap,terrain"
-    assert json.loads(planned["extracts"]) == REGIONS["geofabrik_extracts"]
 
 
 def test_the_plan_writes_every_output_the_workflow_reads(tmp_path):
@@ -198,6 +248,111 @@ def test_the_plan_refuses_an_unknown_region_and_writes_nothing(tmp_path, region)
     assert result.returncode != 0
     assert written == ""
     assert f"unknown region '{region}'" in result.stderr
+
+
+# build-maps.yml's extracts: the job that downloads one and names its artifact, and the steps of a
+# region's leg that name the artifacts it takes and check that they arrived.
+
+
+def run_download(
+    tmp_path: Path, *, refusals: int
+) -> tuple[subprocess.CompletedProcess[str], str, list[str]]:
+    """Downloads nord-est with a `maqs fetch` that fails `refusals` times first; returns the result,
+    what the step wrote to GITHUB_OUTPUT and the waits it asked for."""
+    calls, waits = tmp_path / "calls", tmp_path / "waits"
+    stub(
+        tmp_path,
+        "uv",
+        f"run maqs fetch --extract {NORD_EST} --cache {tmp_path}/extracts",
+        f'echo call >> "{calls}"\n[ "$(wc -l < "{calls}")" -gt {refusals} ]',
+    )
+    sleep = tmp_path / "stubs" / "sleep"
+    sleep.write_text(f'#!/bin/sh\necho "$1" >> "{waits}"\n', encoding="utf-8")
+    sleep.chmod(0o755)
+    (tmp_path / "pipeline").mkdir()
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = environment(
+        tmp_path,
+        EXTRACT=NORD_EST,
+        GITHUB_WORKSPACE=str(tmp_path),
+        GITHUB_OUTPUT=str(github_output),
+    )
+    result = run_step(job_steps("build-maps.yml", "extract")["Download"], tmp_path, env, tmp_path)
+    waited = waits.read_text(encoding="utf-8").split() if waits.exists() else []
+    return result, github_output.read_text(encoding="utf-8"), waited
+
+
+def test_an_extract_is_downloaded_once_and_its_artifact_named_after_it(tmp_path):
+    result, written, waits = run_download(tmp_path, refusals=0)
+    assert result.returncode == 0, result.stderr
+    assert outputs(written) == {"artifact": "osm-europe-italy-nord-est"}
+    assert waits == []
+
+
+def test_a_refused_extract_is_tried_again_after_doubling_waits(tmp_path):
+    result, written, waits = run_download(tmp_path, refusals=4)
+    assert result.returncode == 0, result.stderr
+    assert outputs(written) == {"artifact": "osm-europe-italy-nord-est"}
+    assert waits == ["20", "40", "80", "160"]
+
+
+def test_an_extract_refused_for_five_minutes_fails_its_job(tmp_path):
+    result, written, waits = run_download(tmp_path, refusals=5)
+    assert result.returncode != 0
+    assert written == ""
+    assert sum(map(int, waits)) == 300
+
+
+@pytest.mark.parametrize(
+    ("extracts", "pattern"),
+    [
+        pytest.param([AUSTRIA], "@(osm-europe-austria)", id="one"),
+        pytest.param(
+            [NORD_EST, AUSTRIA], "@(osm-europe-italy-nord-est|osm-europe-austria)", id="several"
+        ),
+        pytest.param([], None, id="none"),
+    ],
+)
+def test_a_region_leg_asks_for_its_own_artifacts_by_name(tmp_path, extracts, pattern):
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = environment(
+        tmp_path, EXTRACTS=json.dumps(extracts, indent=2), GITHUB_OUTPUT=str(github_output)
+    )
+    result = run_step(
+        job_steps("build-maps.yml", "build")["Name the region's extracts"], tmp_path, env, tmp_path
+    )
+    assert result.returncode == 0, result.stderr
+    named = outputs(github_output.read_text(encoding="utf-8"))
+    assert named == ({"pattern": pattern} if pattern else {})
+
+
+@pytest.mark.parametrize(
+    ("extracts", "present", "missing"),
+    [
+        pytest.param([NORD_EST, AUSTRIA], [NORD_EST, AUSTRIA], None, id="all-there"),
+        pytest.param([], [], None, id="none-needed"),
+        pytest.param([NORD_EST, AUSTRIA], [NORD_EST], AUSTRIA, id="one-missing"),
+        pytest.param([NORD_EST], [], NORD_EST, id="artifacts-expired"),
+    ],
+)
+def test_a_region_leg_stops_when_an_extract_did_not_arrive(tmp_path, extracts, present, missing):
+    """`maqs build` would download it, once more per leg."""
+    cache = tmp_path / ".cache" / "geofabrik"
+    cache.mkdir(parents=True)
+    for extract in present:
+        (cache / f"{extract_name(extract)}-latest.osm.pbf").write_bytes(b"pbf")
+    env = environment(tmp_path, EXTRACTS=json.dumps(extracts))
+    result = run_step(
+        job_steps("build-maps.yml", "build")["Check the extracts are in place"],
+        tmp_path,
+        env,
+        tmp_path,
+    )
+    assert (result.returncode == 0) == (missing is None), result.stderr
+    if missing:
+        assert missing in result.stderr and "fresh run" in result.stderr
 
 
 # pipeline.yml's smoke job: the cache key for the nord-est extract. The stub `curl` answers the md5

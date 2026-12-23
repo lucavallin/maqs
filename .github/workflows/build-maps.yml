@@ -31,17 +31,13 @@ env:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read   # gh cache list, for the fallback when Geofabrik is unreachable
+    timeout-minutes: 15
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
+      extracts: ${{ steps.plan.outputs.extracts }}
       release: ${{ steps.plan.outputs.release }}
       full: ${{ steps.plan.outputs.full }}
       layers: ${{ steps.plan.outputs.layers }}
-      geofabrik-key: ${{ steps.geofabrik.outputs.key }}
-      geofabrik-fallback: ${{ steps.geofabrik.outputs.fallback }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -67,96 +63,86 @@ jobs:
           fi
           json=$(uv run maqs regions --json)
           if [[ -z "$REGION" && -z "$LAYERS" ]]; then full=true; else full=false; fi
+          # A target is {id, extracts}: its leg gets those extracts and no others. The base packs are
+          # cut from VersaTiles alone, so `base` has none.
+          base='[{"id":"base","extracts":[]}]'
           if [[ -z "$REGION" ]]; then
-            targets=$(jq -c '[.regions[] | select(.fixture|not) | .id]' <<<"$json")
+            targets=$(jq -c '[.regions[] | select(.fixture|not) | {id, extracts}]' <<<"$json")
           elif [[ "$REGION" == "base" ]]; then
-            targets='["base"]'
+            targets=$base
           else
             known=$(jq -r '.regions[].id' <<<"$json")
             grep -qxF -- "$REGION" <<<"$known" || { echo "unknown region '$REGION'; valid: $(tr '\n' ' ' <<<"$known") base" >&2; exit 1; }
-            targets=$(jq -c --arg r "$REGION" '[$r]' <<<"$json")
+            targets=$(jq -c --arg r "$REGION" '[.regions[] | select(.id == $r) | {id, extracts}]' <<<"$json")
           fi
-          if [[ "$full" == true ]]; then targets=$(jq -c '. + ["base"]' <<<"$targets"); fi
+          if [[ "$full" == true ]]; then targets=$(jq -c --argjson base "$base" '. + $base' <<<"$targets"); fi
           # Only main publishes; a run on another ref builds the same targets and stops there.
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then echo "not on main: build only"; full=false; fi
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
-          echo "release=data-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-          echo "full=$full" >> "$GITHUB_OUTPUT"
-          echo "layers=$LAYERS" >> "$GITHUB_OUTPUT"
-          echo "extracts=$(jq -c '.geofabrik_extracts' <<<"$json")" >> "$GITHUB_OUTPUT"
+          extracts=$(jq -c '[.[].extracts[]] | unique' <<<"$targets")
+          {
+            echo "targets=$targets"
+            echo "extracts=$extracts"
+            echo "release=data-$(date -u +%Y-%m)"
+            echo "full=$full"
+            echo "layers=$LAYERS"
+          } >> "$GITHUB_OUTPUT"
           echo "targets $targets, release data-$(date -u +%Y-%m), full $full"
-      # Every extract config/regions.yaml names: the regions' own and their places' neighbours
-      # (ADR 0020). The cache is keyed on Geofabrik's published md5s, so a file is downloaded again
-      # only when Geofabrik replaces it, at most once a month. pipeline.yml keeps its own cache of
-      # the nord-est extract for the test region.
-      #
-      # Geofabrik sometimes refuses GitHub's runners while it answers elsewhere (2026-11-26). Each
-      # checksum is retried with curl's doubling backoff for up to five minutes; if one still
-      # fails, the run takes the newest cache of every extract this workflow saved (key shape
-      # geofabrik-<32 hex>, not pipeline.yml's geofabrik-nord-est-<md5>) and says so. GitHub
-      # evicts a cache unused for 7 days, so this covers a rerun within the week, not the next
-      # month's cron.
-      - name: Geofabrik extract checksums
-        id: geofabrik
-        shell: bash
-        env:
-          EXTRACTS: ${{ steps.plan.outputs.extracts }}
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          sums=""
-          unreachable=""
-          for extract in $(jq -r '.[]' <<<"$EXTRACTS"); do
-            [[ "$extract" =~ ^[a-z/-]+$ ]] || { echo "bad extract name: '$extract'" >&2; exit 1; }
-            if md5=$(curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20 \
-              -A "maqs-pipeline-ci (+https://github.com/lucavallin/maqs)" \
-              "https://download.geofabrik.de/$extract-latest.osm.pbf.md5" | cut -d' ' -f1); then
-              [[ "$md5" =~ ^[0-9a-f]{32}$ ]] || { echo "bad md5 for $extract: '$md5'" >&2; exit 1; }
-              sums+="$extract=$md5;"
-            else
-              unreachable+="$extract "
-            fi
-          done
-          if [[ -z "$unreachable" ]]; then
-            echo "key=geofabrik-$(printf '%s' "$sums" | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
-            echo "fallback=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          key=$(gh cache list --key geofabrik- --ref refs/heads/main --sort created_at --order desc --limit 100 \
-            --json key --jq '.[].key' \
-            | grep -E '^geofabrik-[0-9a-f]{32}$' | head -n 1 || true)
-          if [[ -z "$key" ]]; then
-            echo "Geofabrik is unreachable for: ${unreachable}and there are no cached extracts to fall back on" >&2
-            exit 1
-          fi
-          echo "::warning::Geofabrik is unreachable for: ${unreachable}- building from the cached extracts $key"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "fallback=true" >> "$GITHUB_OUTPUT"
-      - name: Cache the Geofabrik extracts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/geofabrik
-          key: ${{ steps.geofabrik.outputs.key }}
-      - name: Download each extract once
+
+  # Each extract this run's targets read, the regions' own and their places' neighbours (ADR 0020), is
+  # downloaded by one job and handed to the legs as an artifact, not through the Actions cache, whose
+  # 10 GB two months' extracts would pass (ADR 0013). When a job fails, nothing is published; *Re-run
+  # failed jobs* then downloads only the missing extracts, within the day the others are kept.
+  extract:
+    needs: prepare
+    if: needs.prepare.outputs.extracts != '[]'   # an empty matrix is an error
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        extract: ${{ fromJSON(needs.prepare.outputs.extracts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { enable-cache: true, version-file: pipeline/pyproject.toml }
+      - run: uv sync
+        working-directory: pipeline
+      # Geofabrik sometimes refuses GitHub's runners while it answers elsewhere (2026-11-26), so a
+      # failed download is tried again after doubling waits, five minutes in all. maqs fetch checks
+      # the MD5 and starts a failed download again from scratch.
+      - name: Download
+        id: fetch
         shell: bash
         working-directory: pipeline
         env:
-          EXTRACTS: ${{ steps.plan.outputs.extracts }}
+          EXTRACT: ${{ matrix.extract }}
         run: |
           set -euo pipefail
-          # A reset connection is retried; maqs fetch starts a failed download again from scratch
-          # and does nothing for a file it already has.
-          for extract in $(jq -r '.[]' <<<"$EXTRACTS"); do
-            for attempt in 1 2 3; do
-              uv run maqs fetch --extract "$extract" --cache "$GITHUB_WORKSPACE/.cache" && break
-              [[ "$attempt" == 3 ]] && exit 1
-              sleep 30
-            done
+          for wait in 20 40 80 160 none; do
+            uv run maqs fetch --extract "$EXTRACT" --cache "$GITHUB_WORKSPACE/extracts" && break
+            [[ "$wait" == none ]] && exit 1
+            sleep "$wait"
           done
+          echo "artifact=osm-${EXTRACT//\//-}" >> "$GITHUB_OUTPUT"
+      - name: Hand the extract to the regions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.fetch.outputs.artifact }}
+          path: extracts/geofabrik   # the .osm.pbf and its .md5
+          retention-days: 1
+          compression-level: 0   # a PBF is compressed already
+          if-no-files-found: error
 
   build:
-    needs: prepare
+    name: build (${{ matrix.target.id }})
+    needs: [prepare, extract]
+    # A job after a skipped one is skipped too unless its `if` says otherwise, and `extract` is
+    # skipped when no target reads an extract.
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success'
+      && (needs.extract.result == 'success' || needs.extract.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -164,13 +150,6 @@ jobs:
       matrix:
         target: ${{ fromJSON(needs.prepare.outputs.targets) }}
     steps:
-      - name: Disk space
-        shell: bash
-        run: |
-          set -euo pipefail
-          avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-          echo "free: ${avail} GB"
-          [[ "$avail" -ge 9 ]] || { echo "less than 9 GB free (the extracts take about 3 GB)" >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -198,19 +177,50 @@ jobs:
         working-directory: pipeline
       - run: uv run maqs check-tools
         working-directory: pipeline
-      - name: Restore the Geofabrik extracts
-        if: matrix.target != 'base'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # download-artifact takes one name or a pattern, so the names go into an extended glob. No
+      # pattern would mean every artifact of the run, so a leg without extracts skips the download.
+      - name: Name the region's extracts
+        id: extracts
+        shell: bash
+        env:
+          EXTRACTS: ${{ toJSON(matrix.target.extracts) }}
+        run: |
+          set -euo pipefail
+          names=$(jq -r 'map("osm-" + gsub("/"; "-")) | join("|")' <<<"$EXTRACTS")
+          if [[ -n "$names" ]]; then echo "pattern=@($names)" >> "$GITHUB_OUTPUT"; fi
+      - name: Take the region's extracts
+        if: steps.extracts.outputs.pattern != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: ${{ steps.extracts.outputs.pattern }}
           path: .cache/geofabrik
-          key: ${{ needs.prepare.outputs.geofabrik-key }}
-          fail-on-cache-miss: true
-      - name: Build ${{ matrix.target }}
+          merge-multiple: true
+      # A pattern that matches too few artifacts is no error, and maqs build would then ask Geofabrik
+      # for the missing extract again, on every leg.
+      - name: Check the extracts are in place
+        shell: bash
+        env:
+          EXTRACTS: ${{ toJSON(matrix.target.extracts) }}
+        run: |
+          set -euo pipefail
+          for extract in $(jq -r '.[]' <<<"$EXTRACTS"); do
+            [[ -s ".cache/geofabrik/${extract//\//-}-latest.osm.pbf" ]] && continue
+            echo "no artifact brought $extract; they are kept one day, so after that start a fresh run" >&2
+            exit 1
+          done
+      - name: Disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          echo "free: ${avail} GB"
+          [[ "$avail" -ge 9 ]] || { echo "less than 9 GB free beside the extracts" >&2; exit 1; }
+      - name: Build ${{ matrix.target.id }}
         shell: bash
         working-directory: pipeline
         env:
           LAYERS: ${{ needs.prepare.outputs.layers }}
-          TARGET: ${{ matrix.target }}
+          TARGET: ${{ matrix.target.id }}
         run: |
           set -euo pipefail
           args=(--region "$TARGET" --dist "$GITHUB_WORKSPACE/dist" --cache "$GITHUB_WORKSPACE/.cache")
@@ -219,12 +229,12 @@ jobs:
       - name: Show the build report
         if: ${{ !cancelled() }}
         env:
-          TARGET: ${{ matrix.target }}
+          TARGET: ${{ matrix.target.id }}
         run: cat "dist/$TARGET/build-report.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-${{ matrix.target }}
-          path: dist/${{ matrix.target }}
+          name: dist-${{ matrix.target.id }}
+          path: dist/${{ matrix.target.id }}
           retention-days: 7
           if-no-files-found: error
 
@@ -290,19 +300,11 @@ jobs:
       - name: Check the assets and write the notes
         shell: bash
         working-directory: pipeline
-        env:
-          FALLBACK: ${{ needs.prepare.outputs.geofabrik-fallback }}
         run: |
           set -euo pipefail
           args=(--dist "$GITHUB_WORKSPACE/dist" --manifest "$GITHUB_WORKSPACE/dist/manifest.json" --notes "$GITHUB_WORKSPACE/notes.md")
           if [[ -s "$GITHUB_WORKSPACE/previous/manifest.json" ]]; then args+=(--previous "$GITHUB_WORKSPACE/previous/manifest.json"); fi
           uv run maqs release-check "${args[@]}" | tee "$GITHUB_WORKSPACE/assets.txt"
-          if [[ "$FALLBACK" == true ]]; then
-            cat >> "$GITHUB_WORKSPACE/notes.md" <<'NOTE'
-
-          Geofabrik was unreachable from the build, so the OSM layers come from the newest cached extracts. Each file's `osm_timestamp` in the manifest gives their date.
-          NOTE
-          fi
       - name: Create the release if the tag is new
         shell: bash
         env:

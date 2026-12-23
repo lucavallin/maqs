@@ -462,7 +462,7 @@ How the bytes split between tables and indexes has not been measured. The decisi
 
 ## 0013 — Release workflow
 
-**Date:** 2026-10-16 · **Status:** accepted (owner decision 2026-10-16); amended 2026-12-02: Dependabot version updates, locked uv syncs in the gate workflows and exact pins for the gate tools (*Amendment*, below); amended 2026-12-03: verified tool installs (*Amendment*, below); amended 2026-12-10: CI aligned with the owner's other repositories: change-detection jobs instead of path filters, every action pinned by SHA, a gitleaks scan, rulesets, weekly grouped Dependabot updates (*Amendment*, below)
+**Date:** 2026-10-16 · **Status:** accepted (owner decision 2026-10-16); amended 2026-12-02: Dependabot version updates, locked uv syncs in the gate workflows and exact pins for the gate tools (*Amendment*, below); amended 2026-12-03: verified tool installs (*Amendment*, below); amended 2026-12-10: CI aligned with the owner's other repositories: change-detection jobs instead of path filters, every action pinned by SHA, a gitleaks scan, rulesets, weekly grouped Dependabot updates (*Amendment*, below); amended 2026-12-23: a download job per extract instead of one shared cache (*Amendment*, below)
 
 **Context.** Phase 3 of the brief asks for `build-maps.yml`: a monthly cron and a manual dispatch with optional `region` and `layers` inputs, one job that downloads the Geofabrik extract and shares it, a matrix job per region, and a final job that assembles `manifest.json`, creates the `data-YYYY-MM` release with `gh`, uploads every asset and marks the release latest. Re-running a month must replace its assets. The release is the production endpoint: every installed app reads `releases/latest/download/manifest.json`, so a month that failed halfway must never become latest. ADR 0012 adds two requirements. The new manifest is assembled with the latest published one as `--previous`, and the files that carried entries name stay online.
 
@@ -561,6 +561,22 @@ Checked with uv 0.11.3 on 2026-12-02, on a copy of `pipeline/` whose `pyproject.
 - `pipeline.yml`, `swift.yml` and `claude-config.yml` lose their `paths` filters. A workflow a filter skips leaves its checks Pending, which blocks a pull request once a ruleset requires them; a job skipped by its `if` reports Success. Each workflow now starts on every push to `main` and every pull request, and its first job runs `scripts/ci-changes.sh` on the pull request's base or the push's previous tip; the other jobs run only when a changed file is on that workflow's old list. The lists are unchanged, except that `pipeline.yml`'s also names the script and `.github/rulesets/`, which its tests now read. Without a base it can read (a dispatch, a branch's first push, a force-pushed tip, a failed diff) the script answers true for every workflow. A push to `main` gets a concurrency group of its own, because its `changes` job diffs that push alone: a later docs-only push that cancelled its run would skip the jobs it needed. Pull request runs still share a group and cancel each other.
 - `pipeline.yml` gains `Secret scan (gitleaks)`, which runs on every push and pull request: gitleaks 8.30.1, downloaded by version and checked against the release's SHA-256, scans the whole history (`gitleaks git --redact`). It found nothing on 2026-12-10, so there is no `.gitleaksignore`. GitHub's own secret scanning and push protection stay on.
 - `.github/rulesets/` holds the two rulesets, applied to the repository with `gh api`: `main` requires a pull request (squash or rebase, linear history, conversations resolved, no approving review) and the checks of every job in the three workflows above, by the jobs' names, which are unique; `Release tags` keeps `v*` tags to the maintainer. Both let the admin role bypass them, so the owner's direct pushes to `main` still work. `test_main_ruleset_requires_every_gated_job_by_its_name` keeps the required checks equal to the job names. Every job has a `timeout-minutes`, and `CODEOWNERS`, the issue templates and the pull request template are in `.github/`.
+
+**Amendment (2026-12-23): a download job per extract instead of one shared cache.** `prepare` downloaded every extract into one Actions cache and every region's leg restored all of it, about 3 GB. With the eighteen regions now planned the extracts come to about 6 GB. A set is saved under a new key whenever Geofabrik's files have changed, so two sets would pass the 10 GB a repository's caches may take, and GitHub evicts the least recently used first, the tools and `pipeline.yml`'s extract among them. A higher limit is billed. Every leg would also give 6 GB of disk to files it mostly doesn't read.
+
+- `prepare` gives each target the extracts it reads, its own and its places' neighbours, and lists them once each for the run. A matrix job, `extract`, downloads one with `maqs fetch`, three jobs at a time, and uploads the `.osm.pbf` and its `.md5` as the artifact `osm-<extract>` (`/` replaced by `-`), kept one day.
+- A leg downloads only its own artifacts into `.cache/geofabrik`. It fails when one is missing: `download-artifact` accepts a pattern that matches too few, and `maqs build` would then ask Geofabrik again, on every leg. The 9 GB disk check now runs after the extracts are in place, so it measures what is left for the build.
+- `base` reads no extract. A run that needs none skips `extract`, because an empty matrix is an error, and `build` runs after a skipped `extract` but not after a failed one.
+- The shared cache is gone, and with it the fallback to the newest cached extracts, the sentence it added to the release notes and `prepare`'s `actions: read`. A second run while Geofabrik's files are unchanged downloads them again, where the cache spared it. A failed download is still retried for five minutes with doubling waits; after that its job fails and nothing is published.
+
+**Recovery.**
+- **Geofabrik refused a download:** *Re-run failed jobs* (`gh run rerun <id> --failed`). It downloads only the missing extracts, reuses the ones already uploaded, and runs the legs and the release after them.
+- **A region's extracts have different dates** (the leg says it "needs extracts of one date"): they were downloaded while Geofabrik was halfway through its daily update. *Re-run failed jobs* reuses the same files and fails the same way, so start a fresh run, which downloads all of them again.
+- **More than a day later:** the one-day retention is also how long failed jobs can be rerun while a region's leg is among them, although GitHub offers the button for 30 days. A leg whose extracts have expired stops at its check; start a fresh run. A failed `release` alone needs only the `dist-*` artifacts, kept 7 days.
+
+**Rejected:** a cache per extract (the same 10 GB), a longer retention (an extract more than a day old is better replaced by the current one), and a download in each leg (Geofabrik would serve nord-est once per region).
+
+Read on 2026-12-23: GitHub's caching reference (10 GB by default, more is billed, least recently used evicted first), its page on re-running jobs (dependent jobs run again, 30 days) and the source of the pinned `download-artifact` (a pattern that matches nothing is no error). The workflow has not run on GitHub in this form yet.
 
 ---
 
@@ -1084,7 +1100,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 ## 0020 — A region's places cover its box
 
-**Date:** 2026-11-25 · **Status:** accepted (owner decision, 2026-11-25); amends the budget "one Geofabrik download per run" and the single-extract release workflow (ADR 0013), and 0016's decision 11 (its reasoning holds)
+**Date:** 2026-11-25 · **Status:** accepted (owner decision, 2026-11-25); amends the budget "one Geofabrik download per run" and the single-extract release workflow (ADR 0013), and 0016's decision 11 (its reasoning holds); amended 2026-12-23: each leg gets only its own extracts (*Amendment*, below)
 
 **Context.** A region's terrain is cut by its box plus a tile ring, and its places are cut by its admin polygons. A line of sight from inside a region crosses the border long before it leaves the terrain. From Treviso, Triveneto's terrain reaches the Großglockner, 160 km away in Austria, but no place there has a name. Monte Adamello in Lombardy and the Julian Alps in Slovenia are the same. The Geofabrik extract every region is cut from, `europe/italy/nord-est`, does not even hold those places: its edge runs near 46.7° N north of the Piave.
 
@@ -1125,6 +1141,8 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 - **A buffered admin polygon:** it needs geometry code, which ADR 0010 rejected, and a buffer has no natural width. The box is where the terrain is.
 - **Geofabrik's `europe/alps` extract (2.2 GB):** one download, but no Istria and no plains beyond the border.
 - **Austria only:** the reference line's hidden peak, and nothing toward Slovenia, Switzerland or Lombardy.
+
+**Amendment (2026-12-23): each leg gets only its own extracts.** This replaces decision 5 and the "Every region leg restores all of them" above. A run downloads the extracts its targets need, one job each, and a region's leg gets its own extract and its places' neighbours, nothing else. They are no longer cached between runs. The reasons and the recovery from a failed download are in ADR 0013's amendment of the same day.
 
 ## 0021 — Land cover as its own layer
 

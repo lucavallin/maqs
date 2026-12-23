@@ -124,9 +124,9 @@ jobs:
       # The extract is the one config/regions.yaml gives the test region (europe/italy/nord-est);
       # keying the cache on Geofabrik's published md5 re-downloads only when the file changes.
       # Geofabrik sometimes refuses or resets GitHub's runners for a while (docs/architecture.md), so
-      # the request is retried with curl's doubling backoff for up to five minutes, as build-maps.yml does.
+      # the request is retried with curl's doubling backoff for up to five minutes.
       # If it still fails (2026-12-03), the job takes the newest of its own nord-est caches, key shape
-      # geofabrik-nord-est-<md5> (not build-maps.yml's geofabrik-<32 hex>), and says so; the build and
+      # geofabrik-nord-est-<md5>, and says so; the build and
       # the network test reuse an extract that is there without asking Geofabrik. Only caches saved on
       # main count: one saved by a pull request's run is restorable by that pull request alone. GitHub
       # evicts a cache unused for 7 days, so this needs a smoke run on main within the week.

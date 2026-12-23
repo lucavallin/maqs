@@ -70,7 +70,6 @@ def test_gh_token_is_scoped_to_the_steps_that_call_gh():
 # The jobs that declare their own permissions, and exactly what each gets; every other job keeps
 # the workflow's `contents: read`, so a grant added anywhere else fails until it is listed here.
 JOB_PERMISSIONS = {
-    ("build-maps.yml", "prepare"): {"contents": "read", "actions": "read"},  # gh cache list
     ("build-maps.yml", "release"): {"contents": "write"},  # gh release create, upload, edit
     ("pipeline.yml", "smoke"): {"contents": "read", "actions": "read"},  # gh cache list
 }
@@ -137,68 +136,105 @@ def test_build_maps_run_bodies_take_matrix_values_through_env():
             assert "${{ matrix." not in step.get("run", ""), step.get("name")
 
 
-def test_build_restores_the_geofabrik_extracts_strictly():
-    steps = load("build-maps.yml")["jobs"]["build"]["steps"]
-    restore = next(s for s in steps if s.get("name") == "Restore the Geofabrik extracts")
-    assert restore["uses"].startswith("actions/cache/restore@")
-    assert restore["with"]["fail-on-cache-miss"] is True
-    assert restore["with"]["key"] == "${{ needs.prepare.outputs.geofabrik-key }}"
+def test_each_extract_is_downloaded_by_one_job():
+    """Geofabrik sees each file at most once per run: one job per extract of the run fetches it, and
+    no other job calls `maqs fetch`."""
+    jobs = load("build-maps.yml")["jobs"]
+    assert jobs["prepare"]["outputs"]["extracts"] == "${{ steps.plan.outputs.extracts }}"
+    extract = jobs["extract"]
+    assert extract["needs"] == "prepare"
+    assert extract["strategy"] == {
+        "fail-fast": False,  # one refused extract doesn't cancel the others, so a rerun fetches one
+        "max-parallel": 3,
+        "matrix": {"extract": "${{ fromJSON(needs.prepare.outputs.extracts) }}"},
+    }
+    fetching = [
+        name
+        for name, job in jobs.items()
+        if any(re.search(r"maqs fetch|geofabrik\.de", s.get("run", "")) for s in job["steps"])
+    ]
+    assert fetching == ["extract"]
 
 
-def test_prepare_caches_every_extract_the_config_names():
-    """ADR 0020: the extracts come from maqs regions --json, each fetched once, the cache keyed on
-    all their published MD5s, so no extract is hard-coded in the workflow."""
-    plan = prepare_step("Plan the run")["run"]
-    assert 'echo "extracts=$(jq -c \'.geofabrik_extracts\' <<<"$json")" >> "$GITHUB_OUTPUT"' in plan
-    sums = prepare_step("Geofabrik extract checksums")
-    assert sums["env"]["EXTRACTS"] == "${{ steps.plan.outputs.extracts }}"
-    assert "-latest.osm.pbf.md5" in sums["run"] and "sha256sum" in sums["run"]
-    assert "nord-est" not in sums["run"]
-    cache = prepare_step("Cache the Geofabrik extracts")
-    assert cache["with"]["key"] == "${{ steps.geofabrik.outputs.key }}"
-    fetch = prepare_step("Download each extract once")["run"]
-    assert 'uv run maqs fetch --extract "$extract"' in fetch
+def test_no_extract_is_kept_in_the_actions_cache():
+    """Two months' extracts would pass the repository's 10 GB of caches and evict the tools and
+    pipeline.yml's extract with them; they travel as artifacts instead."""
+    for step in steps(load("build-maps.yml")):
+        if step.get("uses", "").startswith("actions/cache"):
+            assert "geofabrik" not in str(step["with"])
 
 
-def test_prepare_retries_geofabrik_instead_of_failing_the_month():
-    """Six extracts mean six chances of a reset connection; a transient failure is retried with
-    curl's doubling backoff for up to five minutes, and a fetch that keeps failing still fails."""
-    sums = prepare_step("Geofabrik extract checksums")["run"]
-    assert "--retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20" in sums
-    assert "--retry-delay" not in sums
-    fetch = prepare_step("Download each extract once")["run"]
-    assert "for attempt in 1 2 3; do" in fetch
-    assert '[[ "$attempt" == 3 ]] && exit 1' in fetch
+def test_an_extract_travels_as_an_artifact_kept_for_a_day():
+    upload = job_step("extract", "Hand the extract to the regions")
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert upload["with"] == {
+        "name": "${{ steps.fetch.outputs.artifact }}",
+        "path": "extracts/geofabrik",
+        "retention-days": 1,
+        "compression-level": 0,
+        "if-no-files-found": "error",
+    }
+    # The action skips files under a hidden folder, so the job's cache isn't `.cache/`.
+    assert '--cache "$GITHUB_WORKSPACE/extracts"' in job_step("extract", "Download")["run"]
 
 
-def test_prepare_falls_back_to_the_newest_full_extract_cache_when_geofabrik_is_unreachable():
-    """GitHub's runners are sometimes refused by Geofabrik while it answers elsewhere (2026-11-26).
-    Then the run takes the newest cache of every extract, by the release workflow's own key shape
-    (not pipeline.yml's `geofabrik-nord-est-` cache), says so, and fails only without one."""
-    prepare = load("build-maps.yml")["jobs"]["prepare"]
-    assert prepare["permissions"] == {"contents": "read", "actions": "read"}
-    step = prepare_step("Geofabrik extract checksums")
-    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert step["env"]["GH_REPO"] == "${{ github.repository }}"
-    run = step["run"]
-    # Only main's caches: a cache a pull request saved can be restored by that pull request alone.
+def test_a_region_leg_downloads_its_own_artifacts_into_the_build_cache():
+    """test_workflow_steps.py runs the step that names them; `base` names none and downloads none
+    (without a pattern the action would take every artifact of the run)."""
+    build = load("build-maps.yml")["jobs"]["build"]
+    named = job_step("build", "Name the region's extracts")
+    assert named["env"] == {"EXTRACTS": "${{ toJSON(matrix.target.extracts) }}"}
+    download = job_step("build", "Take the region's extracts")
+    assert download["uses"].startswith("actions/download-artifact@")
+    assert download["if"] == f"steps.{named['id']}.outputs.pattern != ''"
+    assert download["with"] == {
+        "pattern": f"${{{{ steps.{named['id']}.outputs.pattern }}}}",
+        "path": ".cache/geofabrik",
+        "merge-multiple": True,
+    }
+    names = [s.get("name") for s in build["steps"]]
+    # A pattern that matches too little is no error to the action, and `maqs build` would then
+    # download what is missing, so the check stands between the two.
     assert (
-        "gh cache list --key geofabrik- --ref refs/heads/main --sort created_at --order desc" in run
+        names.index("Name the region's extracts")
+        < names.index("Take the region's extracts")
+        < names.index("Check the extracts are in place")
+        < names.index("Build ${{ matrix.target.id }}")
     )
-    assert "grep -E '^geofabrik-[0-9a-f]{32}$'" in run
-    assert 'echo "fallback=true" >> "$GITHUB_OUTPUT"' in run
-    assert 'echo "fallback=false" >> "$GITHUB_OUTPUT"' in run
-    assert "::warning::" in run
-    assert "no cached extracts to fall back on" in run
-    assert prepare["outputs"]["geofabrik-fallback"] == "${{ steps.geofabrik.outputs.fallback }}"
 
 
-def test_the_release_notes_say_when_the_extracts_came_from_the_cache():
-    step = release_step("Check the assets and write the notes")
-    assert step["env"]["FALLBACK"] == "${{ needs.prepare.outputs.geofabrik-fallback }}"
-    assert '[[ "$FALLBACK" == true ]]' in step["run"]
-    assert 'cat >> "$GITHUB_WORKSPACE/notes.md"' in step["run"]
-    assert "newest cached extracts" in step["run"]
+def test_a_run_without_extracts_still_builds():
+    """`-f region=base` needs none. An empty matrix is an error in Actions, so the job is skipped,
+    and `build` has to say that it runs after a skipped job, but not after a failed one."""
+    jobs = load("build-maps.yml")["jobs"]
+    assert jobs["extract"]["if"] == "needs.prepare.outputs.extracts != '[]'"
+    assert " ".join(jobs["build"]["if"].split()) == (
+        "${{ !cancelled() && needs.prepare.result == 'success'"
+        " && (needs.extract.result == 'success' || needs.extract.result == 'skipped') }}"
+    )
+
+
+def test_a_failed_extract_stops_the_release():
+    jobs = load("build-maps.yml")["jobs"]
+    assert set(jobs["build"]["needs"]) == {"prepare", "extract"}
+    assert "failure" not in jobs["build"]["if"] and "always()" not in jobs["build"]["if"]
+    assert "build" in jobs["release"]["needs"]
+    # Without a status function in its `if`, a job runs only when every job it needs succeeded.
+    assert not re.search(r"(always|failure|cancelled)\(\)", jobs["release"]["if"])
+
+
+def test_build_legs_are_named_and_stored_by_target_id():
+    build = load("build-maps.yml")["jobs"]["build"]
+    assert build["strategy"]["matrix"] == {
+        "target": "${{ fromJSON(needs.prepare.outputs.targets) }}"
+    }
+    assert build["name"] == "build (${{ matrix.target.id }})"
+    upload = build["steps"][-1]["with"]
+    assert upload["name"] == "dist-${{ matrix.target.id }}"
+    assert upload["path"] == "dist/${{ matrix.target.id }}"
+    for step in build["steps"]:
+        if "TARGET" in step.get("env", {}):
+            assert step["env"]["TARGET"] == "${{ matrix.target.id }}"
 
 
 def release_step(name: str) -> dict:
@@ -237,8 +273,8 @@ def test_summary_shows_how_many_entries_were_carried():
     assert '"$carried"' in run and "$GITHUB_STEP_SUMMARY" in run
 
 
-def prepare_step(name: str) -> dict:
-    steps = load("build-maps.yml")["jobs"]["prepare"]["steps"]
+def job_step(job: str, name: str) -> dict:
+    steps = load("build-maps.yml")["jobs"][job]["steps"]
     return next(s for s in steps if s.get("name") == name)
 
 
@@ -252,13 +288,18 @@ def test_release_job_has_an_hour():
     assert load("build-maps.yml")["jobs"]["release"]["timeout-minutes"] == 60
 
 
-def test_disk_space_is_checked_on_each_build_leg_before_the_build():
+def test_disk_space_is_checked_on_each_build_leg_between_its_extracts_and_the_build():
     jobs = load("build-maps.yml")["jobs"]
     assert not any("df " in s.get("run", "") for s in jobs["prepare"]["steps"])
     names = [s.get("name") for s in jobs["build"]["steps"]]
     disk = jobs["build"]["steps"][names.index("Disk space")]
     assert "df -BG --output=avail /" in disk["run"] and '[[ "$avail" -ge 9 ]]' in disk["run"]
-    assert names.index("Disk space") < names.index("Build ${{ matrix.target }}")
+    assert "if" not in disk
+    assert (
+        names.index("Take the region's extracts")
+        < names.index("Disk space")
+        < names.index("Build ${{ matrix.target.id }}")
+    )
 
 
 def test_gh_release_create_is_off_latest_and_targets_the_built_commit():
@@ -471,8 +512,8 @@ def test_smoke_retries_the_geofabrik_checksum_instead_of_failing_the_gate():
 def test_smoke_falls_back_to_the_newest_nord_est_cache_when_geofabrik_is_unreachable():
     """Geofabrik refused GitHub's runners on 2026-12-03 while it answered elsewhere, and with no
     md5 the job had no cache key. Then the step takes the newest of this workflow's own nord-est
-    caches (not build-maps.yml's `geofabrik-<hash>` ones) saved on main, the one scope every run
-    can restore, says so, and fails only without one. Only that step holds the token."""
+    caches saved on main, the one scope every run can restore, says so, and fails only without one.
+    Only that step holds the token."""
     doc = load("pipeline.yml")
     smoke = doc["jobs"]["smoke"]
     assert smoke["permissions"] == {"contents": "read", "actions": "read"}

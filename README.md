@@ -923,9 +923,10 @@ request's commits must not carry `[skip ci]`.
   `.gitignore` or `.mcp.json`: the Claude Code configuration's tests, without
   the smoke job's requests to Geofabrik and VersaTiles.
 - **`build-maps.yml`** (the 1st of each month at 03:00 UTC, or by hand): the
-  data release — `prepare` plans the run and downloads each extract once,
-  `build` builds each region in a matrix, `release` assembles the manifest,
-  checks every asset and publishes. See [Releasing](#releasing).
+  data release — `prepare` plans the run, `extract` downloads each Geofabrik
+  extract once, `build` builds each region in a matrix from its own extracts,
+  `release` assembles the manifest, checks every asset and publishes. See
+  [Releasing](#releasing).
 
 Every action, GitHub's own included, is pinned to a full commit SHA with its
 version in a comment; the repository allows no other pin. A push to `main`
