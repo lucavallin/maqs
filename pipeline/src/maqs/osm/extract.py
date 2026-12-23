@@ -70,7 +70,9 @@ def geofabrik_pbf(ctx: BuildContext) -> Path:
     """The region's OSM source, each extract downloaded and MD5-checked on first use.
 
     One extract is the download itself, in the shared cache. Several are merged into
-    `<cache>/<region>/source.osm.pbf`; --force merges them again.
+    `<cache>/<region>/source.osm.pbf`; --force merges them again. That file and the cuts made from
+    the source are cached by name, so rebuild with --force after changing the region's
+    `osm.geofabrik`.
     """
     extract_ids = region_extract_ids(ctx)
     if len(extract_ids) == 1:
