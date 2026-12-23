@@ -221,7 +221,7 @@ def test_clip_poly_runs_getid_and_export(veneto, osmium_bin, no_download, monkey
     feature = {
         "type": "Feature",
         "geometry": {"type": "Polygon", "coordinates": [ring]},
-        "properties": {},
+        "properties": {"@id": 43648},
     }
 
     def fake_run(argv, **kw):
@@ -287,15 +287,13 @@ def test_accepts_a_relation_that_fills_the_hole_of_another():
     extract.refuse_overlaps([relation(1, box(4.0, 45.0, 5.0, 46.0), hole), relation(2, hole)])
 
 
-def test_clip_poly_leaves_no_clip_when_relations_overlap(
-    cfg, tmp_path, osmium_bin, no_download, monkeypatch
-):
+@pytest.fixture
+def two_relations(cfg, tmp_path, osmium_bin, no_download, monkeypatch):
+    """The context of a region clipped by relations 7378 and 4850450, and the features osmium
+    export writes for them, for the test to fill."""
     region = dataclasses.replace(cfg.region("veneto"), clip={"admin": [7378, 4850450]})
     ctx = dataclasses.replace(make_ctx(cfg, tmp_path, "veneto"), region=region)
-    features = [
-        relation(7378, box(4.0, 45.0, 5.0, 46.0)),
-        relation(4850450, box(4.2, 45.2, 4.4, 45.4)),
-    ]
+    features = []
 
     def fake_run(argv, **kw):
         out = Path(argv[argv.index("-o") + 1])
@@ -304,9 +302,103 @@ def test_clip_poly_leaves_no_clip_when_relations_overlap(
 
     monkeypatch.setattr(tools, "run", fake_run)
     seed_geofabrik(ctx)
+    return ctx, features
+
+
+def test_clip_poly_leaves_no_clip_when_relations_overlap(two_relations):
+    ctx, features = two_relations
+    features += [
+        relation(7378, box(4.0, 45.0, 5.0, 46.0)),
+        relation(4850450, box(4.2, 45.2, 4.4, 45.4)),
+    ]
     with pytest.raises(FetchError, match="relations 7378 and 4850450 overlap"):
         extract.clip_poly(ctx)
     assert not list((ctx.cache / "veneto").iterdir())
+
+
+def line(osm_id):
+    """What an outline that does not close can come out as: no area."""
+    geometry = {"type": "LineString", "coordinates": [[4.0, 45.0], [5.0, 45.0]]}
+    return {"type": "Feature", "geometry": geometry, "properties": {"@id": osm_id}}
+
+
+@pytest.mark.parametrize("rest", [[], [line(4850450)]], ids=["absent", "no-area"])
+def test_clip_poly_leaves_no_clip_when_one_of_two_relations_is_missing(two_relations, rest):
+    ctx, features = two_relations
+    features += [relation(7378, box(4.0, 45.0, 5.0, 46.0)), *rest]
+    with pytest.raises(FetchError, match=r"veneto: clip.admin 4850450 produced no polygon rings"):
+        extract.clip_poly(ctx)
+    assert not list((ctx.cache / "veneto").iterdir())
+
+
+def test_clip_poly_names_every_missing_relation(two_relations):
+    ctx, _ = two_relations
+    with pytest.raises(FetchError, match="clip.admin 7378, 4850450 produced no polygon rings"):
+        extract.clip_poly(ctx)
+
+
+def test_clip_poly_names_the_only_relation_when_it_is_missing(two_relations):
+    ctx, _ = two_relations
+    ctx.region = dataclasses.replace(ctx.region, clip={"admin": [42611]})
+    with pytest.raises(FetchError, match="clip.admin 42611 produced no polygon rings"):
+        extract.clip_poly(ctx)
+
+
+def fail_getid(monkeypatch, stderr):
+    """Let `osmium getid` write its file and still exit 1, as it does when an object is missing."""
+    export = tools.run
+
+    def fake_run(argv, **kw):
+        export(argv, **kw)
+        if argv[1] == "getid":
+            raise tools.ToolError([str(a) for a in argv], 1, stderr)
+
+    monkeypatch.setattr(tools, "run", fake_run)
+
+
+def test_clip_poly_names_the_relation_whose_border_way_getid_did_not_find(
+    two_relations, monkeypatch
+):
+    # osmium getid says nothing about what is missing, only exits 1
+    ctx, features = two_relations
+    features.append(relation(7378, box(4.0, 45.0, 5.0, 46.0)))
+    fail_getid(monkeypatch, stderr="")
+    with pytest.raises(FetchError, match="clip.admin 4850450 produced no polygon rings"):
+        extract.clip_poly(ctx)
+    assert not list((ctx.cache / "veneto").iterdir())
+
+
+@pytest.mark.parametrize("stderr", ["", "PBF error: truncated data"])
+def test_clip_poly_still_fails_when_getid_does_and_every_relation_has_its_area(
+    two_relations, monkeypatch, stderr
+):
+    ctx, features = two_relations
+    features += [
+        relation(7378, box(4.0, 45.0, 5.0, 46.0)),
+        relation(4850450, box(5.0, 45.0, 6.0, 46.0)),
+    ]
+    fail_getid(monkeypatch, stderr)
+    with pytest.raises(tools.ToolError, match="exited 1"):
+        extract.clip_poly(ctx)
+    assert not list((ctx.cache / "veneto").iterdir())
+
+
+def test_clip_poly_passes_on_what_getid_says_when_it_breaks(two_relations, monkeypatch):
+    # no area came out here either, but the extract is broken and the relations may be fine
+    ctx, _ = two_relations
+    fail_getid(monkeypatch, stderr="PBF error: truncated data")
+    with pytest.raises(tools.ToolError, match="truncated data"):
+        extract.clip_poly(ctx)
+
+
+def test_clip_poly_writes_a_ring_for_each_relation_when_all_are_there(two_relations):
+    ctx, features = two_relations
+    features += [
+        relation(4850450, box(5.0, 45.0, 6.0, 46.0)),
+        relation(7378, box(4.0, 45.0, 5.0, 46.0)),
+    ]
+    text = extract.clip_poly(ctx).read_text(encoding="utf-8")
+    assert text.count("END\n") == 3  # two rings + the file terminator
 
 
 def test_clip_poly_is_none_without_clip(test_region, osmium_bin, monkeypatch):

@@ -1703,7 +1703,7 @@ In `austria-east`, half a point of that is a strip of Croatia around Čakovec. C
 - A full run builds eighteen regions and the base pack, and downloads thirteen extracts instead of six. The twelve used here are 6.0 GB; Croatia is the thirteenth.
 - The new regions have no `expect` ranges until the first published build gives real counts. Until then a wrong count fails nothing.
 - `emilia-romagna` merges two large extracts. It added 1.5 GB of files on disk beside them.
-- An edit in OpenStreetMap can open an outline at any time. For a region with one relation the build stops. For a region with several, the part whose outline is open is missing without an error.
+- An edit in OpenStreetMap can open an outline at any time. The clip step then stops and names the relation, whether the region has one or several.
 
 **Rejected.**
 - **All of Austria as one region:** scaled the same way, its basemap alone comes to about 1.2 GB in one download.

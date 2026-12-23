@@ -183,6 +183,22 @@ def write_poly(features: Iterable[dict[str, Any]], path: Path, name: str) -> int
     return count
 
 
+def refuse_missing(features: Iterable[dict[str, Any]], admin: Sequence[int], region: str) -> None:
+    """FetchError naming the `admin` relations that have no area among osmium export's `features`.
+
+    Export leaves out a relation whose outline does not close, without an error. Beside other
+    relations, that part of the region would be gone from the clip.
+    """
+    areas = {feature["properties"]["@id"] for feature in features if _rings(feature)}
+    missing = [str(relation) for relation in admin if relation not in areas]
+    if missing:
+        raise FetchError(
+            f"{region}: clip.admin {', '.join(missing)} produced no polygon rings: the extract"
+            " lacks the relation or one of its border ways, or the outline is open in"
+            " OpenStreetMap"
+        )
+
+
 def refuse_overlaps(features: Sequence[dict[str, Any]]) -> None:
     """FetchError naming two relations whose areas overlap, by the `@id` osmium export gives each.
 
@@ -235,23 +251,31 @@ def clip_poly(ctx: BuildContext) -> Path | None:
     seq = poly.with_name("admin.geojsonseq")
     poly.parent.mkdir(parents=True, exist_ok=True)
     osmium = _osmium()
+    not_found: tools.ToolError | None = None
     try:
         ids = [f"r{i}" for i in admin]
-        tools.run(
-            [
-                osmium,
-                "getid",
-                "-r",
-                "-t",
-                str(src),
-                *ids,
-                "-o",
-                str(admin_pbf),
-                "-f",
-                "pbf",
-                "--overwrite",
-            ]
-        )
+        try:
+            tools.run(
+                [
+                    osmium,
+                    "getid",
+                    "-r",
+                    "-t",
+                    str(src),
+                    *ids,
+                    "-o",
+                    str(admin_pbf),
+                    "-f",
+                    "pbf",
+                    "--overwrite",
+                ]
+            )
+        except tools.ToolError as exc:
+            # getid writes what it found and exits 1 without a word when the extract lacks a
+            # relation or a member of one. Go on, so that refuse_missing can name the relation.
+            if exc.returncode != 1 or exc.stderr_tail.strip():
+                raise
+            not_found = exc
         tools.run(
             [
                 osmium,
@@ -271,6 +295,9 @@ def clip_poly(ctx: BuildContext) -> Path | None:
             for line in seq.read_text(encoding="utf-8").splitlines()
             if line.strip("\x1e \n")
         ]
+        refuse_missing(features, admin, region.id)
+        if not_found:
+            raise not_found
         refuse_overlaps(features)
         write_poly(features, poly, region.id)
     finally:
