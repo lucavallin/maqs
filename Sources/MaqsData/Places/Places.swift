@@ -63,7 +63,7 @@ public actor Places {
                 "cone", interval, "\(rows, privacy: .public) rows, \(found.count, privacy: .public) found")
         }
         for (index, file) in files.enumerated() {
-            let statement = try file.connection.prepare(Self.sql(kinds: kinds, ordered: false))
+            let statement = try file.connection.prepare(Self.sql(for: file, kinds: kinds, ordered: false))
             defer { statement.reset() }
             try Self.bind(box, kinds: kinds, to: statement)
             while try statement.step() {
@@ -116,7 +116,7 @@ public actor Places {
         var found: [(place: Place, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         for (index, file) in files.enumerated() {
-            let statement = try file.connection.prepare(Self.sql(kinds: kinds, ordered: true))
+            let statement = try file.connection.prepare(Self.sql(for: file, kinds: kinds, ordered: true))
             defer { statement.reset() }
             try Self.bind(area, kinds: kinds, to: statement)
             try statement.bind(Int64(limit), at: 5)
@@ -152,7 +152,7 @@ public actor Places {
         var found: [(place: Place, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         for (index, file) in files.enumerated() {
-            let statement = try file.connection.prepare(Self.searchSQL(kinds: kinds))
+            let statement = try file.connection.prepare(Self.searchSQL(for: file, kinds: kinds))
             defer { statement.reset() }
             do throws(QueryError) {
                 try statement.bind(expression as String?, at: 1)
@@ -180,7 +180,7 @@ public actor Places {
     ///   when it finds one damaged.
     public func place(_ id: PlaceID) throws(QueryError) -> Place? {
         for file in files {
-            let statement = try file.connection.prepare("\(Self.select) WHERE p.osm_type = ?1 AND p.osm_id = ?2")
+            let statement = try file.connection.prepare("\(Self.select(from: file)) WHERE p.osm_type = ?1 AND p.osm_id = ?2")
             defer { statement.reset() }
             try statement.bind(id.osmType as String?, at: 1)
             try statement.bind(id.osmID, at: 2)
@@ -196,7 +196,7 @@ public actor Places {
     ///   ``QueryError/corruptData(file:detail:)`` when it finds the file damaged.
     public func place(region: String, featureID: Int64) throws(QueryError) -> Place? {
         guard let file = files.first(where: { $0.region == region }) else { return nil }
-        let statement = try file.connection.prepare("\(Self.select) WHERE p.id = ?1")
+        let statement = try file.connection.prepare("\(Self.select(from: file)) WHERE p.id = ?1")
         defer { statement.reset() }
         try statement.bind(featureID, at: 1)
         return try statement.step() ? Self.place(statement, region: file.region) : nil
@@ -234,15 +234,18 @@ public actor Places {
 
     // MARK: SQL
 
-    private static let select = """
-        SELECT p.id, p.osm_type, p.osm_id, p.kind, p.name, p.name_it, p.name_de, p.name_fur, p.name_sl, p.ele, \
-        p.wikidata, p.lon, p.lat, p.rank_score FROM places p
+    /// The columns of a place, in one order for every file; a file built before `name_fr` gives NULL for it.
+    private static func select(from file: LayerFile) -> String {
         """
+        SELECT p.id, p.osm_type, p.osm_id, p.kind, p.name, p.name_it, p.name_de, p.name_fur, p.name_sl, p.ele, \
+        p.wikidata, p.lon, p.lat, p.rank_score, \(file.hasFrenchNames ? "p.name_fr" : "NULL") FROM places p
+        """
+    }
 
     /// The R*Tree box query: parameters 1...4 are the box (``QueryArea/rtreeCondition``), 5 is the limit of an
     /// `ordered` query (unused in the other), and the kinds are 6 onward.
-    private static func sql(kinds: Set<PlaceKind>?, ordered: Bool) -> String {
-        var sql = "\(select) JOIN places_rtree r ON r.id = p.id WHERE \(QueryArea.rtreeCondition)"
+    private static func sql(for file: LayerFile, kinds: Set<PlaceKind>?, ordered: Bool) -> String {
+        var sql = "\(select(from: file)) JOIN places_rtree r ON r.id = p.id WHERE \(QueryArea.rtreeCondition)"
         if let kinds {
             sql += " AND p.kind IN (\((6..<6 + kinds.count).map { "?\($0)" }.joined(separator: ", ")))"
         }
@@ -251,8 +254,8 @@ public actor Places {
     }
 
     /// The full-text query: parameter 1 is the `MATCH` expression, 2 the limit, and the kinds are 3 onward.
-    private static func searchSQL(kinds: Set<PlaceKind>?) -> String {
-        var sql = "\(select) JOIN places_fts ON places_fts.rowid = p.id WHERE places_fts MATCH ?1"
+    private static func searchSQL(for file: LayerFile, kinds: Set<PlaceKind>?) -> String {
+        var sql = "\(select(from: file)) JOIN places_fts ON places_fts.rowid = p.id WHERE places_fts MATCH ?1"
         if let kinds {
             sql += " AND p.kind IN (\((3..<3 + kinds.count).map { "?\($0)" }.joined(separator: ", ")))"
         }
@@ -268,10 +271,10 @@ public actor Places {
         }
     }
 
-    /// The place in the current row of a statement that selected ``select``'s columns.
+    /// The place in the current row of a statement that selected the columns of ``select(from:)``.
     private static func place(_ statement: Statement, region: String) -> Place {
         var names: [String: String] = [:]
-        for (key, column) in [("it", 5), ("de", 6), ("fur", 7), ("sl", 8)] as [(String, Int32)] {
+        for (key, column) in [("it", 5), ("de", 6), ("fur", 7), ("sl", 8), ("fr", 14)] as [(String, Int32)] {
             if let value = statement.text(at: column) { names[key] = value }
         }
         return Place(

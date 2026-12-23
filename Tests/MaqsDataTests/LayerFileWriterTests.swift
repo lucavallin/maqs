@@ -25,12 +25,16 @@ import Testing
     func schemaMatchesFixture(layer: Layer) throws {
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "synthetic.sqlite")
+        let released = try Fixtures.url("test/test-\(layer.rawValue).v1.sqlite")
         switch layer {
         case .trails: try LayerFileWriter.trails([], to: url)
-        case .places: try LayerFileWriter.places([], to: url)
+        case .places:
+            // The fixture has `name_fr` only once it is built again, and is a valid file either way.
+            let hasFrenchNames = try LayerFile.open(released, as: .places).hasFrenchNames
+            try LayerFileWriter.places([], frenchNames: hasFrenchNames, to: url)
         case .curvature: try LayerFileWriter.curvature(segments: [], to: url)
         }
-        let fixture = try schema(of: Fixtures.url("test/test-\(layer.rawValue).v1.sqlite"), as: layer)
+        let fixture = try schema(of: released, as: layer)
         #expect(!fixture.isEmpty)
         #expect(try schema(of: url, as: layer) == fixture)
     }

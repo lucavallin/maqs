@@ -42,10 +42,10 @@ CREATE VIRTUAL TABLE trails_rtree USING rtree(id, min_lon, max_lon, min_lat, max
     + """
 CREATE TABLE places (
   id INTEGER PRIMARY KEY, osm_type TEXT NOT NULL, osm_id INTEGER NOT NULL, kind TEXT NOT NULL,
-  name TEXT, name_it TEXT, name_de TEXT, name_fur TEXT, name_sl TEXT,
+  name TEXT, name_it TEXT, name_de TEXT, name_fur TEXT, name_sl TEXT, name_fr TEXT,
   ele REAL, wikidata TEXT, lon REAL NOT NULL, lat REAL NOT NULL, rank_score REAL NOT NULL
 );
-CREATE VIRTUAL TABLE places_fts USING fts5(name, name_it, name_de, name_fur, name_sl,
+CREATE VIRTUAL TABLE places_fts USING fts5(name, name_it, name_de, name_fur, name_sl, name_fr,
   content='places', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE places_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 """,

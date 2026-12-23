@@ -7,8 +7,8 @@ import Foundation
 /// repository.
 ///
 /// The options make broken variants: another `schemaVersion` or `layer`, a `metadataRows` count other than 1, a table
-/// or `table.column` left out with `dropping`, and for curvature no `junctions` table (`nil`) or no `segments.junction`
-/// column, as in files built before them.
+/// or `table.column` left out with `dropping`, for places no `name_fr` column, and for curvature no `junctions` table
+/// (`nil`) or no `segments.junction` column, as in files built before them.
 enum LayerFileWriter {
     /// A write that SQLite refused, or an option that names nothing in the schema.
     struct Failure: Error, CustomStringConvertible {
@@ -48,10 +48,10 @@ enum LayerFileWriter {
 
         CREATE TABLE places (
           id INTEGER PRIMARY KEY, osm_type TEXT NOT NULL, osm_id INTEGER NOT NULL, kind TEXT NOT NULL,
-          name TEXT, name_it TEXT, name_de TEXT, name_fur TEXT, name_sl TEXT,
+          name TEXT, name_it TEXT, name_de TEXT, name_fur TEXT, name_sl TEXT, name_fr TEXT,
           ele REAL, wikidata TEXT, lon REAL NOT NULL, lat REAL NOT NULL, rank_score REAL NOT NULL
         );
-        CREATE VIRTUAL TABLE places_fts USING fts5(name, name_it, name_de, name_fur, name_sl,
+        CREATE VIRTUAL TABLE places_fts USING fts5(name, name_it, name_de, name_fur, name_sl, name_fr,
           content='places', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
         CREATE VIRTUAL TABLE places_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
         """
@@ -88,6 +88,10 @@ enum LayerFileWriter {
     /// The last column of `segments`, cut from the DDL for a file built before it.
     private static let junctionColumnDDL = ",\n  junction TEXT\n"
 
+    /// The `name_fr` column in the DDL of `places`, and in that of its full-text index, each cut for a file built
+    /// before it.
+    private static let frenchNamesDDL = [" name_fr TEXT,", " name_fr,"]
+
     // MARK: Layers
 
     /// Writes a trails file of `rows`.
@@ -122,22 +126,34 @@ enum LayerFileWriter {
         }
     }
 
-    /// Writes a places file of `rows`.
+    /// Writes a places file of `rows`. `frenchNames` false leaves out `name_fr`, in the table and in the full-text
+    /// index, as in files built before it.
     static func places(
-        _ rows: [PlaceRow], to url: URL, schemaVersion: Int = 1, layer: String? = nil, metadataRows: Int = 1,
-        region: String = "synthetic", dropping: String? = nil
+        _ rows: [PlaceRow], frenchNames: Bool = true, to url: URL, schemaVersion: Int = 1, layer: String? = nil,
+        metadataRows: Int = 1, region: String = "synthetic", dropping: String? = nil
     ) throws {
+        var ddl = placesDDL
+        if !frenchNames {
+            for column in frenchNamesDDL {
+                guard ddl.contains(column) else { throw Failure(description: "no\(column) in the places DDL") }
+                ddl = ddl.replacingOccurrences(of: column, with: "")
+            }
+        }
         let metadata = Metadata(schemaVersion: schemaVersion, layer: layer ?? "places", rows: metadataRows, region: region)
-        try write(to: url, ddl: placesDDL, metadata: metadata, ftsTables: ["places_fts"], dropping: dropping) { database in
+        try write(to: url, ddl: ddl, metadata: metadata, ftsTables: ["places_fts"], dropping: dropping) { database in
             for row in rows {
-                try database.insert(into: "places", [
+                var values: [(String, Value)] = [
                     ("id", .integer(row.id)), ("osm_type", .text(row.osmType)), ("osm_id", .integer(row.osmID)),
                     ("kind", .text(row.kind)), ("name", .text(row.name)), ("name_it", .text(row.nameIT)),
                     ("name_de", .text(row.nameDE)), ("name_fur", .text(row.nameFUR)), ("name_sl", .text(row.nameSL)),
                     ("ele", .real(row.ele)), ("wikidata", .text(row.wikidata)),
                     ("lon", .real(row.coordinate.longitude)), ("lat", .real(row.coordinate.latitude)),
                     ("rank_score", .real(row.rankScore)),
-                ])
+                ]
+                if frenchNames {
+                    values.append(("name_fr", .text(row.nameFR)))
+                }
+                try database.insert(into: "places", values)
                 if let point = RowBox(around: [row.coordinate]) {
                     try database.insertBox(into: "places_rtree", id: row.id, point)
                 }

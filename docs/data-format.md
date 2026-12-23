@@ -151,10 +151,10 @@ One row per trail record from the region's trail sources (`trails.sources` in `c
 ```sql
 CREATE TABLE places (
   id INTEGER PRIMARY KEY, osm_type TEXT NOT NULL, osm_id INTEGER NOT NULL, kind TEXT NOT NULL,
-  name TEXT, name_it TEXT, name_de TEXT, name_fur TEXT, name_sl TEXT,
+  name TEXT, name_it TEXT, name_de TEXT, name_fur TEXT, name_sl TEXT, name_fr TEXT,
   ele REAL, wikidata TEXT, lon REAL NOT NULL, lat REAL NOT NULL, rank_score REAL NOT NULL
 );
-CREATE VIRTUAL TABLE places_fts USING fts5(name, name_it, name_de, name_fur, name_sl,
+CREATE VIRTUAL TABLE places_fts USING fts5(name, name_it, name_de, name_fur, name_sl, name_fr,
   content='places', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE places_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 ```
@@ -169,7 +169,7 @@ One row per OSM node of a kind below, by ascending node id; `osm_type` is always
 | `amenity=shelter` | `shelter` |
 | `place=city`, `place=town`, `place=village`, `place=hamlet`, `place=isolated_dwelling`, with a `name` tag | `city`, `town`, `village`, `hamlet`, `isolated_dwelling` (towns and cities since ADR 0019) |
 
-A city, town, village, hamlet or isolated dwelling without a `name` tag is skipped (a `name:*` tag alone does not count); every other kind is kept with or without a name. A node without a location is skipped. `name`, `name_it`, `name_de`, `name_fur` and `name_sl` are the `name`, `name:it`, `name:de`, `name:fur` and `name:sl` tags; `wikidata` is the tag as written; `lon` and `lat` are the node's position.
+A city, town, village, hamlet or isolated dwelling without a `name` tag is skipped (a `name:*` tag alone does not count); every other kind is kept with or without a name. A node without a location is skipped. `name`, `name_it`, `name_de`, `name_fur`, `name_sl` and `name_fr` are the `name`, `name:it`, `name:de`, `name:fur`, `name:sl` and `name:fr` tags; `wikidata` is the tag as written; `lon` and `lat` are the node's position.
 
 **`ele`** is the `ele` tag in metres: an optional minus sign, digits, an optional decimal part, an optional unit `m`, `meters` or `metres` (any case), spaces around allowed. A comma followed by exactly three digits groups thousands (`1,763` is 1763); any other comma is a decimal comma (`1,5` is 1.5); a dot is always decimal. Anything else, such as `ca. 1700` or `5000 ft`, is null with an `ele` anomaly.
 
@@ -180,6 +180,8 @@ rank_score = 1000 × [wikidata present] + ele
 ```
 
 with `ele` taken as 0 when null and "wikidata present" meaning a non-empty `wikidata` tag. A 1,763 m peak with a `wikidata` tag scores 2763, the same peak without one 1763, an unnamed shelter with neither 0. A place tagged below sea level (`ele` < 0) can score below 0. Adding an input to the formula means changing this section and its ADR together ([ADR 0011](decisions.md)).
+
+**Since which release.** `name_fr`, in the table and in `places_fts`, is additive, so `layer_schema_version` stays 1. Files built after this change carry it; the first release that does is the first monthly build after it. Earlier files have neither column and remain valid v1 files: readers treat `name_fr` as optional, and without it a place has no French name.
 
 ### Curvature (`layer_schema_version` 1)
 

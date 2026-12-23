@@ -87,6 +87,7 @@ class PlaceRecord:
     name_de: str | None
     name_fur: str | None
     name_sl: str | None
+    name_fr: str | None
     ele: float | None
     wikidata: str | None
     lon: float
@@ -124,6 +125,7 @@ def _record(node: osmium.osm.Node) -> PlaceRecord | None:
         tags.get("name:de"),
         tags.get("name:fur"),
         tags.get("name:sl"),
+        tags.get("name:fr"),
         ele,
         wikidata,
         node.location.lon,
@@ -190,6 +192,7 @@ class PlacesStep(Step):
                     r.name_de,
                     r.name_fur,
                     r.name_sl,
+                    r.name_fr,
                     r.ele,
                     r.wikidata,
                     r.lon,

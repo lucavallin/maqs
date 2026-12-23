@@ -101,6 +101,7 @@ def write_places(tmp_path):
                     "name:de": "Visentin",
                     "name:fur": "Cuel Visentin",
                     "name:sl": "Visentin (sl)",
+                    "name:fr": "Mont Visentin",
                     "ele": "1763",
                     "wikidata": "Q123",
                 },
@@ -181,9 +182,19 @@ def test_build_writes_sqlite_and_overlay(ctx, tmp_path, monkeypatch):
     ).fetchall()
     assert match == [(1,)]
     names = conn.execute(
-        "SELECT osm_type, name_it, name_de, name_fur, name_sl FROM places WHERE osm_id = 1"
+        "SELECT osm_type, name_it, name_de, name_fur, name_sl, name_fr FROM places WHERE osm_id = 1"
     ).fetchone()
-    assert names == ("node", "Col Visentin", "Visentin", "Cuel Visentin", "Visentin (sl)")
+    assert names == (
+        "node",
+        "Col Visentin",
+        "Visentin",
+        "Cuel Visentin",
+        "Visentin (sl)",
+        "Mont Visentin",
+    )
+    # "mont" is a word of the French name alone
+    french = conn.execute("SELECT rowid FROM places_fts WHERE places_fts MATCH 'mont'").fetchall()
+    assert french == [(1,)]
     inside = conn.execute(
         "SELECT id FROM places_rtree "
         "WHERE min_lon <= 12.25 AND max_lon >= 12.25 AND min_lat <= 46.10 AND max_lat >= 46.10"

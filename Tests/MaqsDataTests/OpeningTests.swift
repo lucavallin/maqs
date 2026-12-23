@@ -248,6 +248,17 @@ extension Layer {
         #expect(try count(layer.mainTable, in: file) == Self.writtenRows(layer))
     }
 
+    @Test("a places file without French names opens", arguments: [false, true])
+    func optionalFrenchNames(frenchNames: Bool) throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "older-places.v1.sqlite")
+        try LayerFileWriter.places(
+            [PlaceRow(id: 1, name: "Col", coordinate: Self.point(12.25, 46.1))], frenchNames: frenchNames, to: url)
+        let file = try LayerFile.open(url, as: .places)
+        #expect(file.hasFrenchNames == frenchNames)
+        #expect(try count("places", in: file) == 1)
+    }
+
     @Test("a curvature file without junctions or the junction column opens", arguments: [
         (false, false), (false, true), (true, false), (true, true),
     ])

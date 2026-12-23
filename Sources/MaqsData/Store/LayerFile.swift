@@ -6,8 +6,8 @@ enum Layer: String, Sendable {
     case trails, places, curvature
 
     /// Every table this module reads, in check order, with the columns it selects by name. A virtual table lists no
-    /// columns: it only has to exist. The curvature `junctions` table and `segments.junction` column are optional
-    /// (files built before them are valid v1 files) and checked apart.
+    /// columns: it only has to exist. The curvature `junctions` table and `segments.junction` column and the
+    /// `places.name_fr` column are optional (files built before them are valid v1 files) and checked apart.
     var requiredTables: [(table: String, columns: [String])] {
         switch self {
         case .trails:
@@ -60,6 +60,8 @@ struct LayerFile {
     let hasJunctions: Bool
     /// Curvature only: the `segments.junction` column exists.
     let hasJunctionColumn: Bool
+    /// Places only: the `places.name_fr` column exists.
+    let hasFrenchNames: Bool
 
     /// Opens `url` and checks, in order: the file defines no view, the `metadata` table exists, it has exactly one
     /// row, its `layer` is `layer`, its `schema_version` is 1, and every table and column this module reads exists.
@@ -115,8 +117,12 @@ struct LayerFile {
             }
             hasJunctionColumn = try connection.columns(of: "segments").contains("junction")
         }
+        var hasFrenchNames = false
+        if layer == .places {
+            hasFrenchNames = try connection.columns(of: "places").contains("name_fr")
+        }
         return LayerFile(connection: connection, fileName: file, region: region, hasJunctions: hasJunctions,
-                         hasJunctionColumn: hasJunctionColumn)
+                         hasJunctionColumn: hasJunctionColumn, hasFrenchNames: hasFrenchNames)
     }
 
     /// Opens every file or none. Each rejection is logged with the file name and the error case before it is thrown;

@@ -55,9 +55,30 @@ import Testing
         let places = try reader([
             PlaceRow(id: 1, name: "Tre Cime di Lavaredo", nameDE: "Drei Zinnen", coordinate: Self.point),
             PlaceRow(id: 2, name: "Triglav", nameIT: "Tricorno", coordinate: Self.point),
+            PlaceRow(id: 3, name: "Monte Bianco", nameFR: "Mont Blanc", coordinate: Self.point),
         ], in: directory)
         #expect(try await places.search("drei zin").map(\.featureID) == [1])
         #expect(try await places.search("tricorno").map(\.featureID) == [2])
+        #expect(try await places.search("mont blanc").map(\.featureID) == [3])
+    }
+
+    @Test("a file without French names is searched beside one that has them")
+    func filesWithAndWithoutFrenchNames() async throws {
+        let directory = try TemporaryDirectory()
+        let older = directory.url.appending(path: "older.sqlite")
+        let newer = directory.url.appending(path: "newer.sqlite")
+        try LayerFileWriter.places([
+            PlaceRow(id: 1, name: "Monte Bianco", nameDE: "Weißer Berg", nameFR: "Mont Blanc", coordinate: Self.point),
+        ], frenchNames: false, to: older, region: "older")
+        try LayerFileWriter.places([
+            PlaceRow(id: 2, name: "Bianco", nameFR: "Aiguille Blanche", coordinate: Self.point),
+        ], to: newer, region: "newer")
+        let places = try Places(files: [older, newer])
+        let found = try await places.search("bianco")
+        #expect(found.map(\.featureID) == [1, 2])
+        #expect(found.map(\.localizedNames) == [["de": "Weißer Berg"], ["fr": "Aiguille Blanche"]])
+        #expect(try await places.search("weiss").map(\.featureID) == [1])
+        #expect(try await places.search("blanc").map(\.featureID) == [2])
     }
 
     @Test("ss finds ß and ß finds ss, as German writes either and the index keeps ß")

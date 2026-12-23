@@ -110,6 +110,7 @@ struct PlaceRow {
     var nameDE: String?
     var nameFUR: String?
     var nameSL: String?
+    var nameFR: String?
     var ele: Double?
     var wikidata: String?
     var coordinate: CLLocationCoordinate2D
@@ -119,7 +120,8 @@ struct PlaceRow {
     init(
         id: Int64, osmType: String = "node", osmID: Int64? = nil, kind: String = "peak",
         name: String? = nil, nameIT: String? = nil, nameDE: String? = nil, nameFUR: String? = nil, nameSL: String? = nil,
-        ele: Double? = nil, wikidata: String? = nil, coordinate: CLLocationCoordinate2D, rankScore: Double = 0
+        nameFR: String? = nil, ele: Double? = nil, wikidata: String? = nil, coordinate: CLLocationCoordinate2D,
+        rankScore: Double = 0
     ) {
         self.id = id
         self.osmType = osmType
@@ -130,6 +132,7 @@ struct PlaceRow {
         self.nameDE = nameDE
         self.nameFUR = nameFUR
         self.nameSL = nameSL
+        self.nameFR = nameFR
         self.ele = ele
         self.wikidata = wikidata
         self.coordinate = coordinate

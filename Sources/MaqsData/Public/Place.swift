@@ -12,8 +12,8 @@ public struct Place: Sendable, Equatable, Identifiable {
     public let kind: PlaceKind
     /// The `name` tag.
     public let name: String?
-    /// The `name:it`, `name:de`, `name:fur` and `name:sl` tags, keyed `it`, `de`, `fur` and `sl`; only tags the
-    /// place has.
+    /// The `name:it`, `name:de`, `name:fur`, `name:sl` and `name:fr` tags, keyed `it`, `de`, `fur`, `sl` and `fr`;
+    /// only tags the place has. Files published before the French names were added have no `fr`.
     public let localizedNames: [String: String]
     /// The elevation in metres from the `ele` tag, when it has one.
     public let elevation: Double?

@@ -109,13 +109,13 @@ import Testing
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "places.sqlite")
         try LayerFileWriter.places([
-            PlaceRow(id: 1, kind: "pass", name: "Passo", nameIT: "Passo", nameDE: "Joch", nameSL: "Prelaz", ele: 2_000,
-                     wikidata: "Q1", coordinate: Self.point(12, 46), rankScore: 3),
+            PlaceRow(id: 1, kind: "pass", name: "Passo", nameIT: "Passo", nameDE: "Joch", nameSL: "Prelaz",
+                     nameFR: "Col", ele: 2_000, wikidata: "Q1", coordinate: Self.point(12, 46), rankScore: 3),
             PlaceRow(id: 2, kind: "hamlet", coordinate: Self.point(12.001, 46.001)),
         ], to: url)
         let places = try Places(files: [url])
         let pass = try #require(try await places.place(region: "synthetic", featureID: 1))
-        #expect(pass.localizedNames == ["it": "Passo", "de": "Joch", "sl": "Prelaz"])
+        #expect(pass.localizedNames == ["it": "Passo", "de": "Joch", "sl": "Prelaz", "fr": "Col"])
         #expect(pass.wikidata == "Q1")
         #expect(pass.kind == .pass)
         let bare = try #require(try await places.place(region: "synthetic", featureID: 2))
@@ -123,6 +123,30 @@ import Testing
         #expect(bare.name == nil)
         #expect(bare.elevation == nil)
         #expect(bare.wikidata == nil)
+    }
+
+    @Test("a place from a file without French names has its other names, whichever query finds it")
+    func noFrenchNames() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "older.sqlite")
+        let point = Self.point(12, 46)
+        try LayerFileWriter.places([
+            PlaceRow(id: 1, name: "Passo", nameSL: "Prelaz", nameFR: "Col", ele: 2_000, wikidata: "Q1", coordinate: point,
+                     rankScore: 3),
+        ], frenchNames: false, to: url)
+        let places = try Places(files: [url])
+        let area = try QueryArea(minLongitude: 11.9, minLatitude: 45.9, maxLongitude: 12.1, maxLatitude: 46.1)
+        let cone = try BearingCone(origin: Self.point(12, 45.99), bearing: 0, maxDistance: 5_000)
+        let place = try #require(try await places.place(PlaceID(osmType: "node", osmID: 1)))
+        #expect(place.localizedNames == ["sl": "Prelaz"])
+        #expect(place.elevation == 2_000)
+        #expect(place.wikidata == "Q1")
+        #expect(place.coordinate.longitude == 12)
+        #expect(place.coordinate.latitude == 46)
+        #expect(place.rankScore == 3)
+        #expect(try await places.place(region: "synthetic", featureID: 1) == place)
+        #expect(try await places.places(in: area) == [place])
+        #expect(try await places.places(in: cone).map(\.place) == [place])
     }
 
     @Test("a place in two files comes back once, from the first, in an area and by id")
