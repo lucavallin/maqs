@@ -1,5 +1,6 @@
 import dataclasses
 import gzip
+import struct
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from maqs.pmtiles_header import (
     inflate_gzip,
     read_header,
     read_metadata,
+    write_bounds,
 )
 from tests.helpers import write_pmtiles
 
@@ -38,6 +40,43 @@ def test_reads_webp_uncompressed(tmp_path):
     p = write_pmtiles(tmp_path / "t.pmtiles", tile_type=4, max_zoom=12, tile_compression=1)
     h = read_header(p)
     assert h.tile_type == "webp" and h.tile_compression == "none"
+
+
+def test_write_bounds_changes_the_bounds_and_the_centre_and_no_other_byte(tmp_path):
+    # What versatiles 5.16.0 wrote for a cut with --bbox-border 1.
+    wide = (-0.0109863, -0.0109863, 90.0109863, 66.5176385)
+    p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=14, metadata={"a": 1}, bbox=wide)
+    before = p.read_bytes()
+    write_bounds(p, (5.9559, 45.8179, 10.4922, 47.8085))
+    after = p.read_bytes()
+    assert struct.unpack_from("<iiii", after, 102) == (59559000, 458179000, 104922000, 478085000)
+    assert struct.unpack_from("<ii", after, 119) == (82240500, 468132000)
+    # 118 is the centre's zoom.
+    assert len(after) == len(before)
+    changed = {i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b}
+    assert changed <= {*range(102, 118), *range(119, 127)}
+    assert read_header(p).bbox == (5.9559, 45.8179, 10.4922, 47.8085)
+
+
+def test_write_bounds_rounds_to_the_header_s_unit(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles")
+    # 5.0017 * 1e7 is 50016999.99999999 in floating point, so truncating would lose a unit.
+    write_bounds(p, (-5.0017, -1.0, 5.0017, 1.0))
+    assert struct.unpack_from("<iiii", p.read_bytes(), 102) == (
+        -50017000,
+        -10000000,
+        50017000,
+        10000000,
+    )
+
+
+def test_write_bounds_refuses_a_file_that_is_no_archive(tmp_path):
+    p = tmp_path / "x.pmtiles"
+    p.write_bytes(b"NOTPMTILES" + b"\x00" * 200)
+    before = p.read_bytes()
+    with pytest.raises(PMTilesError, match="not a PMTiles v3 archive"):
+        write_bounds(p, (0.0, 0.0, 1.0, 1.0))
+    assert p.read_bytes() == before
 
 
 def test_rejects_bad_magic(tmp_path):

@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from maqs.cache import file_hexdigest
-from maqs.config import RowRange
-from maqs.pmtiles_header import Header, PMTilesError, read_header, read_metadata
+from maqs.config import Bbox, RowRange
+from maqs.pmtiles_header import E7, Header, PMTilesError, read_header, read_metadata
 from maqs.pmtiles_reader import PMTilesArchive, tile_id_to_zxy
 from maqs.sqlite_out import SCHEMA_VERSION, open_readonly, table_names
 
@@ -39,7 +39,8 @@ class Expectation:
 
     Every archive must also be clustered, address at least one tile and use gzip or no compression.
     A `terrarium` archive must also have metadata MaqsTerrain opens, and tiles of the size it
-    declares.
+    declares. With a `bbox`, the header's bounds must be that box: MaqsUI answers every tile inside
+    an installed archive's bounds from the archive, and one too wide blanks other regions.
     """
 
     min_zoom: int
@@ -49,6 +50,7 @@ class Expectation:
     # The archive the output was cut from, copied into the report as provenance.
     source: str | None = None
     terrarium: bool = False
+    bbox: Bbox | None = None
 
 
 @dataclass(frozen=True)
@@ -162,7 +164,14 @@ def _header_failures(header: Header, expect: Expectation) -> list[str]:
         failures.append("zero tiles")
     if not header.clustered:
         failures.append("not clustered")
+    if expect.bbox is not None and not _same_box(header.bbox, expect.bbox):
+        failures.append(f"header bounds {header.bbox}, expected the box {expect.bbox}")
     return failures
+
+
+def _same_box(a: Bbox, b: Bbox) -> bool:
+    """Equal in the header's unit of 1e-7 degrees, one unit of rounding allowed on each side."""
+    return all(abs(round(x * E7) - round(y * E7)) <= 1 for x, y in zip(a, b, strict=True))
 
 
 def _terrarium_failures(metadata: dict) -> list[str]:
@@ -353,11 +362,12 @@ def validate_output(path: Path, expect: Expectation | SqliteExpectation) -> Outp
     """Check one output against its expectation; returns its report entry or raises ValidationError.
 
     A PMTiles file needs a size under the cap, a readable header and metadata, the expected zooms
-    and tile type, gzip or no compression, clustered tiles and at least one tile, and for terrain
-    metadata MaqsTerrain opens and tiles of the size it declares. A SQLite file needs a size under
-    the cap, a passing `integrity_check`, the expected tables, one metadata row with this layer,
-    region and schema version, and row counts in range; a table left empty, where its range allows
-    that, only logs a warning.
+    and tile type, gzip or no compression, clustered tiles and at least one tile, the box as its
+    header bounds where the expectation has one, and for terrain metadata MaqsTerrain opens and
+    tiles of the size it declares. A SQLite file needs a size under the cap, a passing
+    `integrity_check`, the expected tables, one metadata row with this layer, region and schema
+    version, and row counts in range; a table left empty, where its range allows that, only logs a
+    warning.
     """
     if isinstance(expect, SqliteExpectation):
         return _validate_sqlite(path, expect)

@@ -13,7 +13,8 @@ from maqs import reuse, tools
 from maqs.config import BasePack, Bbox, Region
 from maqs.context import BuildContext
 from maqs.layers import LAYER_SCHEMA_VERSION, output_name
-from maqs.steps.base import Step, StepOutcome
+from maqs.pmtiles_header import PMTilesError, write_bounds
+from maqs.steps.base import Step, StepError, StepOutcome
 from maqs.validate import BASE_PACK_CAP, SIZE_CAP, Expectation
 
 OSM_SOURCE = "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
@@ -40,7 +41,11 @@ class _VersatilesStep(Step):
     The subclasses are data: the container, the zooms and tile types the output must have, whether
     the zooms are capped (`--max-zoom`, for a container that goes deeper than the layer), whether
     the tiles are recompressed to gzip and whether the metadata must be terrarium's. A base pack
-    replaces the box and the file name.
+    replaces the box, the border and the file name.
+
+    The box goes into the archive's header after the cut (ADR 0009, amendment): with a border,
+    versatiles writes bounds of 0-90 E and 0-66.5 N there, and MaqsUI reads them as the area the
+    file covers.
     """
 
     name: str
@@ -56,9 +61,11 @@ class _VersatilesStep(Step):
     def _file_label(self, ctx: BuildContext) -> str:
         return ctx.label
 
-    def _extent(self, ctx: BuildContext) -> list[str]:
-        region = ctx.require_region()
-        return ["--bbox", format_bbox(region.bbox), *_border_args(region)]
+    def _box(self, ctx: BuildContext) -> Bbox:
+        return ctx.require_region().bbox
+
+    def _border(self, ctx: BuildContext) -> list[str]:
+        return _border_args(ctx.require_region())
 
     def outputs(self, ctx: BuildContext) -> list[Path]:
         return [ctx.out_dir / output_name(self._file_label(ctx), self.layer, "pmtiles")]
@@ -68,17 +75,20 @@ class _VersatilesStep(Step):
         without the other; the source and the output path follow them."""
         return [
             "convert",
-            *self._extent(ctx),
+            "--bbox",
+            format_bbox(self._box(ctx)),
+            *self._border(ctx),
             *(["--max-zoom", str(self.max_zoom)] if self.cap_zoom else []),
             *(["--compress", "gzip"] if self.recompress else []),
         ]
 
-    def argv(self, ctx: BuildContext) -> list[str]:
+    def argv(self, ctx: BuildContext, out: Path | None = None) -> list[str]:
+        """The command that cuts into `out`, or into the step's output when none is given."""
         return [
             str(tools.find_tool("versatiles")),
             *self._arguments(ctx),
             self.source,
-            str(self.outputs(ctx)[0]),
+            str(out or self.outputs(ctx)[0]),
         ]
 
     def build_key(self, ctx: BuildContext) -> str | None:
@@ -91,7 +101,12 @@ class _VersatilesStep(Step):
             source=self.source,
             version=version,
             # The pin is the version that runs: `maqs build` refuses any other.
-            settings=[*self._arguments(ctx), f"versatiles {tools.PINS['versatiles']}"],
+            # The last one is what `build` does to the file and the arguments do not show.
+            settings=[
+                *self._arguments(ctx),
+                f"versatiles {tools.PINS['versatiles']}",
+                "header bounds: the box",
+            ],
         )
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
@@ -102,12 +117,24 @@ class _VersatilesStep(Step):
             self.size_cap,
             source=self.source,
             terrarium=self.terrarium,
+            bbox=self._box(ctx),
         )
 
     def build(self, ctx: BuildContext) -> StepOutcome:
-        argv = self.argv(ctx)
-        tools.run(argv)
-        return StepOutcome(argv)
+        """Cut into a part file, write the box into its header and move it into place, so a build
+        that stops halfway leaves no output with the wrong bounds."""
+        out = self.outputs(ctx)[0]
+        # versatiles takes the format from the ending.
+        part = out.with_name(f"{out.stem}.part{out.suffix}")
+        try:
+            tools.run(self.argv(ctx, part))
+            write_bounds(part, self._box(ctx))
+            part.replace(out)
+        except PMTilesError as exc:
+            raise StepError(f"versatiles wrote no readable archive: {exc}") from exc
+        finally:
+            part.unlink(missing_ok=True)
+        return StepOutcome(self.argv(ctx))
 
 
 class BasemapStep(_VersatilesStep):
@@ -157,8 +184,11 @@ class BasePackStep(_VersatilesStep):
     def _file_label(self, ctx: BuildContext) -> str:
         return self.name
 
-    def _extent(self, ctx: BuildContext) -> list[str]:
-        return ["--bbox", format_bbox(ctx.config.base_pack_bbox(self.pack))]
+    def _box(self, ctx: BuildContext) -> Bbox:
+        return ctx.config.base_pack_bbox(self.pack)
+
+    def _border(self, ctx: BuildContext) -> list[str]:
+        return []
 
 
 TILE_STEPS: dict[str, type[_VersatilesStep]] = {

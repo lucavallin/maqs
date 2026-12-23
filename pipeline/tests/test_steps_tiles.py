@@ -7,6 +7,7 @@ from maqs import reuse, tools
 from maqs.config import load_config
 from maqs.context import BuildContext
 from maqs.places.step import PlacesStep
+from maqs.pmtiles_header import read_header
 from maqs.steps import tiles
 from maqs.steps.base import run_step
 from maqs.steps.terrain_hd import TerrainHDStep
@@ -15,6 +16,7 @@ from tests.helpers import write_pmtiles
 from tests.step_fixtures import serve
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
+WIDE = (-0.0109863, -0.0109863, 90.0109863, 66.5176385)
 
 
 @pytest.fixture
@@ -175,28 +177,82 @@ def test_base_pack_argv_outputs_and_cap(cfg, tmp_path, versatiles_bin):
     assert e.tile_types == frozenset({"mvt"}) and e.source == tiles.OSM_SOURCE
 
 
-def test_build_runs_the_argv(veneto, versatiles_bin, monkeypatch):
-    ran = []
-    monkeypatch.setattr(tools, "run", lambda argv, **kw: ran.append([str(a) for a in argv]))
-    step = BasemapStep()
-    assert step.build(veneto).command == step.argv(veneto)
-    assert ran == [step.argv(veneto)]
-
-
 TILE_LAYER_STEPS = [BasemapStep, LandcoverStep, TerrainStep]
+
+
+def test_build_cuts_into_a_part_file_and_moves_it_into_place(veneto, cuts):
+    step = BasemapStep()
+    out = step.outputs(veneto)[0]
+    out.parent.mkdir(parents=True)
+    assert step.build(veneto).command == step.argv(veneto)
+    # versatiles takes the format from the ending, so the part file keeps it.
+    part = out.with_name("veneto-basemap.v1.part.pmtiles")
+    assert cuts == [[*step.argv(veneto)[:-1], str(part)]]
+    assert list(out.parent.iterdir()) == [out]
+
+
+@pytest.mark.parametrize("step", TILE_LAYER_STEPS)
+def test_a_cut_has_the_region_s_box_whatever_versatiles_wrote(veneto, cuts, step):
+    out = step().outputs(veneto)[0]
+    out.parent.mkdir(parents=True)
+    step().build(veneto)
+    assert read_header(out).bbox == veneto.region.bbox
+    assert step().expectation(veneto, out).bbox == veneto.region.bbox
+
+
+def test_a_base_pack_has_the_box_of_its_regions(cfg, tmp_path, cuts):
+    ctx = BuildContext(config=cfg, dist=tmp_path, cache=tmp_path, force=False)
+    step = BasePackStep(cfg.base_packs[0])
+    out = step.outputs(ctx)[0]
+    out.parent.mkdir(parents=True)
+    step.build(ctx)
+    box = (10.3818, 44.7923, 13.9187, 47.0921)
+    assert read_header(out).bbox == step.expectation(ctx, out).bbox == box
+
+
+def test_a_cut_stopped_before_its_box_is_written_leaves_no_output(veneto, cuts, monkeypatch):
+    def interrupted(path, bbox):
+        raise KeyboardInterrupt
+
+    serve(monkeypatch)
+    monkeypatch.setattr(tiles, "write_bounds", interrupted)
+    out = BasemapStep().outputs(veneto)[0]
+    with pytest.raises(KeyboardInterrupt):
+        run_step(BasemapStep(), veneto)
+    assert list(out.parent.iterdir()) == []
+
+
+def test_a_cut_that_is_no_archive_fails_the_step(veneto, versatiles_bin, monkeypatch):
+    serve(monkeypatch)
+    monkeypatch.setattr(tools, "run", lambda argv, **kw: Path(argv[-1]).write_bytes(b"x"))
+    result = run_step(BasemapStep(), veneto)
+    assert result.status == "failed" and "truncated header" in result.error
+    assert list(veneto.out_dir.iterdir()) == []
+
+
+def test_a_present_file_with_other_bounds_fails(fixture_region):
+    """A file cut before the box was written is not skipped over as finished."""
+    out = BasemapStep().outputs(fixture_region)[0]
+    out.parent.mkdir(parents=True)
+    write_pmtiles(out, max_zoom=14, bbox=WIDE)
+    result = run_step(BasemapStep(), fixture_region)
+    assert result.status == "failed" and "header bounds" in result.error
+    assert "--force" in result.error
 
 
 @pytest.mark.parametrize("step", TILE_LAYER_STEPS)
 def test_the_key_is_made_from_the_arguments_of_the_build(veneto, versatiles_bin, monkeypatch, step):
-    """Everything versatiles is told but the output path, and its version; not where this machine
-    keeps the binary or its files."""
+    """Everything versatiles is told but the output path, its version, and that the box is written
+    into the header; not where this machine keeps the binary or its files."""
     serve(monkeypatch, etag='"v1"')
     given = {}
     monkeypatch.setattr(reuse, "build_key", lambda **kw: given.update(kw) or "key")
     assert step().build_key(veneto) == "key"
-    *arguments, version = given["settings"]
+    *arguments, version, bounds = given["settings"]
     assert [*arguments, given["source"]] == step().argv(veneto)[1:-1]
     assert version == f"versatiles {tools.PINS['versatiles']}"
+    # What the step does to the file after the command, which the arguments do not show.
+    assert bounds == "header bounds: the box"
     assert (given["layer"], given["schema_version"], given["version"]) == (step.layer, 1, '"v1"')
 
 
@@ -222,12 +278,13 @@ def test_other_layers_have_no_key(veneto):
 
 @pytest.fixture
 def cuts(versatiles_bin, monkeypatch):
-    """Stands in for versatiles: writes a basemap at the output path and records the command."""
+    """Stands in for versatiles: writes a basemap at the output path, with the bounds versatiles
+    5.16.0 gives a cut with a border, and records the command."""
     ran = []
 
     def fake_run(argv, **kw):
         ran.append(argv)
-        write_pmtiles(Path(argv[-1]), max_zoom=14)
+        write_pmtiles(Path(argv[-1]), max_zoom=14, bbox=WIDE)
 
     monkeypatch.setattr(tools, "run", fake_run)
     return ran

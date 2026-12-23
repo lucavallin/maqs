@@ -1,4 +1,4 @@
-"""Reads the fixed 127-byte PMTiles v3 header and the metadata JSON.
+"""Reads the fixed 127-byte PMTiles v3 header and the metadata JSON, and writes the header's bounds.
 
 Spec: https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md (verified 2026-10-07).
 Used for validation so the pipeline never parses a tool's human-readable output.
@@ -16,6 +16,11 @@ from pathlib import Path
 from typing import NoReturn
 
 HEADER_SIZE = 127
+# The header's bounds and centre are int32 values in units of 1e-7 degrees; the centre's zoom byte
+# lies between the two.
+BOUNDS_OFFSET = 102
+CENTER_OFFSET = 119
+E7 = 10_000_000
 MAX_METADATA_BYTES = 8 * 1024 * 1024
 COMPRESSION = {0: "unknown", 1: "none", 2: "gzip", 3: "brotli", 4: "zstd"}
 TILE_TYPE = {0: "unknown", 1: "mvt", 2: "png", 3: "jpeg", 4: "webp", 5: "avif", 6: "mlt"}
@@ -79,7 +84,7 @@ def read_header(path: Path) -> Header:
         raise PMTilesError(f"{path}: not a PMTiles v3 archive")
     offsets = struct.unpack_from("<QQQQQQQQQQQ", raw, 8)
     clustered, internal, tile_comp, tile_type, min_zoom, max_zoom = raw[96:102]
-    lon_min, lat_min, lon_max, lat_max = struct.unpack_from("<iiii", raw, 102)
+    lon_min, lat_min, lon_max, lat_max = struct.unpack_from("<iiii", raw, BOUNDS_OFFSET)
     header = Header(
         *offsets[:8],
         addressed_tiles=offsets[8],
@@ -91,7 +96,7 @@ def read_header(path: Path) -> Header:
         tile_type=TILE_TYPE.get(tile_type, "unknown"),
         min_zoom=min_zoom,
         max_zoom=max_zoom,
-        bbox=(lon_min / 1e7, lat_min / 1e7, lon_max / 1e7, lat_max / 1e7),
+        bbox=(lon_min / E7, lat_min / E7, lon_max / E7, lat_max / E7),
     )
     file_size = path.stat().st_size
     sections = {
@@ -106,6 +111,21 @@ def read_header(path: Path) -> Header:
                 f"{path}: truncated {name} (ends at {offset + length}, file is {file_size} bytes)"
             )
     return header
+
+
+def write_bounds(path: Path, bbox: tuple[float, float, float, float]) -> None:
+    """Write `bbox`, in degrees, as the archive's bounds and its middle as the centre, in place.
+
+    Every other byte stays, the centre's zoom included. PMTilesError if `read_header` refuses the
+    file, which is then unchanged.
+    """
+    read_header(path)
+    lon_min, lat_min, lon_max, lat_max = (round(v * E7) for v in bbox)
+    with path.open("r+b") as f:
+        f.seek(BOUNDS_OFFSET)
+        f.write(struct.pack("<iiii", lon_min, lat_min, lon_max, lat_max))
+        f.seek(CENTER_OFFSET)
+        f.write(struct.pack("<ii", (lon_min + lon_max) // 2, (lat_min + lat_max) // 2))
 
 
 def read_metadata(path: Path, header: Header) -> dict:

@@ -109,7 +109,7 @@ def write_pmtiles(
         len(pairs),
     )
     header += bytes([1, internal_compression, tile_compression, tile_type, min_zoom, max_zoom])
-    header += struct.pack("<iiii", *(int(v * 1e7) for v in bbox))
+    header += struct.pack("<iiii", *(round(v * 1e7) for v in bbox))
     center_lon = int(((bbox[0] + bbox[2]) / 2) * 1e7)
     center_lat = int(((bbox[1] + bbox[3]) / 2) * 1e7)
     header += bytes([min_zoom]) + struct.pack("<ii", center_lon, center_lat)

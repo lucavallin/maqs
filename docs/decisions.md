@@ -274,7 +274,7 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 
 ## 0009 — Regions as the smallest pack unit, the `triveneto` region, and the test-region fixtures
 
-**Date:** 2026-10-15 · **Status:** accepted; decision 5 replaced by 0014 (the Swift fixtures are committed)
+**Date:** 2026-10-15 · **Status:** accepted; decision 5 replaced by 0014 (the Swift fixtures are committed); amended 2026-12-23: the box is written into each tile file's header (*Amendment*, below)
 
 **Context.** The owner needs Veneto, Trentino-Alto Adige and Friuli-Venezia Giulia together and will not use anything smaller than a region (owner rule, 2026-10-08). Tile extracts are cut by bbox, and the three regional bboxes overlap heavily (Veneto's already contains most of the other two), so three separate packs would cost an estimated 1 GB where the one combined pack measured about 720 MB (only Veneto and Triveneto were measured). The Swift tests need realistic fixtures, but nothing generated may be committed, and the `test` region's basemap plus terrain should stay under about 5 MB.
 
@@ -293,6 +293,24 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 **Consequences.** `config/regions.yaml` carries five entries; adding a region elsewhere is one more. ADR 0007's single `base-nordest` file becomes one `base-<pack>-basemap.pmtiles` per configured base pack, today `base-triveneto-basemap.pmtiles`. The release workflow (Phase 3) will skip fixture regions. The fixtures do not exercise the border; the step unit tests check the `--bbox-border` argument instead. ADR 0008's "~27 m per pixel" at z12 assumed 256 px tiles; the measured terrain archives are 512 px, so z12 is about 13 m per pixel at 46° N.
 
 **Verification of `terrain-hd` (2026-10-15, macOS, Homebrew `pmtiles` 1.31.2, which reports `dev`).** One live run on a scratch region with bbox 11.24,46.0,11.26,46.02, which straddles the zoom-6 boundary at 11.25° E, at `hd_max_zoom` 13. The step picked archives `6-33-22` and `6-34-22`. Each `--dry-run` printed `fetching 2 tiles, …`, the line the step parses. `pmtiles extract` accepted the argv as built (`--bbox=… --minzoom=13 --maxzoom=13`), and `pmtiles merge` joined the two parts. The output validated: WebP, tile compression none, zoom 13–13, 4 tiles, 412,663 bytes, clustered, attribution "© Mapterhorn". The step took 7.2 s, the whole command 8 s, and needed no code change. Two edge cases were probed by hand. A published archive with no tiles in the bbox prints `fetching 0 tiles` and exits 0, so the step skips it. An archive Mapterhorn does not publish answers HTTP 404: `pmtiles extract` exits 1 and the step fails instead of skipping it. The four archives under the launch regions (`6-33-22`, `6-33-23`, `6-34-22`, `6-34-23`) all answer 200, so that only matters for a region elsewhere. The Linux release binary was not run against Mapterhorn.
+
+**Amendment (2026-12-23): the box is written into the header.** Every published region file blanks the regions installed beside it.
+
+*What went wrong.* A PMTiles header names the area its file covers, and `MaqsUI` answers every tile in that area from the file. For a cut with `--bbox-border 1`, `versatiles` 5.16.0 writes 0–90° E and 0–66.5° N there, whatever the box is, and puts the centre at 45° E, 9.3° N. So one installed region claims every tile between the Greenwich meridian and 90° E and from the equator to 66.5° N. Of several installed regions, one is asked for all of those tiles, and the others show no roads, water or land cover. Outside every region those tiles are answered empty instead of coming from online. All twelve region files of `data-2026-11` and all twelve of `data-2026-12` have these bounds. No test saw it: the fixtures and the base pack are cut without a border, and `versatiles` then writes the box.
+
+*Decision.*
+- After each cut the step writes the box into the header's bounds and its middle into the centre: the region's box for the basemap, the land cover and the terrain, and the union of its regions' boxes for a base pack. There is no exception for files cut without a border, where the bounds were already right.
+- The step cuts into a part file and moves it into place once the header is written, so an interrupted build leaves no output with the wrong bounds.
+- Validation refuses one of these files when its bounds aren't its box.
+- The change is part of the build key (ADR 0036). No release has published keys yet, so nothing extra is cut for it.
+- The routing in `MaqsUI` stays: it reads the bounds correctly, and the files were wrong.
+
+*Consequences.*
+- The files of `data-2026-11` and `data-2026-12` stay as they are. The next release corrects them, without an app update; every tile file then has a new hash, so a client sees an update for each region.
+- The map no longer uses a ring tile that lies wholly outside the box. The region itself is complete to its edge, because every tile that touches the box is answered locally. Beyond that, tiles come from online, and offline a base pack answers or the map stays blank. The design of 2026-10-08 added the ring so that the map would not go blank at the edge. For the map that purpose is gone; `MaqsTerrain` finds tiles by their number, not by the bounds, and still uses the ring's terrain. Whether the basemap and the land cover should keep a ring is open.
+- The `bounds` in the archive's JSON metadata stay as `versatiles` writes them. The package doesn't read them.
+
+*Rejected:* routing by the catalog's box in `MaqsUI`, which would repair the published files only in apps that update, and leave the header wrong for every other reader; no border at all, which would also take the terrain beyond the edge from sight lines.
 
 ---
 
@@ -989,7 +1007,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 - The ambient cache also stores the gateway's local answers, each about the size of its compressed tile, and they take room from online tiles. They are the same data, so nothing shows wrong.
 - Online, hillshade adds the view's terrain tiles, about four to six 512 px tiles beside the basemap's. Inside installed regions the map sends no tile request, and after a 429 it sends none for at least 60 s.
 - An app that links `MaqsUI` gets the MapLibre framework and about 1.75 MB of bundled assets.
-- At low zoom a region's archive, with its border ring, covers far more than the region (at zoom 7 Friuli-Venezia Giulia's tiles reach into Trentino and Austria), and the gateway answers all of it locally. Inside a region means inside its archive's tile bounds at that zoom.
+- At low zoom a region's archive, with its border ring, covers far more than the region (at zoom 7 Friuli-Venezia Giulia's tiles reach into Trentino and Austria), and the gateway answers all of it locally. Inside a region means inside its archive's tile bounds at that zoom. (2026-12-23: this describes files whose header bounds were too wide. With the box in the header the gateway answers the tiles that touch the region's box and not the ring; ADR 0009, amendment.)
 - Overlapping regions draw their overlays twice and give one tap hit per region. The base map's labels win label placement over the overlays, so a peak or a plate next to a town label can give way, and a tap on a base map label finds no overlay place.
 - Text in a script outside the bundled glyph ranges, other than CJK, draws without those letters.
 - Open before the first package tag: `Maqs.handleEventsForBackgroundURLSession(identifier:completionHandler:)` takes an `@escaping @Sendable` handler, and UIKit's is not `Sendable`, so a Swift 6 app forwards it through a `nonisolated(unsafe)` capture, as the demo does. Changing that is a change to `MaqsCore`'s public API.

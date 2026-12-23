@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import re
 from pathlib import Path
@@ -6,6 +7,7 @@ import pytest
 
 from maqs import validate
 from maqs.places.step import PlacesStep
+from maqs.pmtiles_header import write_bounds
 from maqs.pmtiles_reader import zxy_to_tile_id
 from maqs.steps.terrain_hd import TerrainHDStep
 from maqs.steps.tiles import BasemapStep, BasePackStep, LandcoverStep, TerrainStep
@@ -95,10 +97,47 @@ def test_rejects_brotli(tmp_path):
         validate_output(p, BASEMAP)
 
 
+def write_bounds_of(path, bbox) -> Path:
+    write_bounds(write_pmtiles(path, max_zoom=14), bbox)
+    return path
+
+
 def test_rejects_wrong_zoom_range(tmp_path):
     p = write_pmtiles(tmp_path / "b.pmtiles", max_zoom=12)
     with pytest.raises(ValidationError, match="zoom range 0-12, expected 0-14"):
         validate_output(p, BASEMAP)
+
+
+def test_rejects_header_bounds_other_than_the_box(tmp_path):
+    wide = (-0.0109863, -0.0109863, 90.0109863, 66.5176385)
+    p = write_pmtiles(tmp_path / "b.pmtiles", max_zoom=14, bbox=wide)
+    with pytest.raises(ValidationError) as exc:
+        validate_output(p, dataclasses.replace(BASEMAP, bbox=(12.21, 46.08, 12.29, 46.13)))
+    assert str(exc.value) == (
+        "b.pmtiles: header bounds (-0.0109863, -0.0109863, 90.0109863, 66.5176385), "
+        "expected the box (12.21, 46.08, 12.29, 46.13)"
+    )
+
+
+@pytest.mark.parametrize("side", range(4))
+def test_header_bounds_may_differ_by_the_header_s_rounding_only(tmp_path, side):
+    box = (12.21, 46.08, 12.29, 46.13)
+    expect = dataclasses.replace(BASEMAP, bbox=box)
+
+    def archive(off):
+        bbox = tuple(v + off * (i == side) for i, v in enumerate(box))
+        return write_bounds_of(tmp_path / "b.pmtiles", bbox)
+
+    validate_output(archive(0), expect)
+    validate_output(archive(1e-7), expect)
+    with pytest.raises(ValidationError, match="header bounds"):
+        validate_output(archive(3e-7), expect)
+
+
+def test_an_expectation_without_a_box_takes_any_bounds(tmp_path):
+    # Tippecanoe's overlays: their bounds are those of their features.
+    p = write_pmtiles(tmp_path / "b.pmtiles", max_zoom=14, bbox=(1.0, 2.0, 3.0, 4.0))
+    validate_output(p, BASEMAP)
 
 
 def test_rejects_wrong_tile_type(tmp_path):
@@ -483,6 +522,8 @@ def archive_with_raw_metadata(tmp_path, make_step, raw_metadata) -> tuple[Path, 
         raw_metadata=raw_metadata,
         tile=terrain_tile() if raster else b"\x1a\x00",
     )
+    if expect.bbox is not None:
+        write_bounds(path, expect.bbox)
     return path, expect
 
 
