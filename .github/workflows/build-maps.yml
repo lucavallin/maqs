@@ -122,20 +122,18 @@ jobs:
           path: previous/manifest.json
           retention-days: 7   # as long as a leg's own artifact, for a rerun
 
-  # Each extract this run's targets read, the regions' own and their places' neighbours (ADR 0020), is
-  # downloaded by one job and handed to the legs as an artifact, not through the Actions cache, whose
-  # 10 GB two months' extracts would pass (ADR 0013). When a job fails, nothing is published; *Re-run
-  # failed jobs* then downloads only the missing extracts, within the day the others are kept.
+  # The extracts this run's targets read, the regions' own and their places' neighbours (ADR 0020), are
+  # downloaded by one job, one after another, and handed to the legs as an artifact, not through the
+  # Actions cache, whose 10 GB two months' extracts would pass. Geofabrik refuses some of GitHub's
+  # runners: one job needs one runner it answers, where a job per extract needs one each (ADR 0013).
+  # When it is refused, the run fails and nothing is published. Whether to run it again is for a
+  # person to decide: the workflow never looks for another address by itself, because Geofabrik
+  # blocks address ranges for abuse.
   extract:
     needs: prepare
-    if: needs.prepare.outputs.extracts != '[]'   # an empty matrix is an error
+    if: needs.prepare.outputs.extracts != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        extract: ${{ fromJSON(needs.prepare.outputs.extracts) }}
+    timeout-minutes: 45   # about 6 GB, so 2.5 MB/s on average is enough
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -143,28 +141,39 @@ jobs:
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - run: uv sync
         working-directory: pipeline
-      # Geofabrik sometimes refuses GitHub's runners while it answers elsewhere (2026-11-26), so a
-      # failed download is tried again after doubling waits, five minutes in all. maqs fetch checks
-      # the MD5 and starts a failed download again from scratch.
+      - name: Disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          echo "free: ${avail} GB"
+          [[ "$avail" -ge 9 ]] || { echo "less than 9 GB free for about 6 GB of extracts" >&2; exit 1; }
+      # A refused runner stays refused, so the one retry is for a network blip, and the first extract
+      # that fails twice ends the job. maqs fetch checks the MD5 and starts a failed download again
+      # from scratch. It names only the last address it tried, IPv6 on a runner that has none, so the
+      # job also prints what the server answers over IPv4.
       - name: Download
-        id: fetch
         shell: bash
         working-directory: pipeline
         env:
-          EXTRACT: ${{ matrix.extract }}
+          EXTRACTS: ${{ needs.prepare.outputs.extracts }}
         run: |
           set -euo pipefail
-          for wait in 20 40 80 160 none; do
-            uv run maqs fetch --extract "$EXTRACT" --cache "$GITHUB_WORKSPACE/extracts" && break
-            [[ "$wait" == none ]] && exit 1
-            sleep "$wait"
+          extracts=$(jq -r '.[]' <<<"$EXTRACTS")
+          for extract in $extracts; do
+            fetch=(uv run maqs fetch --extract "$extract" --cache "$GITHUB_WORKSPACE/extracts")
+            if "${fetch[@]}" || { sleep 20; "${fetch[@]}"; }; then continue; fi
+            curl -4 -sS -o /dev/null --max-time 20 -A "maqs-pipeline-ci (+https://github.com/lucavallin/maqs)" \
+              -w 'over IPv4: HTTP %{http_code} from %{remote_ip}\n' \
+              "https://download.geofabrik.de/$extract-latest.osm.pbf.md5" || true   # the job fails anyway
+            echo "$extract failed twice; the extracts after it are not asked for" >&2
+            exit 1
           done
-          echo "artifact=osm-${EXTRACT//\//-}" >> "$GITHUB_OUTPUT"
-      - name: Hand the extract to the regions
+      - name: Hand the extracts to the regions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ steps.fetch.outputs.artifact }}
-          path: extracts/geofabrik   # the .osm.pbf and its .md5
+          name: osm-extracts
+          path: extracts/geofabrik   # each .osm.pbf and its .md5
           retention-days: 1
           compression-level: 0   # a PBF is compressed already
           if-no-files-found: error
@@ -211,37 +220,32 @@ jobs:
         working-directory: pipeline
       - run: uv run maqs check-tools
         working-directory: pipeline
-      # download-artifact takes one name or a pattern, so the names go into an extended glob. No
-      # pattern would mean every artifact of the run, so a leg without extracts skips the download.
-      - name: Name the region's extracts
-        id: extracts
-        shell: bash
-        env:
-          EXTRACTS: ${{ toJSON(matrix.target.extracts) }}
-        run: |
-          set -euo pipefail
-          names=$(jq -r 'map("osm-" + gsub("/"; "-")) | join("|")' <<<"$EXTRACTS")
-          if [[ -n "$names" ]]; then echo "pattern=@($names)" >> "$GITHUB_OUTPUT"; fi
-      - name: Take the region's extracts
-        if: steps.extracts.outputs.pattern != ''
+      # A leg reads only its own extracts. It deletes the others, up to 6 GB, before the disk check, and
+      # stops when one of its own is missing, because maqs build would ask Geofabrik for it again, on
+      # every leg. `base` reads none.
+      - name: Take the run's extracts
+        if: join(matrix.target.extracts) != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ${{ steps.extracts.outputs.pattern }}
-          path: .cache/geofabrik
-          merge-multiple: true
-      # A pattern that matches too few artifacts is no error, and maqs build would then ask Geofabrik
-      # for the missing extract again, on every leg.
-      - name: Check the extracts are in place
+          name: osm-extracts
+          path: extracts
+      - name: Keep the region's extracts
         shell: bash
         env:
           EXTRACTS: ${{ toJSON(matrix.target.extracts) }}
         run: |
           set -euo pipefail
-          for extract in $(jq -r '.[]' <<<"$EXTRACTS"); do
-            [[ -s ".cache/geofabrik/${extract//\//-}-latest.osm.pbf" ]] && continue
-            echo "no artifact brought $extract; they are kept one day, so after that start a fresh run" >&2
-            exit 1
+          extracts=$(jq -r '.[]' <<<"$EXTRACTS")
+          mkdir -p .cache/geofabrik
+          for extract in $extracts; do
+            file="extracts/${extract//\//-}-latest.osm.pbf"
+            if [[ ! -s "$file" ]]; then
+              echo "the run's extracts don't hold $extract; start a fresh run" >&2
+              exit 1
+            fi
+            mv "$file" "$file.md5" .cache/geofabrik/
           done
+          rm -rf extracts
       - name: Disk space
         shell: bash
         run: |

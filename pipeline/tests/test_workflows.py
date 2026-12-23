@@ -136,18 +136,16 @@ def test_build_maps_run_bodies_take_matrix_values_through_env():
             assert "${{ matrix." not in step.get("run", ""), step.get("name")
 
 
-def test_each_extract_is_downloaded_by_one_job():
-    """Geofabrik sees each file at most once per run: one job per extract of the run fetches it, and
-    no other job calls `maqs fetch`."""
+def test_one_job_downloads_every_extract_of_the_run():
+    """Geofabrik refuses some of GitHub's runners, so a run asks from one address, not from one per
+    extract, and sees each file asked for once: no other job calls `maqs fetch` (ADR 0013)."""
     jobs = load("build-maps.yml")["jobs"]
     assert jobs["prepare"]["outputs"]["extracts"] == "${{ steps.plan.outputs.extracts }}"
     extract = jobs["extract"]
     assert extract["needs"] == "prepare"
-    assert extract["strategy"] == {
-        "fail-fast": False,  # one refused extract doesn't cancel the others, so a rerun fetches one
-        "max-parallel": 3,
-        "matrix": {"extract": "${{ fromJSON(needs.prepare.outputs.extracts) }}"},
-    }
+    assert "strategy" not in extract
+    download = job_step("extract", "Download")
+    assert download["env"] == {"EXTRACTS": "${{ needs.prepare.outputs.extracts }}"}
     fetching = [
         name
         for name, job in jobs.items()
@@ -164,11 +162,11 @@ def test_no_extract_is_kept_in_the_actions_cache():
             assert "geofabrik" not in str(step["with"])
 
 
-def test_an_extract_travels_as_an_artifact_kept_for_a_day():
-    upload = job_step("extract", "Hand the extract to the regions")
+def test_the_extracts_travel_as_one_artifact_kept_for_a_day():
+    upload = job_step("extract", "Hand the extracts to the regions")
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert upload["with"] == {
-        "name": "${{ steps.fetch.outputs.artifact }}",
+        "name": "osm-extracts",
         "path": "extracts/geofabrik",
         "retention-days": 1,
         "compression-level": 0,
@@ -178,33 +176,29 @@ def test_an_extract_travels_as_an_artifact_kept_for_a_day():
     assert '--cache "$GITHUB_WORKSPACE/extracts"' in job_step("extract", "Download")["run"]
 
 
-def test_a_region_leg_downloads_its_own_artifacts_into_the_build_cache():
-    """test_workflow_steps.py runs the step that names them; `base` names none and downloads none
-    (without a pattern the action would take every artifact of the run)."""
+def test_a_region_leg_takes_the_extracts_and_keeps_its_own():
+    """test_workflow_steps.py runs the step that keeps them. `base` reads none and downloads none:
+    in a run of its own there is no artifact, and a missing one fails the action."""
     build = load("build-maps.yml")["jobs"]["build"]
-    named = job_step("build", "Name the region's extracts")
-    assert named["env"] == {"EXTRACTS": "${{ toJSON(matrix.target.extracts) }}"}
-    download = job_step("build", "Take the region's extracts")
+    download = job_step("build", "Take the run's extracts")
     assert download["uses"].startswith("actions/download-artifact@")
-    assert download["if"] == f"steps.{named['id']}.outputs.pattern != ''"
-    assert download["with"] == {
-        "pattern": f"${{{{ steps.{named['id']}.outputs.pattern }}}}",
-        "path": ".cache/geofabrik",
-        "merge-multiple": True,
-    }
+    assert download["if"] == "join(matrix.target.extracts) != ''"
+    # Beside `.cache/`, so that what isn't the region's can be deleted as a whole.
+    assert download["with"] == {"name": "osm-extracts", "path": "extracts"}
+    keep = job_step("build", "Keep the region's extracts")
+    assert keep["env"] == {"EXTRACTS": "${{ toJSON(matrix.target.extracts) }}"}
+    assert "if" not in keep
     names = [s.get("name") for s in build["steps"]]
-    # A pattern that matches too little is no error to the action, and `maqs build` would then
-    # download what is missing, so the check stands between the two.
+    # `maqs build` would download what is missing, so the check stands between the two.
     assert (
-        names.index("Name the region's extracts")
-        < names.index("Take the region's extracts")
-        < names.index("Check the extracts are in place")
+        names.index("Take the run's extracts")
+        < names.index("Keep the region's extracts")
         < names.index("Build ${{ matrix.target.id }}")
     )
 
 
 def test_a_run_without_extracts_still_builds():
-    """`-f region=base` needs none. An empty matrix is an error in Actions, so the job is skipped,
+    """`-f region=base` needs none. Without a file to upload `extract` would fail, so it is skipped,
     and `build` has to say that it runs after a skipped job, but not after a failed one."""
     jobs = load("build-maps.yml")["jobs"]
     assert jobs["extract"]["if"] == "needs.prepare.outputs.extracts != '[]'"
@@ -261,6 +255,11 @@ def test_release_check_gets_the_previous_manifest_when_there_is_one():
     assert 'uv run maqs release-check "${args[@]}" | tee "$GITHUB_WORKSPACE/assets.txt"' in run
 
 
+def test_the_extract_job_checks_the_disk_before_it_downloads():
+    names = [s.get("name") for s in load("build-maps.yml")["jobs"]["extract"]["steps"]]
+    assert names.index("Disk space") == names.index("Download") - 1
+
+
 def test_the_release_job_checks_the_disk_before_it_downloads_every_region():
     steps = load("build-maps.yml")["jobs"]["release"]["steps"]
     downloads = [
@@ -297,7 +296,7 @@ def job_step(job: str, name: str) -> dict:
 
 def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
     """`prepare` reads the public URL, so it needs neither a grant nor GH_TOKEN; the file travels
-    as an artifact whose name no other download's pattern (`dist-*`, `osm-*`) takes."""
+    as an artifact whose name no other download's pattern (`dist-*`) takes."""
     jobs = load("build-maps.yml")["jobs"]
     fetch = job_step("prepare", "Fetch the latest published manifest")
     assert "/releases/latest/download/manifest.json" in fetch["run"]
@@ -353,7 +352,7 @@ def test_disk_space_is_checked_on_each_build_leg_between_its_extracts_and_the_bu
     assert "df -BG --output=avail /" in disk["run"] and '[[ "$avail" -ge 9 ]]' in disk["run"]
     assert "if" not in disk
     assert (
-        names.index("Take the region's extracts")
+        names.index("Keep the region's extracts")
         < names.index("Disk space")
         < names.index("Build ${{ matrix.target.id }}")
     )
@@ -560,7 +559,7 @@ def smoke_step(name: str) -> dict:
 
 def test_smoke_retries_the_geofabrik_checksum_instead_of_failing_the_gate():
     """A moment of Geofabrik refusing or resetting GitHub's runners must not turn a pull request
-    red: curl retries with its doubling backoff for up to five minutes, as build-maps.yml does."""
+    red: curl retries with its doubling backoff for up to five minutes."""
     run = smoke_step("Geofabrik extract checksum")["run"]
     assert "--retry 8 --retry-all-errors --retry-max-time 300 --connect-timeout 20" in run
     assert "--retry-delay" not in run

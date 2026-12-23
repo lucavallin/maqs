@@ -332,114 +332,128 @@ def test_the_plan_refuses_an_unknown_region_and_writes_nothing(tmp_path, region)
     assert f"unknown region '{region}'" in result.stderr
 
 
-# build-maps.yml's extracts: the job that downloads one and names its artifact, and the steps of a
-# region's leg that name the artifacts it takes and check that they arrived.
+# build-maps.yml's extracts: the job that downloads all of a run's, one after another, and the step
+# of a region's leg that keeps its own.
 
 
-def run_download(
-    tmp_path: Path, *, refusals: int
-) -> tuple[subprocess.CompletedProcess[str], str, list[str]]:
-    """Downloads nord-est with a `maqs fetch` that fails `refusals` times first; returns the result,
-    what the step wrote to GITHUB_OUTPUT and the waits it asked for."""
+def fetching(tmp_path: Path, extract: str) -> str:
+    return f"run maqs fetch --extract {extract} --cache {tmp_path}/extracts"
+
+
+def run_downloads(
+    tmp_path: Path, extracts: list[str], *, refused: str | None = None, times: int = 0
+) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    """Downloads `extracts` with a `maqs fetch` that fails for `refused` the first `times` times;
+    returns the result, every command the step gave `uv` and the waits it asked for."""
     calls, waits = tmp_path / "calls", tmp_path / "waits"
-    stub(
-        tmp_path,
-        "uv",
-        f"run maqs fetch --extract {NORD_EST} --cache {tmp_path}/extracts",
-        f'echo call >> "{calls}"\n[ "$(wc -l < "{calls}")" -gt {refusals} ]',
-    )
-    sleep = tmp_path / "stubs" / "sleep"
-    sleep.write_text(f'#!/bin/sh\necho "$1" >> "{waits}"\n', encoding="utf-8")
-    sleep.chmod(0o755)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir(exist_ok=True)
+    fails = fetching(tmp_path, refused) if refused else ""
+    uv = f"""#!/bin/sh
+echo "$*" >> "{calls}"
+[ "$*" != "{fails}" ] || [ "$(grep -cxF -- "$*" "{calls}")" -gt {times} ]
+"""
+    for name, body in {"uv": uv, "sleep": f'#!/bin/sh\necho "$1" >> "{waits}"\n'}.items():
+        (stubs / name).write_text(body, encoding="utf-8")
+        (stubs / name).chmod(0o755)
+    if refused:
+        curl = (
+            "-4 -sS -o /dev/null --max-time 20"
+            " -A maqs-pipeline-ci (+https://github.com/lucavallin/maqs)"
+            " -w over IPv4: HTTP %{http_code} from %{remote_ip}\\n"
+            f" https://download.geofabrik.de/{refused}-latest.osm.pbf.md5"
+        )
+        stub(tmp_path, "curl", curl, 'echo "curl: (7) Connection refused" >&2; exit 7')
     (tmp_path / "pipeline").mkdir()
-    github_output = tmp_path / "github_output"
-    github_output.touch()
-    env = environment(
-        tmp_path,
-        EXTRACT=NORD_EST,
-        GITHUB_WORKSPACE=str(tmp_path),
-        GITHUB_OUTPUT=str(github_output),
-    )
+    env = environment(tmp_path, EXTRACTS=json.dumps(extracts), GITHUB_WORKSPACE=str(tmp_path))
     result = run_step(job_steps("build-maps.yml", "extract")["Download"], tmp_path, env, tmp_path)
-    waited = waits.read_text(encoding="utf-8").split() if waits.exists() else []
-    return result, github_output.read_text(encoding="utf-8"), waited
+    return (
+        result,
+        calls.read_text(encoding="utf-8").splitlines() if calls.exists() else [],
+        waits.read_text(encoding="utf-8").split() if waits.exists() else [],
+    )
 
 
-def test_an_extract_is_downloaded_once_and_its_artifact_named_after_it(tmp_path):
-    result, written, waits = run_download(tmp_path, refusals=0)
+@pytest.mark.parametrize(
+    "extracts",
+    [
+        pytest.param([AUSTRIA], id="a-subset-run"),
+        pytest.param([AUSTRIA, CROATIA, NORD_EST], id="several"),
+    ],
+)
+def test_the_run_s_extracts_are_downloaded_once_each_in_order(tmp_path, extracts):
+    result, calls, waits = run_downloads(tmp_path, extracts)
     assert result.returncode == 0, result.stderr
-    assert outputs(written) == {"artifact": "osm-europe-italy-nord-est"}
+    assert calls == [fetching(tmp_path, extract) for extract in extracts]
     assert waits == []
 
 
-def test_a_refused_extract_is_tried_again_after_doubling_waits(tmp_path):
-    result, written, waits = run_download(tmp_path, refusals=4)
+def test_an_extract_that_fails_once_is_tried_again_after_a_short_pause(tmp_path):
+    result, calls, waits = run_downloads(
+        tmp_path, [AUSTRIA, CROATIA, NORD_EST], refused=CROATIA, times=1
+    )
     assert result.returncode == 0, result.stderr
-    assert outputs(written) == {"artifact": "osm-europe-italy-nord-est"}
-    assert waits == ["20", "40", "80", "160"]
+    tried = [AUSTRIA, CROATIA, CROATIA, NORD_EST]
+    assert calls == [fetching(tmp_path, extract) for extract in tried]
+    assert waits == ["20"]
 
 
-def test_an_extract_refused_for_five_minutes_fails_its_job(tmp_path):
-    result, written, waits = run_download(tmp_path, refusals=5)
+def test_an_extract_that_fails_twice_ends_the_downloads_and_says_what_ipv4_answered(tmp_path):
+    """Geofabrik goes on refusing a runner it has refused, so the job asks for nothing more. urllib
+    reports the last address it tried, IPv6 on a runner that has none."""
+    result, calls, waits = run_downloads(
+        tmp_path, [AUSTRIA, CROATIA, NORD_EST], refused=CROATIA, times=2
+    )
     assert result.returncode != 0
-    assert written == ""
-    assert sum(map(int, waits)) == 300
+    assert calls == [fetching(tmp_path, extract) for extract in (AUSTRIA, CROATIA, CROATIA)]
+    assert waits == ["20"]
+    assert "curl: (7) Connection refused" in result.stderr
+    assert CROATIA in result.stderr
 
 
 @pytest.mark.parametrize(
-    ("extracts", "pattern"),
+    ("own", "missing"),
     [
-        pytest.param([AUSTRIA], "@(osm-europe-austria)", id="one"),
-        pytest.param(
-            [NORD_EST, AUSTRIA], "@(osm-europe-italy-nord-est|osm-europe-austria)", id="several"
-        ),
-        pytest.param([], None, id="none"),
+        pytest.param([NORD_EST, AUSTRIA], None, id="its-own-of-several"),
+        pytest.param([CROATIA], None, id="one"),
+        pytest.param([], None, id="base-downloads-nothing"),
+        pytest.param([NORD_EST, AUSTRIA], AUSTRIA, id="one-missing"),
     ],
 )
-def test_a_region_leg_asks_for_its_own_artifacts_by_name(tmp_path, extracts, pattern):
-    github_output = tmp_path / "github_output"
-    github_output.touch()
-    env = environment(
-        tmp_path, EXTRACTS=json.dumps(extracts, indent=2), GITHUB_OUTPUT=str(github_output)
-    )
-    result = run_step(
-        job_steps("build-maps.yml", "build")["Name the region's extracts"], tmp_path, env, tmp_path
-    )
-    assert result.returncode == 0, result.stderr
-    named = outputs(github_output.read_text(encoding="utf-8"))
-    assert named == ({"pattern": pattern} if pattern else {})
+def test_a_region_leg_keeps_its_own_extracts_and_deletes_the_others(tmp_path, own, missing):
+    """The build gets the disk space the others took. For a missing one `maqs build` would ask
+    Geofabrik, on every leg, so the leg stops."""
 
+    def files(extracts: list[str]) -> set[str]:
+        names = [f"{extract_name(extract)}-latest.osm.pbf" for extract in extracts]
+        return {name + suffix for name in names for suffix in ("", ".md5")}
 
-@pytest.mark.parametrize(
-    ("extracts", "present", "missing"),
-    [
-        pytest.param([NORD_EST, AUSTRIA], [NORD_EST, AUSTRIA], None, id="all-there"),
-        pytest.param([], [], None, id="none-needed"),
-        pytest.param([NORD_EST, AUSTRIA], [NORD_EST], AUSTRIA, id="one-missing"),
-        pytest.param([NORD_EST], [], NORD_EST, id="artifacts-expired"),
-    ],
-)
-def test_a_region_leg_stops_when_an_extract_did_not_arrive(tmp_path, extracts, present, missing):
-    """`maqs build` would download it, once more per leg."""
-    cache = tmp_path / ".cache" / "geofabrik"
-    cache.mkdir(parents=True)
-    for extract in present:
-        (cache / f"{extract_name(extract)}-latest.osm.pbf").write_bytes(b"pbf")
-    env = environment(tmp_path, EXTRACTS=json.dumps(extracts))
+    arrived = [e for e in (NORD_EST, AUSTRIA, CROATIA) if own and e != missing]
+    for name in files(arrived):
+        (tmp_path / "extracts").mkdir(exist_ok=True)
+        (tmp_path / "extracts" / name).write_text(name, encoding="utf-8")
     result = run_step(
-        job_steps("build-maps.yml", "build")["Check the extracts are in place"],
+        job_steps("build-maps.yml", "build")["Keep the region's extracts"],
         tmp_path,
-        env,
+        environment(tmp_path, EXTRACTS=json.dumps(own, indent=2)),
         tmp_path,
     )
     assert (result.returncode == 0) == (missing is None), result.stderr
     if missing:
         assert missing in result.stderr and "fresh run" in result.stderr
+        return
+    kept = {f.name: f.read_text(encoding="utf-8") for f in tmp_path.glob(".cache/geofabrik/*")}
+    assert kept == {name: name for name in files(own)}
+    assert not (tmp_path / "extracts").exists()
 
 
 @pytest.mark.parametrize(
     ("job", "needed"),
-    [pytest.param("build", 9, id="build"), pytest.param("release", 25, id="release")],
+    [
+        pytest.param("extract", 9, id="extract"),
+        pytest.param("build", 9, id="build"),
+        pytest.param("release", 25, id="release"),
+    ],
 )
 @pytest.mark.parametrize("short", [0, 1])
 def test_a_job_says_how_much_disk_is_free_and_stops_below_its_need(tmp_path, job, needed, short):
