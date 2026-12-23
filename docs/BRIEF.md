@@ -136,7 +136,7 @@ The package exposes one product per module (`MaqsCore`, `MaqsData`, `MaqsTerrain
 
 - **`build-maps.yml`:**
   - Triggers: monthly cron, plus `workflow_dispatch` with optional `region` and `layers` inputs.
-  - Jobs: one job downloads the Geofabrik PBF and shares it via artifact or cache; a matrix job per region (from `regions.yaml`) runs the build; a final job assembles `manifest.json`, creates the `data-YYYY-MM` release with `gh`, uploads all assets, and marks it latest.
+  - Jobs: one job per Geofabrik extract downloads it and shares it as an artifact (amended 2026-12-23: this read one job for the one PBF, shared via artifact or cache; regions now need several extracts, ADR 0013); a matrix job per region (from `regions.yaml`) runs the build; a final job assembles `manifest.json`, creates the `data-YYYY-MM` release with `gh`, uploads all assets, and marks it latest.
   - Free disk space on the runner up front.
   - Pin action versions.
   - Make reruns safe: re-uploading the same month replaces assets.

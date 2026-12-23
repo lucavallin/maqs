@@ -571,7 +571,7 @@ Checked with uv 0.11.3 on 2026-12-02, on a copy of `pipeline/` whose `pyproject.
 
 **Recovery.**
 - **Geofabrik refused a download:** *Re-run failed jobs* (`gh run rerun <id> --failed`). It downloads only the missing extracts, reuses the ones already uploaded, and runs the legs and the release after them.
-- **A region's extracts have different dates** (the leg says it "needs extracts of one date"): they were downloaded while Geofabrik was halfway through its daily update. *Re-run failed jobs* reuses the same files and fails the same way, so start a fresh run, which downloads all of them again.
+- **A region's extracts have different dates** (the leg says it "needs extracts of one date"): they were downloaded while Geofabrik was halfway through its daily update, or failed jobs were rerun after its next one, so the missing extract came out newer than the ones kept. *Re-run failed jobs* reuses the same files and fails the same way, so start a fresh run, which downloads all of them again.
 - **More than a day later:** the one-day retention is also how long failed jobs can be rerun while a region's leg is among them, although GitHub offers the button for 30 days. A leg whose extracts have expired stops at its check; start a fresh run. A failed `release` alone needs only the `dist-*` artifacts, kept 7 days.
 
 **Rejected:** a cache per extract (the same 10 GB), a longer retention (an extract more than a day old is better replaced by the current one), and a download in each leg (Geofabrik would serve nord-est once per region).
