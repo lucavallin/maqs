@@ -16,8 +16,14 @@ def write_osm(
     nodes: dict[int, Coord],
     ways: dict[int, tuple[list[int], dict[str, str]]],
     relations: dict[int, tuple[list[tuple[str, int, str]], dict[str, str]]],
+    *,
+    timestamp: str | None = None,
 ) -> Path:
-    with osmium.SimpleWriter(str(path), overwrite=True) as writer:
+    """Write the objects to `path`; `timestamp` is the replication header Geofabrik sets."""
+    header = osmium.io.Header()
+    if timestamp is not None:
+        header.set("osmosis_replication_timestamp", timestamp)
+    with osmium.SimpleWriter(str(path), overwrite=True, header=header) as writer:
         for nid in sorted(nodes):
             writer.add_node(mutable.Node(id=nid, location=nodes[nid]))
         for wid in sorted(ways):

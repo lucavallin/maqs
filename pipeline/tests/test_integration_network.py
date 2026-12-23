@@ -1,6 +1,6 @@
 """The steps with the real tools: a cut of a synthetic archive, wherever versatiles is installed,
-and the test region against the live VersaTiles archives, with --run-network. The smoke job runs
-both."""
+a merge of two synthetic extracts, wherever osmium is, and the test region against the live
+VersaTiles archives, with --run-network. The smoke job runs all three."""
 
 import dataclasses
 import json
@@ -8,16 +8,19 @@ import math
 import shutil
 from pathlib import Path
 
+import osmium
 import pytest
 from click.testing import CliRunner
 
 from maqs.cli import main
+from maqs.osm import extract
 from maqs.pmtiles_header import read_header
 from maqs.pmtiles_reader import PMTilesArchive, zxy_to_tile_id
 from maqs.sqlite_out import open_readonly
 from maqs.steps.base import run_step
 from maqs.steps.tiles import BasemapStep
 from tests.helpers import write_pmtiles
+from tests.osm_fixtures import write_osm
 from tests.step_fixtures import region_ctx
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -64,6 +67,32 @@ def test_a_real_cut_has_the_region_s_box_with_and_without_a_border(tmp_path, mon
     # The tile west of the box's own, at 46.1 N: the ring is still in the file, only not claimed.
     west = int((12.21 + 180) / 360 * (1 << 14)) - 1
     assert (PMTilesArchive(out).tile(14, west, tile_row(46.1, 14)) is not None) == (border == 1)
+
+
+@pytest.mark.skipif(shutil.which("osmium") is None, reason="needs osmium")
+def test_a_real_merge_has_a_shared_road_once_and_keeps_the_extracts_date(tmp_path):
+    """Two neighbouring extracts both hold the road across their border and its nodes. The unit
+    tests do the merge in Python; this is what the command itself makes of the inputs and of
+    --output-header. The extracts are in the cache already, so nothing is downloaded."""
+    ctx = region_ctx(tmp_path)
+    ctx.region = dataclasses.replace(ctx.region, osm={"geofabrik": ["europe/west", "europe/east"]})
+    downloads = ctx.cache / "geofabrik"
+    downloads.mkdir(parents=True)
+    nodes = {1: (12.1, 46.1), 2: (12.2, 46.1), 3: (12.3, 46.1), 4: (12.4, 46.1)}
+    west, border, east = [([a, a + 1], {"highway": "primary"}) for a in (1, 2, 3)]
+    date = "2026-12-01T20:21:06Z"
+    for name, node_ids, ways in [
+        ("west", (1, 2, 3), {10: west, 20: border}),
+        ("east", (2, 3, 4), {20: border, 30: east}),
+    ]:
+        path = downloads / f"europe-{name}-latest.osm.pbf"
+        write_osm(path, {n: nodes[n] for n in node_ids}, ways, {}, timestamp=date)
+
+    merged = extract.geofabrik_pbf(ctx)
+
+    objects = [(o.type_str(), o.id) for o in osmium.FileProcessor(str(merged))]
+    assert objects == [*(("n", n) for n in nodes), ("w", 10), ("w", 20), ("w", 30)]
+    assert extract.osm_timestamp(merged) == date
 
 
 @pytest.mark.network
