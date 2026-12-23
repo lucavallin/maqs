@@ -9,6 +9,7 @@ from maqs import build as build_module
 from maqs.build import LAYER_STEPS
 from maqs.cache import USER_AGENT
 from maqs.cli import DEFAULT_LAYERS, _parse_layers, main
+from maqs.config import load_config
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.steps import tiles
 from maqs.steps.base import StepResult
@@ -20,6 +21,8 @@ from tests.test_release import bumped, rel, write_assets
 from tests.test_schemas import MANIFEST
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
+# every published region, in file order; test_config.py pins the list
+ALL_REGIONS = tuple(load_config(REAL).region_ids(include_fixtures=False))
 
 
 def ok_tools(monkeypatch):
@@ -258,7 +261,7 @@ def test_build_all_reports_every_region_when_the_first_fails(monkeypatch, tmp_pa
     result = build("--region", "all", "--layers", "basemap,terrain", "--dist", str(tmp_path))
     assert result.exit_code == 1
     assert "build failed for: test (see build-report.json)" in result.output
-    region_ids = ["test", "triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige"]
+    region_ids = ["test", *ALL_REGIONS]
     reports = {
         rid: json.loads((tmp_path / rid / "build-report.json").read_text(encoding="utf-8"))
         for rid in region_ids
@@ -466,9 +469,6 @@ def test_check_config_validates_a_manifest(tmp_path):
     assert result.exit_code == 2 and "/regions/0/layers/trails/0/url" in result.output
 
 
-ALL_REGIONS = ("triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige")
-
-
 def manifest_cmd(*args: str):
     return CliRunner().invoke(main, ["--config", str(REAL), "manifest", *args])
 
@@ -606,21 +606,14 @@ def test_regions_json_lists_regions_base_packs_and_extracts():
     assert result.exit_code == 0, result.output
     doc = json.loads(result.output)
     ids = [r["id"] for r in doc["regions"]]
-    assert ids == ["test", "triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige"]
+    assert ids == ["test", *ALL_REGIONS]
     test = doc["regions"][0]
     assert test["fixture"] is True and test["extracts"] == ["europe/italy/nord-est"]
     assert test["name"] == {"it": "Nevegal (test)", "en": "Nevegal (test)"}
     assert test["bbox"] == [12.21, 46.08, 12.29, 46.13]
     assert all(r["fixture"] is False for r in doc["regions"][1:])
     assert doc["base_packs"] == [{"id": "triveneto", "regions": ["triveneto"], "max_zoom": 10}]
-    assert doc["geofabrik_extracts"] == [
-        "europe/italy/nord-est",
-        "europe/austria",
-        "europe/slovenia",
-        "europe/switzerland",
-        "europe/italy/nord-ovest",
-        "europe/croatia",
-    ]
+    assert doc["geofabrik_extracts"] == load_config(REAL).geofabrik_extracts()
     assert [r["id"] for r in doc["regions"] if not r["fixture"]] == ids[1:]
 
 

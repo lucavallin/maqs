@@ -257,7 +257,7 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 
 ## 0008 — Requirements from the consuming apps' corner alert, elevation, and privacy needs
 
-**Date:** 2026-10-08 · **Status:** accepted (owner decision); the opt-out of decision 3 is the `onlineTiles` setting of 0014, not an empty `sources.json`; decision 5's "~27 m per pixel" at z12 is about 13.3 m with 512 px tiles (0009, 0015)
+**Date:** 2026-10-08 · **Status:** accepted (owner decision); the opt-out of decision 3 is the `onlineTiles` setting of 0014, not an empty `sources.json`; decision 4's 30 MB curvature target is withdrawn by 0037; decision 5's "~27 m per pixel" at z12 is about 13.3 m with 512 px tiles (0009, 0015)
 
 **Context.** A survey of the consuming apps' plans (kept outside this repo) shows what they need from maqs: not rendering or routing, but **offline data** for a free-drive tight-corner alert (map-match position and heading to the road, look ahead over precomputed corners, sensitivity bands, cards like "tight left · R 64 m · 400 m"), offline elevation for ride profiles and spot elevations, and mountain passes for crossing events. One app has a strict "no coordinates leave the device" privacy stance; another already defines corners and a twist score on recorded GPS tracks. The owner decided that maqs's requirements supersede the apps' existing internal rules where they conflict.
 
@@ -343,7 +343,7 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 
 ## 0011 — Data-layer formulas, thresholds and the first measurements
 
-**Date:** 2026-10-15 · **Status:** accepted (formulas and thresholds); open for the owner: the curvature size against ADR 0008 and the ascent rule for partly covered trails
+**Date:** 2026-10-15 · **Status:** accepted (formulas and thresholds); open for the owner: the ascent rule for partly covered trails (the curvature size against ADR 0008 was settled by 0037)
 
 **Context.** The data layers need numbers the brief leaves open: how finely to sample a trail for ascent, how much terrain noise to ignore, how to rank places, when two road vertices count as one, what a corner is. ADR 0008 sets a 30 MB target for the bundled curvature file. The first builds of the real regions were also the first check of the cuts and counts against Phase 0.
 
@@ -1118,7 +1118,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 ## 0020 — A region's places cover its box
 
-**Date:** 2026-11-25 · **Status:** accepted (owner decision, 2026-11-25); amends the budget "one Geofabrik download per run" and the single-extract release workflow (ADR 0013), and 0016's decision 11 (its reasoning holds); amended 2026-12-23: each leg gets only its own extracts (*Amendment*, below)
+**Date:** 2026-11-25 · **Status:** accepted (owner decision, 2026-11-25); amends the budget "one Geofabrik download per run" and the single-extract release workflow (ADR 0013), and 0016's decision 11 (its reasoning holds); amended 2026-12-23: each leg gets only its own extracts (*Amendment*, below); the regions of 0037 choose their neighbours more narrowly than decision 4
 
 **Context.** A region's terrain is cut by its box plus a tile ring, and its places are cut by its admin polygons. A line of sight from inside a region crosses the border long before it leaves the terrain. From Treviso, Triveneto's terrain reaches the Großglockner, 160 km away in Austria, but no place there has a name. Monte Adamello in Lombardy and the Julian Alps in Slovenia are the same. The Geofabrik extract every region is cut from, `europe/italy/nord-est`, does not even hold those places: its edge runs near 46.7° N north of the Piave.
 
@@ -1654,3 +1654,58 @@ Rows 38 and 49 stay contested with the status quo, as ADR 0022 records.
 - **Rollback:** revert the code, but keep `build_key` in `config/schemas/manifest.schema.json` until no manifest the workflow reads has it. The schema refuses unknown fields, so without it `maqs manifest --previous` would refuse the last release and stop the run.
 
 **Rejected:** linking to the old file (above); comparing `Last-Modified` or the archive's length (the ETag identifies the content, and the servers sent no `Last-Modified`); the Actions cache (10 GB for the repository, evicted after 7 unused days, and the release already holds the files); keys for trails, places and curvature (Geofabrik's extracts change daily) and for terrain-hd (opt-in, cut from several archives).
+
+## 0037 — Fourteen more regions: the Alps, southern Germany, northern Italy, Slovenia and south-eastern France
+
+**Date:** 2026-12-23 · **Status:** accepted; three regions built locally, none published yet
+
+**Context.** Four regions in north-eastern Italy are published. The design of 2026-12-23 ([regions, a fuller map, roads and routing](superpowers/specs/2026-12-23-regions-roads-and-routing-design.md), section 1) adds the rest of the Alps and the country around them. A region's id is permanent once released, so ids, boxes and outlines were settled before the first build.
+
+**Decision.**
+- **Ids** follow Geofabrik's spelling (`bayern`, `rhone-alpes`), except the Italian regions, which use their own names as the first four do. Austria is split into `austria-west` (Vorarlberg, Tyrol, Salzburg) and `austria-east` (the other six states).
+- **A box** is the bounds of the region's relations, rounded outward to four decimals.
+- **All fourteen take the places of the whole box** (ADR 0020), but only from extracts another region needs anyway. ADR 0020 lists every extract that meets a box; doing that here would download Baden-Württemberg's French or Bavaria's Czech neighbour for a corner of one map.
+- **`emilia-romagna` is cut from `italy/nord-est` and `italy/centro`.** Geofabrik's `nord-est` leaves out six of the region's border ways: five around Montecopiolo and Sassofeltrio and a small ring in the province of Lucca. Without them the outline doesn't close, and the build stops.
+- **`rhone-alpes` lists eight relations, not nine.** Rhône (7378) already contains the Lyon metropolis (4850450). A trial build listed both, and the overlap was cut out: around Lyon 2 roads were left of 5,504, and the build passed every check. The clip step now refuses relations that overlap.
+- **The 30 MB target for the curvature file is withdrawn** (ADR 0008, decision 4). It was there so that an app could bundle the file. Regions are downloaded, and the smallest file measured below is twice that size.
+
+All fourteen outlines were checked against the extracts of 2026-12-22: each relation has the expected name, each region's bounds round to its box, and no two relations of a region overlap.
+
+**Measured** on a Mac with the extracts already downloaded. Sizes are in MB (10⁶ bytes); trails and places include their map overlays:
+
+| Region | Time | Basemap | Land cover | Terrain | Trails | Places | Curvature | Total |
+|---|---|---|---|---|---|---|---|---|
+| `switzerland` | 3 min 38 s | 617.5 | 10.9 | 351.6 | 59.6 | 22.6 | 110.9 | 1,173.2 |
+| `austria-east` | 4 min 0 s | 704.9 | 12.0 | 371.3 | 50.2 | 22.4 | 133.6 | 1,294.3 |
+| `rhone-alpes` | 2 min 47 s | 525.8 | 9.4 | 302.0 | 32.8 | 21.9 | 178.5 | 1,070.3 |
+| `emilia-romagna`, data layers only | 1 min 8 s | | | | 14.6 | 15.1 | 66.0 | 95.7 |
+
+The largest file is 705 MB, against the limit of 1.9 GiB. `bayern` has the largest box, a third larger in square degrees than `austria-east`, the second largest. Scaled by that, its basemap comes to about 0.95 GB, so no region should need a split; the first full run will show it. `rhone-alpes` took its time with both relations listed, and its sizes are from the rebuild without the overlap.
+
+**Places missing from the corners.** Part of some boxes lies in extracts no region reads. There the map is complete, because it comes from VersaTiles, but the region's own places are not: peaks, passes, huts and villages can't be searched and don't appear along a sight line. The share of each box, sea included:
+
+| Region | Not covered |
+|---|---|
+| `rheinland-pfalz` | 45 % |
+| `bayern` | 17 % |
+| `austria-east` | 17 % |
+| `rhone-alpes` | 15 % |
+| `switzerland` | 13 % |
+| `baden-wuerttemberg` | 8 % |
+| `provence-alpes-cote-d-azur` | 7 % |
+| `slovenia` | 1.5 % |
+| `emilia-romagna`, `liguria`, `toscana` | under 1 % |
+| `austria-west`, `lombardia`, `piemonte-valle-d-aosta` | none |
+
+In `austria-east`, half a point of that is a strip of Croatia around Čakovec. Croatia is one of the thirteen extracts, but the strip isn't worth one more file for that job.
+
+**Consequences.**
+- A full run builds eighteen regions and the base pack, and downloads thirteen extracts instead of six. The twelve used here are 6.0 GB; Croatia is the thirteenth.
+- The new regions have no `expect` ranges until the first published build gives real counts. Until then a wrong count fails nothing.
+- `emilia-romagna` merges two large extracts. It added 1.5 GB of files on disk beside them.
+- An edit in OpenStreetMap can open an outline at any time. For a region with one relation the build stops. For a region with several, the part whose outline is open is missing without an error.
+
+**Rejected.**
+- **All of Austria as one region:** scaled the same way, its basemap alone comes to about 1.2 GB in one download.
+- **Every neighbouring extract, as in ADR 0020:** Czechia, Slovakia, Hungary and a row of German and French extracts, for places at the edge of a box.
+- **Thinning the curvature layer to meet 30 MB:** it would drop roads or corners for a reason that no longer exists.

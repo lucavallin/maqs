@@ -21,7 +21,8 @@ from tests.manifest_fixtures import base_report, output, region_report, write_di
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 NOW = datetime(2026, 11, 1, 3, 12, 44, tzinfo=UTC)
-REGIONS = ("triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige")
+# every published region, in file order; test_config.py pins the list
+REGIONS = tuple(load_config(REAL).region_ids(include_fixtures=False))
 
 
 @pytest.fixture

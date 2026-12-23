@@ -21,10 +21,11 @@ Two halves live here:
 
 **Status:** the pipeline builds all six layers of a region (basemap, land
 cover, terrain, trails, places, curvature) and the bundled base packs. The
-latest release is `data-2026-12`, with four regions. The package's four
-products are built and tested; no package version is tagged yet.
+latest release is `data-2026-12`, with four regions; the other fourteen come
+with the next one. The package's four products are built and tested; no package
+version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0036).
+behind it (ADRs 0001–0037).
 
 | | |
 |---|---|
@@ -33,7 +34,7 @@ behind it (ADRs 0001–0036).
 | **Map rendering** | iOS only; on macOS `MaqsUI` builds without MapLibre (ADR 0003) |
 | **Warnings** | errors, from the CI commands (`-Xswiftc -warnings-as-errors`), not from `Package.swift` (ADR 0018) |
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |
-| **Regions** | `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, and the `test` fixture, which is never published |
+| **Regions** | eighteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes` and `provence-alpes-cote-d-azur`; and the `test` fixture, which is never published |
 | **Data releases** | `data-YYYY-MM`, monthly, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
 | **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
 
@@ -277,7 +278,7 @@ this section.
 flowchart LR
     subgraph sources["Sources (no planet download)"]
         VT["VersaTiles planet archives<br/>basemap (Shortbread), land cover, terrain<br/>— remote range requests"]
-        GF["Geofabrik extracts<br/>nord-est and its neighbours<br/>— downloaded once into .cache/"]
+        GF["Geofabrik extracts<br/>a region's own and its neighbours'<br/>— downloaded once into .cache/"]
     end
 
     subgraph pipeline["pipeline/ — Python, pinned CLIs"]
@@ -748,7 +749,7 @@ scripts/
 docs/
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
-├── decisions.md                   # ADRs 0001–0036 in one file
+├── decisions.md                   # ADRs 0001–0037 in one file
 └── superpowers/                   # historical: one dated spec and plan per piece of work, as written before it
                                    #   was built: pipeline skeleton, data layers, manifest and config formats,
                                    #   MaqsCore, release workflow, MaqsTerrain, MaqsData, MaqsUI
@@ -1074,7 +1075,7 @@ position and stay.
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
   manifest, `sources.json` and the compatibility rule.
-- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0036 in one file: the
+- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0037 in one file: the
   Phase 0 verification, Mapterhorn terrain, MaqsUI and macOS, VersaTiles as the
   one provider, road curvature, trail sources, the base pack, the consuming apps'
   requirements, regions, geometry encoding, the data-layer formulas, the

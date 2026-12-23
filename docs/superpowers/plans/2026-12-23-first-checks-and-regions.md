@@ -154,23 +154,23 @@
 | `lombardia` | Lombardy / Lombardia | italy/nord-ovest | 44879 | 8.4978, 44.6799, 11.4277, 46.6354 | italy/nord-est, switzerland |
 | `piemonte-valle-d-aosta` | Piedmont and Aosta Valley / Piemonte e Valle d'Aosta | italy/nord-ovest | 44874, 45155 | 6.6272, 44.0597, 9.2143, 46.4643 | switzerland, france/rhone-alpes, france/provence-alpes-cote-d-azur |
 | `liguria` | Liguria / Liguria | italy/nord-ovest | 301482 | 7.4951, 43.7756, 10.0716, 44.6765 | italy/centro, italy/nord-est, france/provence-alpes-cote-d-azur |
-| `emilia-romagna` | Emilia-Romagna / Emilia-Romagna | italy/nord-est | 42611 | 9.1979, 43.7308, 12.7560, 45.1396 | italy/centro, italy/nord-ovest |
+| `emilia-romagna` | Emilia-Romagna / Emilia-Romagna | italy/nord-est, italy/centro | 42611 | 9.1979, 43.7308, 12.7560, 45.1396 | italy/nord-ovest |
 | `toscana` | Tuscany / Toscana | italy/centro | 41977 | 9.6867, 42.2376, 12.3723, 44.4726 | italy/nord-est, italy/nord-ovest |
-| `austria-west` | Western Austria / Austria occidentale | austria | 74942, 52343, 86539 | 9.5307, 46.6513, 13.9962, 48.0415 | switzerland, liechtenstein, germany/bayern, germany/baden-wuerttemberg, italy/nord-est, slovenia |
+| `austria-west` | Western Austria / Austria occidentale | austria | 74942, 52343, 86539 | 9.5307, 46.6513, 13.9962, 48.0415 | switzerland, liechtenstein, germany/bayern, germany/baden-wuerttemberg, italy/nord-est |
 | `austria-east` | Eastern Austria / Austria orientale | austria | 52345, 35183, 102303, 77189, 109166, 76909 | 12.6568, 46.3722, 17.1608, 49.0206 | slovenia, germany/bayern, italy/nord-est |
 | `switzerland` | Switzerland and Liechtenstein / Svizzera e Liechtenstein | switzerland, liechtenstein | 51701, 1155955 | 5.9559, 45.8179, 10.4922, 47.8085 | austria, italy/nord-ovest, italy/nord-est, germany/baden-wuerttemberg, germany/bayern, france/rhone-alpes |
 | `slovenia` | Slovenia / Slovenia | slovenia | 218657 | 13.3754, 45.4214, 16.5968, 46.8767 | italy/nord-est, austria, croatia |
 | `bayern` | Bavaria / Baviera | germany/bayern | 2145268 | 8.9763, 47.2701, 13.8397, 50.5648 | austria, germany/baden-wuerttemberg, switzerland |
 | `baden-wuerttemberg` | Baden-Württemberg / Baden-Württemberg | germany/baden-wuerttemberg | 62611 | 7.5117, 47.5324, 10.4957, 49.7913 | germany/bayern, germany/rheinland-pfalz, switzerland, austria |
 | `rheinland-pfalz` | Rhineland-Palatinate / Renania-Palatinato | germany/rheinland-pfalz | 62341 | 6.1122, 48.9664, 8.5084, 50.9424 | germany/baden-wuerttemberg |
-| `rhone-alpes` | Rhône-Alpes / Rodano-Alpi | france/rhone-alpes | 7387, 7430, 7434, 7437, 7420, 7378, 4850450, 7425, 7407 | 3.6884, 44.1151, 7.1860, 46.5200 | switzerland, italy/nord-ovest, france/provence-alpes-cote-d-azur |
+| `rhone-alpes` | Rhône-Alpes / Rodano-Alpi | france/rhone-alpes | 7387, 7430, 7434, 7437, 7420, 7378, 7425, 7407 | 3.6884, 44.1151, 7.1860, 46.5200 | switzerland, italy/nord-ovest, france/provence-alpes-cote-d-azur |
 | `provence-alpes-cote-d-azur` | Provence-Alpes-Côte d'Azur / Provenza-Alpi-Costa Azzurra | france/provence-alpes-cote-d-azur | 8654 | 4.2301, 42.9820, 7.7190, 45.1267 | france/rhone-alpes, italy/nord-ovest |
 
 Extract names are under `europe/`. All use `places.extent: bbox`. Neighbours are only extracts some region already needs, so places in a box's corner beyond them are missing; ADR 0037 records that choice and withdraws ADR 0008's 30 MB target.
 
 - [ ] **Step 1: Failing test** `test_the_published_regions`: the eighteen non-fixture ids in file order; every new region has a clip, `places_extent == "bbox"`, and neighbours that are some region's own extract or `europe/croatia`.
 - [ ] **Step 2:** Run it. Expected: FAIL. Add the entries without `expect`; it passes, as do `maqs check-config` and `maqs regions`.
-- [ ] **Step 3:** Build three locally, reusing Task 2's extracts: `switzerland` (two extracts), `austria-east` (the largest box) and `rhone-alpes` (nine clip relations). Expected: every step ok, every file under 1.9 GiB, and the clip holding every relation's outline. A larger file means a split by ADR and a stop to ask.
+- [ ] **Step 3:** Build three locally, reusing Task 2's extracts: `switzerland` (two extracts), `austria-east` (the largest box) and `rhone-alpes` (eight clip relations). Expected: every step ok, every file under 1.9 GiB, and the clip holding every relation's outline. A larger file means a split by ADR and a stop to ask.
 - [ ] **Step 4:** Open the three in the demo on the simulator and check the map, the places and the hillshade at one border and one pass.
 - [ ] **Step 5:** README region list, `docs/architecture.md`, ADR 0037 with the three measured sizes.
 - [ ] **Step 6:** Commit: `feat(regions): the Alps, southern Germany, northern Italy, Slovenia and south-eastern France`

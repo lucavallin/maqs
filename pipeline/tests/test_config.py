@@ -47,9 +47,48 @@ def test_loads_the_real_config():
         "europe/switzerland",
         "europe/italy/nord-ovest",
         "europe/croatia",
+        "europe/france/rhone-alpes",
+        "europe/france/provence-alpes-cote-d-azur",
+        "europe/italy/centro",
+        "europe/liechtenstein",
+        "europe/germany/bayern",
+        "europe/germany/baden-wuerttemberg",
+        "europe/germany/rheinland-pfalz",
     ]
     assert "test" not in cfg.region_ids(include_fixtures=False)
     assert "test" in cfg.region_ids(include_fixtures=True)
+
+
+# The regions of ADR 0009, then those of ADR 0037. A released id is permanent.
+LAUNCH_REGIONS = ["triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige"]
+NEW_REGIONS = [
+    "lombardia",
+    "piemonte-valle-d-aosta",
+    "liguria",
+    "emilia-romagna",
+    "toscana",
+    "austria-west",
+    "austria-east",
+    "switzerland",
+    "slovenia",
+    "bayern",
+    "baden-wuerttemberg",
+    "rheinland-pfalz",
+    "rhone-alpes",
+    "provence-alpes-cote-d-azur",
+]
+
+
+def test_the_published_regions():
+    cfg = load_config(REAL)
+    assert cfg.region_ids(include_fixtures=False) == LAUNCH_REGIONS + NEW_REGIONS
+    own_extracts = {extract for region in cfg.regions for extract in region.extracts}
+    for region in map(cfg.region, NEW_REGIONS):
+        assert region.clip and region.clip["admin"], region.id
+        assert region.places_extent == "bbox", region.id
+        # a neighbour nothing else is cut from would be one more download (ADR 0037)
+        strangers = set(region.places_neighbours) - own_extracts - {"europe/croatia"}
+        assert not strangers, region.id
 
 
 def test_minimal_config(tmp_path):
