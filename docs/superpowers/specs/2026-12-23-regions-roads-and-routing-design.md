@@ -114,8 +114,9 @@ The routing data was 157 MB unpacked and 69 MB compressed, built in 17 s with a 
 Valhalla data is a grid of tiles whose ids only agree within one build. So **one graph is built for all regions together, and each region ships the tiles its boundary touches.** Checked by cutting the trial data into a southern and a northern half: with both installed, a route across the cut had the same length as on the uncut data (58.9 km fastest, 92.0 km curvy); with only one, the engine reported an error or stayed on that side.
 
 - Shared border tiles are identical in both regions, so installing them twice is harmless.
+- The engine doesn't notice a missing region: it can return another route without an error. The router checks the installed regions first.
 - Files from different months never mix. The router uses the newest month installed for all the regions a trip needs, and otherwise reports which regions need an update.
-- The graph build reads road data only, filtered from the extracts, to fit the CI runner. This is the first thing to prove. If it does not fit, the regions are split into groups that don't join, starting with Rhineland-Palatinate, which touches no other region except Baden-Württemberg.
+- The graph build reads road data only, filtered from the extracts, to fit the CI runner. Measured on 2026-12-23: 24.5 GB of disk at the peak, against 85 to 89 GB free on past runs, so one graph stays the plan; memory on a runner is still to prove. If it does not fit, the regions are split into three groups that don't join (ADR 0035).
 
 ### What an app can ask
 

@@ -133,7 +133,7 @@
 - Test: `pipeline/tests/test_steps_places.py`, `Tests/MaqsDataTests/` (the places suites and `Support/LayerFileWriter.swift`)
 
 **Interfaces:**
-- Produces: `places.name_fr` and an FTS column of the same name; `nameFR: String?` on the public place record, beside the existing names. `LayerFile.hasFrenchNames: Bool`, found like `hasJunctions`. `layer_schema_version` stays 1.
+- Produces: `places.name_fr` and an FTS column of the same name; the French name under the key `fr` of the public place record's `localizedNames`, like the other languages. `LayerFile.hasFrenchNames: Bool`, found like `hasJunctions`. `layer_schema_version` stays 1.
 
 - [ ] **Step 1: Failing tests:** `name:fr` is stored and found by search (pipeline and Swift); a places file without the column opens, searches and returns nil for it (Swift).
 - [ ] **Step 2:** Run them. Expected: FAIL.

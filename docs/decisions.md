@@ -1574,6 +1574,45 @@ Rows 38 and 49 stay contested with the status quo, as ADR 0022 records.
 
 ---
 
+## 0035 — On-device routing: Valhalla, one graph for all regions
+
+**Date:** 2026-12-23 · **Status:** accepted, on condition that the speed and memory limits below hold on an iPhone; no runner has built the graph yet
+
+**Context.** Routes between stops, curvy ones included, should be computed on the phone with no network ([design](superpowers/specs/2026-12-23-regions-roads-and-routing-design.md), section 5). Two things could have ruled that out: the engine on a phone, and building data for eighteen regions so that a route can cross from one into the next. Both were tried with throwaway builds.
+
+**Decision.**
+- **The engine is Valhalla** (MIT), through the `valhalla-mobile` package. It is the only one found that has a maintained iOS build and takes a curve preference with each request (`use_curvature`, new in 3.9.2).
+- **One graph is built for all regions together**, and each region ships the graph tiles its box touches. Tile ids agree only within one build, so regions from separate builds don't connect.
+- **The router checks which regions are installed before it asks the engine.** The engine doesn't: see the measurements.
+
+**Measured on the engine** (Valhalla 3.9.2 in `valhalla-mobile` 0.6.6, Trentino-South Tyrol data, seven trips with two sets of options):
+
+| | Limit | Result |
+|---|---|---|
+| Added app size | under 20 MB | 10.1 MB, 2.8 MB compressed |
+| Curvy distance against the Mac | within 1 % | equal on the simulator, not run on a phone |
+| Median time of a trip | under 0.3 s | **not measured on a phone** |
+| Extra memory | under 200 MB | **not measured on a phone**; on the simulator 135 MB from a tile folder, 25 MB from one tar file |
+
+**Measured on the graph** (twelve extracts of one day, 6.0 GB, filtered to 1.7 GB of road data, on a Mac):
+
+- The finished graph is 6.2 GB, 2.5 GB with each tile gzipped. Regions run from 77 MB (Friuli-Venezia Giulia) to 716 MB (Bavaria) gzipped.
+- Built in stages, with files deleted as soon as no later stage reads them, it took 16 minutes and 24.5 GB of disk at its peak. A plain build passed 27.6 GB and was stopped before it finished.
+- That misses the 11 GB limit set beforehand. The limit assumed the 14 GB GitHub guarantees; the `Disk space` step of three `build-maps` runs in November and December 2026 printed 85 to 89 GB free. The graph job therefore checks for 40 GB before it starts and fails with a clear message below that.
+- Memory on a 16 GB runner is open. Resident size reached 36 GB, but that counts memory-mapped files, which the system can write back; the footprint without them peaked at 4.7 GB.
+- Bolzano to Innsbruck with only `trentino-alto-adige` and `austria-west` installed gave the same line, distance and time as the full graph, fastest and curvy.
+- With only `austria-west` installed, the same trip gave another route (122.5 km instead of 119.7 km) and **no error**, because the coarse tiles reach far past a region's box.
+
+**Consequences.**
+- Routing data is large next to the other layers, so it stays a layer an app asks for.
+- The phone reads the tiles from one file per region or caps the engine's cache, whose default is 1 GB.
+- `use_curvature` goes in as raw JSON; the package's typed request has no field for it.
+- The package can't cancel a running request, so the public API must drop a late result or not promise cancellation.
+- If the runner turns out too small, the fallback is three graphs: Italy, Slovenia and Austria; Switzerland and France; Germany. No route would then cross from one group into another.
+- If a phone misses a limit, the other layers ship without routing.
+
+**Rejected:** GraphHopper and BRouter (Java, no maintained way onto iOS), OSRM (the style is fixed when the data is built), Wayfarer (no curve preference, five weeks old, one author), and an own router over the curvature layer, which has no turn restrictions and no residential or unpaved roads.
+
 ## 0036 — A tile file whose source did not change is copied from the last release
 
 **Date:** 2026-12-23 · **Status:** accepted; not yet run on GitHub
