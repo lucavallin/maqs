@@ -113,7 +113,7 @@ def _regions_json(cfg: Config) -> dict:
                 "fixture": r.fixture,
                 "name": {"it": r.name["it"], "en": r.name["en"]},
                 "bbox": list(r.bbox),
-                "geofabrik": (r.osm or {}).get("geofabrik"),
+                "extracts": [*r.extracts, *r.places_neighbours],
             }
             for r in cfg.regions
         ],
@@ -134,10 +134,10 @@ def regions(ctx: click.Context, as_json: bool) -> None:
         click.echo(json.dumps(_regions_json(cfg), ensure_ascii=False))
         return
     for r in cfg.regions:
-        extract = r.osm.get("geofabrik", "-") if r.osm else "-"
         flag = " (fixture)" if r.fixture else ""
         click.echo(
-            f"{r.id}{flag}: {r.name['en']} / {r.name['it']}  bbox={_join(r.bbox)}  osm={extract}"
+            f"{r.id}{flag}: {r.name['en']} / {r.name['it']}  bbox={_join(r.bbox)}"
+            f"  osm={_join(r.extracts) or '-'}"
         )
     for p in cfg.base_packs:
         click.echo(

@@ -539,7 +539,7 @@ def test_regions_json_lists_regions_base_packs_and_extracts():
     ids = [r["id"] for r in doc["regions"]]
     assert ids == ["test", "triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige"]
     test = doc["regions"][0]
-    assert test["fixture"] is True and test["geofabrik"] == "europe/italy/nord-est"
+    assert test["fixture"] is True and test["extracts"] == ["europe/italy/nord-est"]
     assert test["name"] == {"it": "Nevegal (test)", "en": "Nevegal (test)"}
     assert test["bbox"] == [12.21, 46.08, 12.29, 46.13]
     assert all(r["fixture"] is False for r in doc["regions"][1:])
@@ -553,6 +553,35 @@ def test_regions_json_lists_regions_base_packs_and_extracts():
         "europe/croatia",
     ]
     assert [r["id"] for r in doc["regions"] if not r["fixture"]] == ids[1:]
+
+
+def test_regions_json_lists_each_regions_extracts():
+    result = CliRunner().invoke(main, ["--config", str(REAL), "regions", "--json"])
+    assert result.exit_code == 0, result.output
+    extracts = {r["id"]: r["extracts"] for r in json.loads(result.output)["regions"]}
+    # its own, then the neighbours its places reach into: what one build job has to have
+    assert extracts["veneto"] == [
+        "europe/italy/nord-est",
+        "europe/austria",
+        "europe/italy/nord-ovest",
+    ]
+
+
+def test_regions_lists_every_extract_of_a_region_or_a_dash(tmp_path):
+    config = tmp_path / "regions.yaml"
+    config.write_text(
+        "schema_version: 1\n"
+        "regions:\n"
+        "  - { id: a, name: { it: A, en: A }, bbox: [9.4, 47.0, 9.6, 47.2],"
+        " osm: { geofabrik: [europe/switzerland, europe/liechtenstein] } }\n"
+        "  - { id: b, name: { it: B, en: B }, bbox: [12.2, 45.0, 12.3, 45.1] }\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(main, ["--config", str(config), "regions"])
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert lines[0].endswith("osm=europe/switzerland,europe/liechtenstein")
+    assert lines[1].endswith("osm=-")
 
 
 def fetch(*args: str):

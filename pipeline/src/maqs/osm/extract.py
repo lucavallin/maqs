@@ -1,7 +1,8 @@
 """Geofabrik input and the per-region osmium cuts every data layer reads.
 
-The extract is downloaded once and reused, --force included. To refresh it, delete it and
-rebuild with --force, because the cuts made from it (including
+A region names one extract or several, which are merged into one file in the region's cache.
+An extract is downloaded once and reused, --force included. To refresh it, delete it and
+rebuild with --force, because the merged file and the cuts made from it (including
 `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers
 trails,places,curvature` does that without asking VersaTiles for the tile layers again.
 Hiking relations are completed across the clip boundary with osmium's smart strategy, so
@@ -30,15 +31,14 @@ def extract_name(extract: str) -> str:
     return extract.strip("/").replace("/", "-")
 
 
-def region_extract_id(ctx: BuildContext) -> str:
-    """The region's `osm.geofabrik` extract id; FetchError when it has none."""
+def region_extract_ids(ctx: BuildContext) -> tuple[str, ...]:
+    """The region's `osm.geofabrik` extract ids; FetchError when it has none."""
     region = ctx.require_region()
-    extract = (region.osm or {}).get("geofabrik")
-    if not isinstance(extract, str) or not extract:
+    if not region.extracts:
         raise FetchError(
             f"region '{region.id}' has no osm.geofabrik extract; the data layers need one"
         )
-    return extract
+    return region.extracts
 
 
 def _osmium() -> str:
@@ -67,8 +67,39 @@ def fetch_extract(cache: Path, extract: str) -> Path:
 
 
 def geofabrik_pbf(ctx: BuildContext) -> Path:
-    """The region's Geofabrik extract in the cache, downloaded and MD5-checked on first use."""
-    return fetch_extract(ctx.cache, region_extract_id(ctx))
+    """The region's OSM source, each extract downloaded and MD5-checked on first use.
+
+    One extract is the download itself, in the shared cache. Several are merged into
+    `<cache>/<region>/source.osm.pbf`; --force merges them again.
+    """
+    extract_ids = region_extract_ids(ctx)
+    if len(extract_ids) == 1:
+        return fetch_extract(ctx.cache, extract_ids[0])
+    dst = ctx.cache / ctx.require_region().id / "source.osm.pbf"
+    if dst.exists() and not ctx.force:
+        return dst
+    sources = [fetch_extract(ctx.cache, extract_id) for extract_id in extract_ids]
+    timestamp = _shared_timestamp(ctx, dict(zip(extract_ids, sources, strict=True)))
+    # osmium merge drops its inputs' headers, and the data layers' osm_timestamp is read from here.
+    header = [f"--output-header=osmosis_replication_timestamp={timestamp}"] if timestamp else []
+    _run_into([_osmium(), "merge", *header, *map(str, sources)], dst)
+    return dst
+
+
+def _shared_timestamp(ctx: BuildContext, sources: dict[str, Path]) -> str | None:
+    """The replication timestamp every extract carries; FetchError when they differ.
+
+    osmium merge keeps every version of an object, so a road on the border of two extracts cut
+    at different times would come out twice.
+    """
+    timestamps = {extract_id: osm_timestamp(pbf) for extract_id, pbf in sources.items()}
+    if len(set(timestamps.values())) > 1:
+        dates = ", ".join(f"{e} ({t or 'no date'})" for e, t in timestamps.items())
+        raise FetchError(
+            f"region '{ctx.label}' needs extracts of one date, got {dates}; delete them from"
+            f" {ctx.cache / 'geofabrik'} and rebuild with --force to download them together"
+        )
+    return next(iter(timestamps.values()))
 
 
 def _run_into(argv: Sequence[str], dst: Path) -> list[str]:
@@ -100,9 +131,10 @@ def tags_filter(src: Path, dst: Path, expressions: Sequence[str]) -> list[str]:
 
 
 def hiking_pbf(ctx: BuildContext) -> Path:
-    """The uncut extract's `route=hiking` relations with their members, cached beside it."""
+    """The uncut source's `route=hiking` relations with their members, cached beside it."""
     src = geofabrik_pbf(ctx)
-    dst = src.with_name(src.name.replace("-latest.osm.pbf", "-hiking.osm.pbf"))
+    stem = src.name.removesuffix(".osm.pbf").removesuffix("-latest")
+    dst = src.with_name(f"{stem}-hiking.osm.pbf")
     if dst.exists() and not ctx.force:
         return dst
     tags_filter(src, dst, ["r/route=hiking"])
@@ -208,7 +240,7 @@ def _cut(ctx: BuildContext, src: Path, dst: Path, strategy: Sequence[str]) -> No
 
 
 def region_pbf(ctx: BuildContext) -> Path:
-    """The extract cut to the region's clip, else its box, with complete ways.
+    """The region's source cut to its clip, else its box, with complete ways.
 
     Cached as `<cache>/<region>/region.osm.pbf`; --force rebuilds it.
     """
@@ -262,7 +294,7 @@ def places_pbf(ctx: BuildContext, expressions: Sequence[str]) -> Path:
     if dst.exists() and not ctx.force:
         return dst
     cuts: list[Path] = []
-    for extract_id in (region_extract_id(ctx), *region.places_neighbours):
+    for extract_id in (*region_extract_ids(ctx), *region.places_neighbours):
         name = extract_name(extract_id)
         filtered = ctx.cache / region.id / f"places-filtered-{name}.osm.pbf"
         if ctx.force or not filtered.exists():

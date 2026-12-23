@@ -24,6 +24,14 @@
     "id": { "type": "string" },
     "strings": { "type": "array", "items": { "type": "string" } },
     "extract": { "type": "string", "minLength": 1 },
+    "extracts": {
+      "$comment": "One extract, or a list of them. Each keyword binds only the type it is about; an anyOf would hide which rule failed.",
+      "type": ["string", "array"],
+      "minLength": 1,
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/extract" }
+    },
     "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
     "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
     "rowRange": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } },
@@ -56,7 +64,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["geofabrik"],
-          "properties": { "geofabrik": { "$ref": "#/$defs/extract" } }
+          "properties": { "geofabrik": { "$ref": "#/$defs/extracts" } }
         },
         "clip": {
           "type": "object",

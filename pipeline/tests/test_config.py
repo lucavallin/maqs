@@ -339,8 +339,24 @@ def _region_with(line: str) -> str:
         ),
         pytest.param(
             _region_with("osm: { geofabrik: 5 }"),
-            "region 'a': osm.geofabrik: 5 is not of type 'string'",
+            "region 'a': osm.geofabrik: 5 is not of type 'string', 'array'",
             id="osm-geofabrik-int",
+        ),
+        pytest.param(
+            _region_with("osm: { geofabrik: [] }"),
+            "region 'a': osm.geofabrik: [] should be non-empty",
+            id="osm-geofabrik-empty-list",
+        ),
+        pytest.param(
+            _region_with("osm: { geofabrik: [europe/austria, ''] }"),
+            "region 'a': osm.geofabrik[1]: '' should be non-empty",
+            id="osm-geofabrik-list-empty-name",
+        ),
+        pytest.param(
+            _region_with("osm: { geofabrik: [europe/austria, europe/austria] }"),
+            "region 'a': osm.geofabrik: ['europe/austria', 'europe/austria']"
+            " has non-unique elements",
+            id="osm-geofabrik-list-twice",
         ),
         pytest.param(
             _region_with("clip: [43648]"),
@@ -503,6 +519,33 @@ def test_real_config_has_veneto_expectations():
 def test_places_follow_the_clip_by_default(tmp_path):
     r = load_config(write(tmp_path, MINIMAL)).region("a")
     assert r.places_extent == "clip" and r.places_neighbours == ()
+
+
+def test_a_region_names_one_or_several_extracts(tmp_path):
+    def extracts(geofabrik):
+        text = _region_with(f"osm: {{ geofabrik: {geofabrik} }}")
+        return load_config(write(tmp_path, text)).region("a").extracts
+
+    assert extracts("europe/switzerland") == ("europe/switzerland",)
+    assert extracts("[europe/switzerland, europe/liechtenstein]") == (
+        "europe/switzerland",
+        "europe/liechtenstein",
+    )
+    with pytest.raises(ConfigError):
+        extracts("[]")
+    assert load_config(write(tmp_path, MINIMAL)).region("a").extracts == ()
+
+
+def test_a_build_needs_every_extract_a_region_names(tmp_path):
+    text = with_region_key(
+        "osm: { geofabrik: [europe/switzerland, europe/liechtenstein] }\n"
+        "    places: { extent: bbox, neighbours: [europe/austria] }"
+    )
+    assert load_config(write(tmp_path, text)).geofabrik_extracts() == [
+        "europe/switzerland",
+        "europe/liechtenstein",
+        "europe/austria",
+    ]
 
 
 def test_places_can_cover_the_box_from_the_neighbouring_extracts(tmp_path):

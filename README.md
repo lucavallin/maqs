@@ -304,8 +304,8 @@ flowchart LR
   cut from VersaTiles' planet archives by remote range requests: no planet ever
   lands on the runner (ADR 0004).
 - **Data layers** (trails, places, curvature) read the region's Geofabrik
-  extract, filtered and cut with osmium, then parsed with pyosmium. Each writes
-  one SQLite file with an R\*Tree and, for trails and places, an FTS5 index and
+  extract (or several, merged), filtered and cut with osmium, then parsed with
+  pyosmium. Each writes one SQLite file with an R\*Tree and, for trails and places, an FTS5 index and
   a vector overlay for the map.
 - **Every output is validated** before it is reported, and every build writes
   a `build-report.json`: what was built, from what, with which tools. The

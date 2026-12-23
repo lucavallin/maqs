@@ -82,7 +82,7 @@ class Region:
     id: str
     name: dict[str, str]
     bbox: Bbox
-    osm: dict[str, str] | None
+    osm: dict[str, str | list[str]] | None
     clip: dict | None
     fixture: bool
     hd_max_zoom: int | None
@@ -93,6 +93,12 @@ class Region:
     # place in the box, where its terrain is, from its own extract and the neighbours (ADR 0020).
     places_extent: str = "clip"
     places_neighbours: tuple[str, ...] = ()
+
+    @property
+    def extracts(self) -> tuple[str, ...]:
+        """The Geofabrik extracts the region is cut from, in file order; empty without `osm`."""
+        named = (self.osm or {}).get("geofabrik", [])
+        return (named,) if isinstance(named, str) else tuple(named)
 
 
 @dataclass(frozen=True)
@@ -130,8 +136,7 @@ class Config:
         neighbours."""
         seen: list[str] = []
         for r in self.regions:
-            own = [r.osm["geofabrik"]] if r.osm and r.osm.get("geofabrik") else []
-            for extract in (*own, *r.places_neighbours):
+            for extract in (*r.extracts, *r.places_neighbours):
                 if extract not in seen:
                     seen.append(extract)
         return seen

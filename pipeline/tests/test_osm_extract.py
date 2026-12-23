@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import osmium
+import osmium.osm.mutable as mutable
 import pytest
 
 from maqs import tools
@@ -101,13 +103,13 @@ def test_require_region_returns_region_or_raises(cfg, tmp_path):
         base.require_region()
 
 
-def test_region_extract_id_requires_osm(cfg, tmp_path):
+def test_region_extract_ids_require_osm(cfg, tmp_path):
     ctx = make_ctx(cfg, tmp_path, "veneto")
-    assert extract.region_extract_id(ctx) == "europe/italy/nord-est"
+    assert extract.region_extract_ids(ctx) == ("europe/italy/nord-est",)
     no_osm = dataclasses.replace(cfg.region("veneto"), osm=None)
     ctx2 = dataclasses.replace(ctx, region=no_osm)
     with pytest.raises(FetchError, match="no osm.geofabrik"):
-        extract.region_extract_id(ctx2)
+        extract.region_extract_ids(ctx2)
 
 
 def test_geofabrik_pbf_downloads_once_with_md5_check(veneto, monkeypatch):
@@ -449,3 +451,148 @@ def test_places_pbf_keeps_the_region_cut_without_a_box_extent(
     out = extract.places_pbf(test_region, ["n/natural=peak"])
     assert out == test_region.cache / "test" / "places.osm.pbf"
     assert [c[1] for c in calls] == ["extract", "tags-filter"]
+
+
+ALPINE = ("europe/switzerland", "europe/liechtenstein")
+SAME_DAY = "2026-12-01T20:21:06Z"
+
+
+@pytest.fixture
+def merged_region(cfg, tmp_path):
+    """A context whose region is cut from two extracts."""
+    region = dataclasses.replace(cfg.region("test"), osm={"geofabrik": list(ALPINE)})
+    return dataclasses.replace(make_ctx(cfg, tmp_path, "test"), region=region)
+
+
+def write_extract(ctx, extract_id, node_ids, timestamp):
+    """A cached extract of bare nodes, with the replication timestamp Geofabrik writes."""
+    path = ctx.cache / "geofabrik" / f"{extract.extract_name(extract_id)}-latest.osm.pbf"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = osmium.io.Header()
+    if timestamp is not None:
+        header.set("osmosis_replication_timestamp", timestamp)
+    with osmium.SimpleWriter(str(path), overwrite=True, header=header) as writer:
+        for node_id in node_ids:
+            writer.add_node(mutable.Node(id=node_id, version=1, location=(9.5, 47.1)))
+    return path
+
+
+def node_ids_of(pbf):
+    return [node.id for node in osmium.FileProcessor(str(pbf), osmium.osm.NODE)]
+
+
+def run_osmium_in_python(monkeypatch):
+    """The suite runs without the osmium command, so `fileinfo` and `merge` are done here by
+    pyosmium. Like the command, merge writes an object the inputs share once and carries over
+    none of their headers, only what --output-header names. tags-filter copies its input."""
+    calls: list[list[str]] = []
+
+    def fake_run(argv, **kw):
+        argv = [str(a) for a in argv]
+        calls.append(argv)
+        if argv[1] == "fileinfo":
+            option = argv[argv.index("-g") + 1].removeprefix("header.option.")
+            with osmium.io.Reader(argv[-1]) as reader:
+                value = reader.header().get(option)
+            return subprocess.CompletedProcess(argv, 0, f"{value}\n", "")
+        out = argv[argv.index("-o") + 1]
+        inputs = [a for a in argv[2 : argv.index("-o")] if a.endswith(".osm.pbf")]
+        header = osmium.io.Header()
+        for a in argv:
+            if a.startswith("--output-header="):
+                header.set(*a.removeprefix("--output-header=").split("=", 1))
+        with osmium.SimpleWriter(out, overwrite=True, header=header) as writer:
+            for node_id in sorted({n for pbf in inputs for n in node_ids_of(pbf)}):
+                writer.add_node(mutable.Node(id=node_id, version=1, location=(9.5, 47.1)))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(tools, "run", fake_run)
+    return calls
+
+
+def test_geofabrik_pbf_of_one_extract_is_the_download_itself(
+    veneto, osmium_bin, no_download, monkeypatch
+):
+    calls = record_runs(monkeypatch)
+    src = seed_geofabrik(veneto)
+    assert extract.geofabrik_pbf(veneto) == src
+    assert calls == []
+
+
+def test_geofabrik_pbf_merges_several_extracts_into_the_regions_cache(
+    merged_region, osmium_bin, no_download, monkeypatch
+):
+    calls = run_osmium_in_python(monkeypatch)
+    write_extract(merged_region, ALPINE[0], [1, 2], SAME_DAY)
+    write_extract(merged_region, ALPINE[1], [2, 3], SAME_DAY)
+    out = extract.geofabrik_pbf(merged_region)
+    assert out == merged_region.cache / "test" / "source.osm.pbf"
+    assert node_ids_of(out) == [1, 2, 3]
+    merges = [c for c in calls if c[1] == "merge"]
+    assert len(merges) == 1
+    assert extract.geofabrik_pbf(merged_region) == out
+    assert [c for c in calls if c[1] == "merge"] == merges  # reused
+    merged_region.force = True
+    extract.geofabrik_pbf(merged_region)
+    assert len([c for c in calls if c[1] == "merge"]) == 2
+
+
+def test_a_merged_file_keeps_the_date_its_extracts_share(
+    merged_region, osmium_bin, no_download, monkeypatch
+):
+    run_osmium_in_python(monkeypatch)
+    write_extract(merged_region, ALPINE[0], [1], SAME_DAY)
+    write_extract(merged_region, ALPINE[1], [2], SAME_DAY)
+    assert extract.osm_timestamp(extract.geofabrik_pbf(merged_region)) == SAME_DAY
+
+
+def test_extracts_without_a_date_merge_into_a_file_without_one(
+    merged_region, osmium_bin, no_download, monkeypatch
+):
+    run_osmium_in_python(monkeypatch)
+    write_extract(merged_region, ALPINE[0], [1], None)
+    write_extract(merged_region, ALPINE[1], [2], None)
+    assert extract.osm_timestamp(extract.geofabrik_pbf(merged_region)) is None
+
+
+@pytest.mark.parametrize(
+    "other, shown", [("2026-12-02T20:21:06Z", "2026-12-02T20:21:06Z"), (None, "no date")]
+)
+def test_extracts_of_different_dates_are_refused(
+    merged_region, osmium_bin, no_download, monkeypatch, other, shown
+):
+    run_osmium_in_python(monkeypatch)
+    write_extract(merged_region, ALPINE[0], [1], SAME_DAY)
+    write_extract(merged_region, ALPINE[1], [2], other)
+    with pytest.raises(FetchError) as exc:
+        extract.geofabrik_pbf(merged_region)
+    assert f"europe/switzerland ({SAME_DAY})" in str(exc.value)
+    assert f"europe/liechtenstein ({shown})" in str(exc.value)
+    assert not (merged_region.cache / "test" / "source.osm.pbf").exists()
+
+
+def test_hiking_pbf_of_a_merged_region_sits_in_the_regions_cache(
+    merged_region, osmium_bin, no_download, monkeypatch
+):
+    calls = run_osmium_in_python(monkeypatch)
+    write_extract(merged_region, ALPINE[0], [1], SAME_DAY)
+    write_extract(merged_region, ALPINE[1], [2], SAME_DAY)
+    out = extract.hiking_pbf(merged_region)
+    assert out == merged_region.cache / "test" / "source-hiking.osm.pbf"
+    assert out.exists()
+    source = merged_region.cache / "test" / "source.osm.pbf"
+    assert calls[-1][:-3] == ["/usr/bin/osmium", "tags-filter", str(source), "r/route=hiking"]
+
+
+def test_places_pbf_reads_each_of_a_regions_extracts_then_the_neighbours(
+    merged_region, osmium_bin, no_download, monkeypatch
+):
+    calls = record_runs(monkeypatch)
+    region = dataclasses.replace(
+        merged_region.region, places_extent="bbox", places_neighbours=("europe/austria",)
+    )
+    ctx = dataclasses.replace(merged_region, region=region)
+    sources = [seed_extract(ctx, e) for e in (*ALPINE, "europe/austria")]
+    extract.places_pbf(ctx, ["n/natural=peak"])
+    assert [c[2] for c in calls if c[1] == "tags-filter"] == [str(s) for s in sources]
+    assert len([c for c in calls if c[1] == "merge"]) == 1  # the cuts only, not the extracts
