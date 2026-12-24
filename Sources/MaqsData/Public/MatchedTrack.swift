@@ -16,7 +16,7 @@ public struct MatchedTrack: Sendable {
     /// accuracies together, which is 50 m for two fixes of 10 m. On made-up trips over real roads it came out 3 % too
     /// long at an error of 5 m, 6 % at 10 m, 10 % when that error drifts, and 36 % at 15 m, where some road counts here
     /// too. On tight bends it is too short, because what lies closer together than that distance is cut off: hairpins 20 m
-    /// apart can lose a quarter of their length at 10 m. It relies on the stated accuracies: when they are better than
+    /// apart can lose a third or more of their length at 10 m. It relies on the stated accuracies: when they are better than
     /// the fixes are, the errors add up and the length comes out far too long.
     public let offRoadLength: Double
     /// Metres of which the track doesn't say where they were travelled:
