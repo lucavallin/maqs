@@ -21,6 +21,7 @@ final class SnapshotTiles: Sendable {
         var isLate = false
         /// The picture's requests that went to the network.
         var tasks: [URLSessionDataTask] = []
+        var requests = SnapshotRequests()
     }
 
     private let state = Mutex(State())
@@ -43,6 +44,27 @@ final class SnapshotTiles: Sendable {
 
     /// How many tiles the picture is missing.
     var missing: Int { state.withLock { $0.missing } }
+
+    /// The picture's requests so far, tiles and glyphs.
+    var requests: SnapshotRequests { state.withLock { $0.requests } }
+
+    /// Counts `request`, a tile or glyphs, and gives the number of its picture; nil when a map asks.
+    func asked(_ request: URLRequest) -> Int? {
+        guard request.url?.absoluteString.hasSuffix(Self.mark) == true else { return nil }
+        return state.withLock { state in
+            state.requests.asked += 1
+            return state.picture
+        }
+    }
+
+    /// Counts the answer to a request of `picture`.
+    func answered(_ picture: Int) {
+        state.withLock { state in
+            guard state.picture == picture else { return }
+            state.requests.answered += 1
+            state.requests.lastAnswer = .now
+        }
+    }
 
     /// The tile `request` asks for on a picture; nil when a map asks.
     ///
@@ -80,6 +102,13 @@ final class SnapshotTiles: Sendable {
         }
         if isLate { task.cancel() }
     }
+}
+
+/// How many requests a still picture sent and got an answer to, for the log.
+struct SnapshotRequests: Sendable {
+    var asked = 0
+    var answered = 0
+    var lastAnswer: ContinuousClock.Instant?
 }
 
 /// One tile a still picture asks for.

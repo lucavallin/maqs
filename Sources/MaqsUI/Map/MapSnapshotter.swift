@@ -73,21 +73,29 @@ import os
 
     private func result(_ request: MapSnapshotRequest, _ camera: SnapshotCamera,
                         deadline: ContinuousClock.Instant) async -> Result<MapSnapshot, MapError> {
+        let stages = SnapshotStages(deadline: deadline)
         do throws(MapError) {
             guard await SnapshotQueue.shared.enter() else { throw MapError.snapshotFailed }
             defer { SnapshotQueue.shared.leave() }
-            return .success(try await draw(request, camera, deadline: deadline))
+            stages.pass("turn")
+            return .success(try await draw(request, camera, deadline: deadline, stages))
         } catch {
+            if error == .snapshotFailed {
+                let failure = stages.failure(isCancelled: Task.isCancelled, requests: SnapshotTiles.shared.requests)
+                logger.error("map snapshot failed, \(failure, privacy: .public)")
+            }
             return .failure(error)
         }
     }
 
     /// Draws one picture, alone in the process. Cancelling the task ends every wait in it.
     private func draw(_ request: MapSnapshotRequest, _ camera: SnapshotCamera,
-                      deadline: ContinuousClock.Instant) async throws(MapError) -> MapSnapshot {
+                      deadline: ContinuousClock.Instant,
+                      _ stages: SnapshotStages) async throws(MapError) -> MapSnapshot {
         let interval = signposter.beginInterval("snapshot", id: signposter.makeSignpostID())
         defer { signposter.endInterval("snapshot", interval) }
         let style = try await styles().json(dark: request.dark)
+        stages.pass("style")
         let credits = map.credits
         let markers = markers(request)
         let areaColors = AreaFeatures.colors(
@@ -103,12 +111,13 @@ import os
         defer { SnapshotTiles.shared.stopWaiting() }
         let settling = Task {
             do { try await Task.sleep(until: deadline - request.timeout / 5, clock: .continuous) } catch { return }
+            let progress = stages.progress(SnapshotTiles.shared.requests)
+            logger.notice("map snapshot not drawn yet after \(progress, privacy: .public)")
             SnapshotTiles.shared.stopWaiting()
         }
         defer { settling.cancel() }
-        guard let drawn = await SnapshotDrawing(style: file, camera: camera, images: markers.images).image() else {
-            throw .snapshotFailed
-        }
+        let drawing = SnapshotDrawing(style: file, camera: camera, images: markers.images, stages: stages)
+        guard let drawn = await drawing.image() else { throw .snapshotFailed }
         let missing = SnapshotTiles.shared.missing
         logger.info("map snapshot drawn: \(missing, privacy: .public) tiles missing")
         let (image, drawsCredits) = await Self.finish(
@@ -184,9 +193,11 @@ import os
 @MainActor private final class SnapshotDrawing: NSObject, @preconcurrency MLNMapSnapshotterDelegate {
     private let snapshotter: MLNMapSnapshotter
     private let images: [String: UIImage]
+    private let stages: SnapshotStages
     private let drawn = OneValue<UIImage>()
 
-    init(style: URL, camera: SnapshotCamera, images: [String: UIImage]) {
+    init(style: URL, camera: SnapshotCamera, images: [String: UIImage], stages: SnapshotStages) {
+        self.stages = stages
         let options = MLNMapSnapshotOptions(
             styleURL: style,
             camera: MLNMapCamera(lookingAtCenter: camera.center, acrossDistance: 1, pitch: 0, heading: 0),
@@ -208,29 +219,32 @@ import os
     }
 
     private func start() {
+        stages.pass("started")
+        stages.asksForTiles = true
         snapshotter.delegate = self
         snapshotter.start { snapshot, error in
             let image = snapshot?.image
             MainActor.assumeIsolated {
-                if let error { Self.log(error) }
+                if let error { self.note(error) }
                 self.drawn.settle(image)
             }
         }
     }
 
     func mapSnapshotter(_ snapshotter: MLNMapSnapshotter, didFinishLoading style: MLNStyle) {
+        stages.pass("loaded")
         for (name, image) in images { style.setImage(image, forName: name) }
     }
 
     func mapSnapshotterDidFail(_ snapshotter: MLNMapSnapshotter, withError error: any Error) {
-        Self.log(error)
+        note(error)
         drawn.settle(nil)
     }
 
-    /// The domain and code only: MapLibre's message may name a file or a tile, which says where the picture looks.
-    private static func log(_ error: any Error) {
+    /// Kept for the log line of the failure.
+    private func note(_ error: any Error) {
         let nsError = error as NSError
-        logger.error("map snapshot failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+        stages.error = "\(nsError.domain) \(nsError.code)"
     }
 }
 #endif

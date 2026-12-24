@@ -312,7 +312,7 @@ A solid `MapLine` that is not active and has no colour of its own looks exactly 
 - once a minute, the gateway's counts for that minute when any changed (local, empty, online, base, failed, stale template);
 - each 429 at debug level with its tile coordinates `privacy: .private`, the start and end of each pause, a redirect to another scheme, host or port that the gateway refuses (a notice with the status), and an online body over the cap, its tile private;
 - a drawn layer with no credit, when it first has none; content holding a value JSON cannot carry; a content source MapLibre could not update, its message private; a bundled file that cannot be read;
-- each still picture drawn, with the number of tiles it is missing, and one that failed, by its error domain and code only;
+- each still picture drawn, with the number of tiles it is missing; one that failed, with the reason (MapLibre's error by domain and code only, out of time, or cancelled), when it got to each stage and how many of its requests were answered; and the same, without a reason, for one not drawn when four fifths of its time is over;
 - each clearing of MapLibre's tile cache, and a failed one by its error domain and code, with MapLibre's message private;
 - at debug level, dropped points and markers, a marker drawn unranked for a non-finite rank, camera requests ignored as invalid or while the location is hidden, and a tile answer dropped because its load was stopped.
 

@@ -32,6 +32,20 @@ extension SharedGatewaySuite.TileGatewayTests {
             #expect(gateway.server.requests.isEmpty)
         }
 
+        /// For the log line of a picture that failed. A map's requests do not count.
+        @Test func aPicturesRequestsAndTheirAnswersAreCounted() async throws {
+            GatewayState.shared.setTable(Tests.region(try gateway.writeArchive("r.pmtiles", [(Tests.inside, Data("tile".utf8))])))
+            gateway.configure()
+            _ = try await get(Tests.inside)
+            _ = try await get(Tests.outside)
+            _ = try await gateway.get(Tests.inside)
+            let requests = SnapshotTiles.shared.requests
+            #expect(requests.asked == 2 && requests.answered == 2)
+            #expect(requests.lastAnswer != nil)
+            SnapshotTiles.shared.begin()
+            #expect(SnapshotTiles.shared.requests.asked == 0)
+        }
+
         @Test func aRegionThatHasNothingThereIsComplete() async throws {
             GatewayState.shared.setTable(Tests.region(try gateway.writeArchive("r.pmtiles", [(Tests.inside, Data("tile".utf8))])))
             gateway.configure()

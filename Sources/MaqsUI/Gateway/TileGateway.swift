@@ -20,7 +20,8 @@ internal import Synchronization
 final class TileGateway: URLProtocol, @unchecked Sendable {
     private struct Loading {
         var task: URLSessionDataTask?
-        /// Set when a still picture asks.
+        /// Set when a still picture asks: its number, and the tile unless it asks for glyphs.
+        var picture: Int?
         var tile: SnapshotTile?
         /// The tile, when it was routed to the network.
         var online: OnlineTile?
@@ -44,6 +45,8 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        let picture = SnapshotTiles.shared.asked(request)
+        loading.withLock { $0.picture = picture }
         if let glyphs = SnapshotGlyphs.answer(to: request) {
             deliver(glyphs)
             return
@@ -114,6 +117,7 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
     }
 
     private func deliver(_ answer: TileAnswer) {
+        if let picture = loading.withLock({ $0.picture }) { SnapshotTiles.shared.answered(picture) }
         switch forPicture(answer) ?? answer {
         case .response(let response, let body):
             // MapLibre's session has no URL cache; its ambient cache stores what it receives on its own.

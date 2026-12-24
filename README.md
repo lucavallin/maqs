@@ -643,6 +643,7 @@ MaqsUI/
 │   ├── MapSnapshotter.swift       # still pictures: MapLibre's snapshotter with a map's style, one at a time
 │   ├── SnapshotCamera.swift       # where a still picture looks: fitting a box, a coordinate's place on it
 │   ├── SnapshotQueue.swift        # the turns of the pictures of the process; a value waited for once
+│   ├── SnapshotStages.swift       # how far a picture got and when, for the log line of one that failed
 │   ├── SnapshotStyleFile.swift    # the protected temporary file a picture's style goes through
 │   ├── AreaLayer.swift            # the filled areas in the loaded style: the outlines when they change, else only colours
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
