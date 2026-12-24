@@ -1917,14 +1917,14 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 
 | Share of the distance | Target | Error 5 m | Error 10 m | For comparison, 15 m | 10 m, drifting |
 |---|---|---|---|---|---|
-| on a road, another road named | under 0.5 % | 0.18 % | 0.41 % | 0.53 % | 0.61 % |
+| on a road, a road named that isn't ridden within 30 m | under 0.5 % | 0.18 % | 0.41 % | 0.53 % | 0.61 % |
 | on a road, `unsure` or `offKnownRoads` | under 5 % | 1.8 % | 3.4 % | 9.9 % | 5.4 % |
 | on a street, a road named | under 5 % | 1.6 % | 2.3 % | 2.2 % | 3.4 % |
 
-- A road counts as right when the trip rides it within 30 m of the position, because at a junction the error decides which of two is nearer. Counted by the way at the exact position, another 1.3 % (5 m) and 2.2 % (10 m) have the neighbouring one. The direction is wrong for 0.01 % (5 m) and 0.02 % (10 m).
+- A road counts as right when the trip rides it within 30 m of the position, because at a junction the error decides which of two is nearer. On the strict reading, by the way at the exact position, another road is named for 1.5 % of the distance at 5 m and 2.6 % at 10 m, and the target of 0.5 % is missed. The direction is wrong for 0.01 % (5 m) and 0.02 % (10 m).
 - *Drifting* means that the error changes slowly, over about 20 s, instead of anew each second. Real receivers behave more like that, so the column is the fairer warning: two of its numbers miss the targets set for the others.
 - The same trips moved 20 m to the right, as on a street that runs beside a road all the way: a road is named for 0.7 % of the distance at 5 m and 4.3 % at 10 m, and the answer is `unsure` for 0.3 % and 5.7 %.
-- An update takes 0.03 to 0.05 ms on average in a release build on a Mac, 0.5 ms or less for 99 in 100, and 14 ms at the longest. On a phone it is not measured, and neither is a real ride.
+- An update takes 0.03 to 0.06 ms on average in a release build on a Mac at 5 to 15 m, 0.5 ms or less for 99 in 100, and 14 ms at the longest. At 30 and 50 m, the vaguest that still counts, more roads are near and the search goes further: 0.11 ms on average, 1.5 ms for 99 in 100, 27 ms at the longest. On a phone it is not measured, and neither is a real ride.
 
 **Consequences.**
 - An app gets the corners ahead from its positions with two calls and no geometry of its own.

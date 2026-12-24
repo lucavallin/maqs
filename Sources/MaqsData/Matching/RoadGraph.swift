@@ -48,7 +48,9 @@ struct RoadGraph {
     private let maximumSize: Int
     private var roads: [RoadSegment.ID: Road] = [:]
     private var branches: [Int64: [Branch]] = [:]
-    /// The vertices, junction points and branches kept.
+    /// Roads asked for by id that no open file holds.
+    private var missing: Set<RoadSegment.ID> = []
+    /// The vertices, junction points and branches kept, and the roads known to be missing.
     private(set) var size = 0
 
     init(files: [LayerFile], maximumSize: Int = RoadGraph.maximumSize) {
@@ -65,7 +67,7 @@ struct RoadGraph {
     mutating func places(
         near fix: PositionFix, holding held: Set<RoadSegment.ID> = []
     ) throws(QueryError) -> [MatchPlace] {
-        if size > maximumSize { (roads, branches, size) = ([:], [:], 0) }
+        if size > maximumSize { (roads, branches, missing, size) = ([:], [:], [], 0) }
         let reach = MatchModel.reach(accuracy: fix.accuracy)
         let heldReach = held.isEmpty ? reach : MatchModel.heldReach(accuracy: fix.accuracy)
         let box = QueryArea(around: fix.coordinate, reaching: heldReach)
@@ -152,8 +154,13 @@ struct RoadGraph {
     mutating func road(_ id: RoadSegment.ID) throws(QueryError) -> Road? {
         if let known = roads[id] { return known }
         // Only a road that was dropped, or known before the files changed, gets here: finding one by id reads the
-        // whole table.
-        guard let stored = try SegmentRows.lookUp(id, in: files) else { return nil }
+        // whole table. One that is gone is remembered, as a state asks for it again with every fix.
+        if missing.contains(id) { return nil }
+        guard let stored = try SegmentRows.lookUp(id, in: files) else {
+            missing.insert(id)
+            size += 1
+            return nil
+        }
         return keep(stored, points: try LookaheadWalk(files: files, distance: 0).junctionPoints(of: stored))
     }
 

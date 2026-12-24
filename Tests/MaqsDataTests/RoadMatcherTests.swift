@@ -400,6 +400,56 @@ import Testing
         #expect(Set(answers.compactMap(\.road)) == [100, 200, 300])
     }
 
+    @Test func withoutTheJunctionsTableAnUnlinkedRoadIsFoundAgain() async throws {
+        let url = directory.url.appending(path: "ends-only.sqlite")
+        try RoadNetwork(Self.long).write(to: url, junctions: .none)
+        let roads = try Roads(files: [url])
+        // Where ways meet at their ends nothing changes.
+        let straight = SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8)
+        #expect(try await matched(answers(RoadMatcher(roads: roads), straight.fixes())) >= 0.95)
+        // The side road leaves way 100 half way along it, after 702 m, which this file doesn't say.
+        let turning = SyntheticTrace(line: [(0, 0), (700, 60), (760, 700)], noise: 5, courseNoise: 8)
+        let answers = try await answers(RoadMatcher(roads: roads), turning.fixes())
+        #expect(answers[5..<45].allSatisfy { $0 == .road(100, .forward) })
+        #expect(answers[62...].allSatisfy { $0 == .road(300, .forward) })
+    }
+
+    @Test func twoMatchersOnOneReaderDoNotDisturbEachOther() async throws {
+        let first = SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8, seed: 1).fixes()
+        let second = SyntheticTrace(line: Self.longLine.reversed(), noise: 5, courseNoise: 8, seed: 2).fixes()
+        let firstAlone = try await answers(RoadMatcher(roads: try roads(Self.long)), first)
+        let secondAlone = try await answers(RoadMatcher(roads: try roads(Self.long)), second)
+        let shared = try roads(Self.long)
+        let (one, other) = (RoadMatcher(roads: shared), RoadMatcher(roads: shared))
+        var together: (first: [Answer], second: [Answer]) = ([], [])
+        for (a, b) in zip(first, second) {
+            together.first.append(Answer(try await one.update(a)))
+            together.second.append(Answer(try await other.update(b)))
+        }
+        #expect(together.first == firstAlone)
+        #expect(together.second == secondAlone)
+        #expect(firstAlone.last == .road(200, .forward) && secondAlone.last == .road(100, .backward))
+    }
+
+    @Test func overlappingUpdatesNeverMixTheirStates() async throws {
+        let roads = try roads(Self.long)
+        let matcher = RoadMatcher(roads: roads)
+        let fixes = SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8).fixes()
+        #expect(try await answers(matcher, Array(fixes.prefix(5))).last == .road(100, .forward))
+        // Four at a time in any order: one that comes after a later one is ignored.
+        for start in stride(from: 5, to: fixes.count, by: 4) {
+            let batch = fixes[start..<min(start + 4, fixes.count)]
+            let matches = try await withThrowingTaskGroup(of: RoadMatch.self) { group in
+                for fix in batch { group.addTask { try await matcher.update(fix) } }
+                return try await group.reduce(into: [RoadMatch]()) { $0.append($1) }
+            }
+            for match in matches {
+                let place = try #require(travelled(match), "from second \(start)")
+                #expect(place > Double(start - 1) * 15 - 25 && place < Double(start + 3) * 15 + 25)
+            }
+        }
+    }
+
     @Test func replacingTheFilesKeepsTheRide() async throws {
         let roads = try roads(Self.long)
         let matcher = RoadMatcher(roads: roads)

@@ -157,7 +157,7 @@ The package exposes one product per module (`MaqsCore`, `MaqsData`, `MaqsTerrain
 - **MaqsData:** async read-only query APIs over system SQLite3:
   - trails: FTS search by ref, name or difficulty; trails in bbox; trail by id
   - places: places along a bearing within a distance corridor (needed for line-of-sight apps); places in bbox
-  - curvature: corners ahead of a position and heading along matched segments, keeping it a simple query API (map-matching itself is not this package's job)
+  - curvature: corners ahead of a position and heading along matched segments, keeping it a simple query API; which road a position is on, from one fix after another (ADR 0041)
   - Readers work for any installed region and fall back cleanly when none is installed.
 - **MaqsTerrain:**
   - Minimal PMTiles v3 reader for local files (header, directories, varints, gzip via Compression).

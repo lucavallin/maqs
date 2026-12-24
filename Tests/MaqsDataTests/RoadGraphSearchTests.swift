@@ -203,4 +203,13 @@ import Testing
         #expect(try bounded.road(100)?.segment.id == 100)
         #expect(try bounded.road(1) == nil)
     }
+
+    @Test func aRoadInNoFileIsLookedForOnce() throws {
+        // Looking for one reads the whole table, and a state can go on asking for it.
+        var graph = try graph(Self.roads)
+        #expect(try graph.road(1) == nil)
+        #expect(graph.size == 1)
+        #expect(try graph.road(1) == nil)
+        #expect(graph.size == 1)
+    }
 }
