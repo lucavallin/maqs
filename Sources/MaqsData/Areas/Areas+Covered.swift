@@ -11,8 +11,10 @@ extension Areas {
     /// counts for nothing. A stretch that isn't one (``RoadStretch/from`` not below ``RoadStretch/to``, or not a finite
     /// number) is left out.
     ///
-    /// An area in more than one file is counted from the first file that holds it, as everywhere in this reader, so a
-    /// road in two installed regions counts once.
+    /// An area in more than one file is counted from the first file that holds it, as everywhere in this reader. A road
+    /// along the border of two regions is different: each region's file gives it to an area of its own when it lies
+    /// within about 5 m of it, because neither knows the other's areas. Each area's length still fits its total in
+    /// ``roadLengths(in:)``, but a sum over areas of both regions can count such a road twice.
     ///
     /// - Returns: The lengths, and the ways not found; both empty without stretches.
     /// - Throws: ``QueryError/unreadable(file:)`` when SQLite cannot read a file and
