@@ -188,7 +188,8 @@ extension MaqsMapView {
         }
 
         /// Sets the map's content insets, leading and trailing as SwiftUI's layout direction reads them. A negative
-        /// inset or one that is not finite counts as none.
+        /// inset or one that is not finite counts as none. Under Reduce Motion the map jumps, also when it follows the
+        /// location: here MapLibre does as `animated` says.
         func showContentInsets() {
             guard let insets = map?.contentInsets else { return }
             let rightToLeft = layoutDirection == .rightToLeft
@@ -196,7 +197,7 @@ extension MaqsMapView {
             let edges = UIEdgeInsets(
                 top: usable(insets.top), left: usable(rightToLeft ? insets.trailing : insets.leading),
                 bottom: usable(insets.bottom), right: usable(rightToLeft ? insets.leading : insets.trailing))
-            mapView.setContentInset(edges, animated: mapView.window != nil, completionHandler: nil)
+            mapView.setContentInset(edges, animated: mapView.window != nil && glides, completionHandler: nil)
         }
 
         /// Shows or hides the user's location, with the manager the map's mode needs.
@@ -422,7 +423,9 @@ extension MaqsMapView {
 
         /// Any new move, a drag or MapLibre's own included, replaces the one before.
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
-            cameraStep = animated ? endOfStartingMove(reason) : nil
+            // Asked for a jump too: with Reduce Motion new insets turn MapLibre's flight into one, and that was it.
+            let end = endOfStartingMove(reason)
+            cameraStep = animated ? end : nil
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {

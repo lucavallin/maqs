@@ -148,7 +148,7 @@ struct MapStyles: Sendable, Equatable {
     /// Room the app's chrome takes at the map's edges, such as a card along the bottom. The map's centre, the followed
     /// location and ``show(_:)`` keep to the rest of the view. The map adds no safe area of its own: count
     /// the status bar or the home indicator in when the map runs under them. A change keeps the coordinate at the
-    /// centre, which moves to the middle of what is left.
+    /// centre, which moves to the middle of what is left: it glides there, or jumps with Reduce Motion on.
     public var contentInsets = EdgeInsets() {
         // Applied to the view at once, not at SwiftUI's next update, because `show(_:)` and the followed location fit
         // to the inset in effect when they run.

@@ -524,6 +524,49 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(isAt(map.camera.center, expected))
     }
 
+    /// How far down the view the middle of the `test` region is drawn.
+    private func heightOfTheCentre(on host: MapHost) -> CGFloat {
+        host.mapView.convert(TestRegion.center, toPointTo: host.mapView).y
+    }
+
+    @Test func underReduceMotionNewInsetsMoveTheCentreAtOnce() async throws {
+        let (map, host) = try await shownMap(reducesMotion: true)
+        defer { host.close() }
+
+        map.contentInsets = EdgeInsets(top: 0, leading: 0, bottom: 300, trailing: 0)
+
+        #expect(abs(heightOfTheCentre(on: host) - (host.mapView.bounds.height - 300) / 2) < 1)
+        #expect(host.coordinator.cameraStep == nil, "nothing glides")
+    }
+
+    /// New insets start MapLibre's one flight here, as without Reduce Motion, only as a jump. The next fix is a glide
+    /// at the zoom the map has.
+    @Test func underReduceMotionNewInsetsAtTheLocationAreTheFlight() async throws {
+        let (map, host) = try await shownMap(reducesMotion: true) { $0.userLocation = .provided }
+        defer { host.close() }
+        host.mapView.setZoomLevel(8, animated: false)
+        map.provide(location(TestRegion.center))
+        map.follow(.position)
+        try #require(host.coordinator.cameraStep == nil, "nothing moves yet")
+
+        map.contentInsets = EdgeInsets(top: 0, leading: 0, bottom: 300, trailing: 0)
+
+        #expect(host.coordinator.cameraStep == nil, "nothing glides")
+        #expect(abs(host.mapView.zoomLevel - 14) < 0.01, "zoom \(host.mapView.zoomLevel)")
+        #expect(abs(heightOfTheCentre(on: host) - (host.mapView.bounds.height - 300) / 2) < 1)
+        try await waitForIdle(host)
+
+        map.zoom(by: -5)
+        let next = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(next))
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, next), "centre \(map.camera.center), not \(next)")
+        #expect(abs(map.camera.zoom - 10) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
+
     @Test func underReduceMotionShowJumps() async throws {
         let (map, host) = try await shownMap(reducesMotion: true)
         defer { host.close() }

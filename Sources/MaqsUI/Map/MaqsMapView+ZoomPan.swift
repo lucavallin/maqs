@@ -64,6 +64,9 @@ extension MaqsMapView.Coordinator {
         } else if mapView.userTrackingMode == .followWithCourse, let course = location?.course, course >= 0 {
             camera.heading = course
         }
+        // Named, so that this move is not taken for MapLibre's flight to the location.
+        nextStep = CameraTarget(center: center, zoom: target.zoom)
+        defer { nextStep = nil }
         mapView.setCamera(camera, animated: false)
     }
 
