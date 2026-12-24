@@ -12,6 +12,11 @@ extension Roads {
     /// than the longest road tunnel. Any other gap is in ``MatchedTrack/unsureLength``, whatever lies on either side, and
     /// so is one with more roads in between than the limit on a call allows.
     ///
+    /// **Short ways at a junction.** At a junction the error of a few fixes can lead over the short way beside the one
+    /// travelled. So a stretch of less than 100 metres between two other roads counts only when the fixes need it: when
+    /// every other way fits them clearly worse, or 30 of them or more lie on it. Otherwise it is in
+    /// ``MatchedTrack/unsureLength``.
+    ///
     /// **Fixes left out.** The fixes on both sides connect as if these weren't there:
     /// - a coordinate that is not real, a date that is not a real one, or an accuracy that is negative, not a number or
     ///   worse than 50 m: so vague a fix says nothing about roads;

@@ -134,6 +134,18 @@ enum MatchModel {
         2.5 * (a.accuracy + b.accuracy)
     }
 
+    // MARK: A short way at a junction
+
+    /// Metres on one road, between two others, below which a track has to need it (``needed``).
+    static let shortVisit = 100.0
+    /// How many fixes on such a stretch are enough to need it, whatever the way without it costs. It bounds the work,
+    /// too: a rider in a queue gives a fix a second.
+    static let enoughFixes = 30
+    /// How much more the likeliest way without a short stretch must cost before the stretch counts.
+    static let needed = 3.0
+    /// How many fixes before and after a short stretch the way without it can differ.
+    static let visitReach = 2
+
     // MARK: A gap in a recorded track
 
     /// How much longer than the straight line the way along the roads can be and still be the plain connection.

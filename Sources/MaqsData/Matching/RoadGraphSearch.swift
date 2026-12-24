@@ -42,6 +42,7 @@ struct RoadGraphSearch {
     private let start: MatchPlace
     private let limit: Double
     private let target: CLLocationCoordinate2D?
+    private let avoided: RoadSegment.ID?
     private var entries: [Entry] = []
     private var entered: [Heading: [Int]] = [:]
     /// The entries found and not followed yet.
@@ -49,14 +50,22 @@ struct RoadGraphSearch {
     private var reached: Set<LookaheadWalk.BranchKey> = []
 
     /// The whole search from `start` up to `limit` metres.
-    init(from start: MatchPlace, within limit: Double, in graph: inout RoadGraph) throws(QueryError) {
-        self.init(from: start, within: limit)
+    ///
+    /// - Parameter avoided: A road that is not entered, to find the way without it.
+    init(
+        from start: MatchPlace, within limit: Double, avoiding avoided: RoadSegment.ID? = nil, in graph: inout RoadGraph
+    ) throws(QueryError) {
+        self.init(from: start, within: limit, avoiding: avoided)
         while try advance(in: &graph) {}
     }
 
     /// A search for ``advance(in:)`` to carry out. With a `target` it only follows roads by which a way within the limit
     /// can still lead there, which keeps a search over kilometres small.
-    init(from start: MatchPlace, within limit: Double, towards target: CLLocationCoordinate2D? = nil) {
+    init(
+        from start: MatchPlace, within limit: Double, towards target: CLLocationCoordinate2D? = nil,
+        avoiding avoided: RoadSegment.ID? = nil
+    ) {
+        self.avoided = avoided
         self.start = start
         self.limit = limit
         self.target = target
@@ -92,6 +101,7 @@ struct RoadGraphSearch {
             for branch in branches {
                 // This road at this very place: straight on is still this entry, and the other way is a U-turn.
                 if branch.road == heading.road, abs(branch.along - point.along) < 1 { continue }
+                if branch.road == avoided { continue }
                 // All open entries are looked through for the nearest.
                 try graph.spend(ReadBudget.branch + open.count, on: road)
                 open.append(Entry(

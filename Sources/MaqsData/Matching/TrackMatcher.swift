@@ -49,6 +49,7 @@ struct TrackMatcher {
     private var nextStop = 1
     private var gap: Gap?
     private var line = Line()
+    private var nextShort = 0
     private var elsewhere = Elsewhere()
 
     /// - Throws: ``QueryError`` for a file that doesn't say how old its data is, before any work is done.
@@ -86,7 +87,7 @@ struct TrackMatcher {
             if nextFix == fixes.count { settle() }
             return true
         }
-        guard nextStop < stops.count else { return false }
+        guard nextStop < stops.count else { return try doubtNext() }
         let (from, to) = (stops[nextStop - 1], stops[nextStop])
         if to.startsRun {
             if try cross(from: from, to: to) { return true }
@@ -100,7 +101,8 @@ struct TrackMatcher {
     /// The answer, once ``advance()`` has nothing left to do.
     func result() -> MatchedTrack {
         let stretches = line.stretches
-        let lengths = elsewhere.lengths
+        var lengths = elsewhere.lengths
+        lengths.unsure += line.doubtedLength
         let used = graph.filesUsed.isEmpty ? dates : graph.filesUsed.map { dates[$0] }
         return MatchedTrack(
             stretches: stretches, matchedLength: stretches.reduce(0) { $0 + $1.to - $1.from },
@@ -215,13 +217,14 @@ struct TrackMatcher {
         switch search.step(to: end, straight: straight, deviation: deviation).way {
         case .alongTheRoads:
             elsewhere.end()
-            for leg in search.legs(to: end) ?? [] { line.add(leg) }
+            for leg in search.legs(to: end) ?? [] { line.add(leg, at: nextStop) }
         case .onTheRoad:
             elsewhere.end()
             // A rider who turned round did so at the place further ahead.
             let isAhead = start.direction == .forward ? end.along > start.along : end.along < start.along
             line.add(RoadGraphSearch.Leg(
-                road: start.road, direction: isAhead ? start.direction : end.direction, from: start.along, to: end.along))
+                road: start.road, direction: isAhead ? start.direction : end.direction, from: start.along,
+                to: end.along), at: nextStop)
         case .unknown:
             elsewhere.add(.unsure, from: from.fix, to: to.fix)
             line.end()
@@ -269,7 +272,7 @@ struct TrackMatcher {
         if let gap, let legs = gap.search.legs(to: gap.end) {
             elsewhere.end()
             for leg in legs {
-                line.add(leg)
+                line.add(leg, at: nil)
                 graph.use(leg.road)
             }
         } else {
@@ -277,6 +280,73 @@ struct TrackMatcher {
             line.end()
         }
         gap = nil
+    }
+
+    // MARK: Short stretches
+
+    /// Looks at the next short stretch between two other roads, and takes it out when the track does nearly as well
+    /// without it. At a junction the error of a few fixes is enough to lead over the short way beside the one travelled.
+    ///
+    /// - Returns: False when there was none left.
+    private mutating func doubtNext() throws(QueryError) -> Bool {
+        guard nextShort < line.visits.count else { return false }
+        let visit = line.visits[nextShort]
+        let road = line.ended[visit.stretch].way
+        let (first, last) = window(around: visit)
+        do throws(QueryError) {
+            let without = try cost(from: first, to: last, avoiding: road)
+            if without.isFinite, try without < cost(from: first, to: last, avoiding: nil) + MatchModel.needed {
+                line.doubted.insert(visit.stretch)
+            }
+        } catch {
+            // Too much to look at, so nothing says that the stretch is needed.
+            guard files.budget?.isExceeded == true else { throw error }
+            line.doubted.insert(visit.stretch)
+        }
+        nextShort += 1
+        return true
+    }
+
+    /// The stops between which the way without a visit is looked for, all on known roads and in one run.
+    private func window(around visit: Line.Visit) -> (first: Int, last: Int) {
+        var (first, last) = (visit.first - 1, visit.last)
+        for _ in 0..<MatchModel.visitReach {
+            if first > 0, !stops[first].startsRun, stops[first - 1].place != nil { first -= 1 }
+            if last + 1 < stops.count, !stops[last + 1].startsRun, stops[last + 1].place != nil { last += 1 }
+        }
+        return (first, last)
+    }
+
+    /// What the likeliest way from stop `first` to stop `last` costs, through the fixes between them and, when given,
+    /// without `road`.
+    private mutating func cost(
+        from first: Int, to last: Int, avoiding road: RoadSegment.ID?
+    ) throws(QueryError) -> Double {
+        guard var start = stops[first].place, var end = stops[last].place else { return .infinity }
+        (start.cost, end.cost) = (0, 0)
+        var reached = [start]
+        for index in first + 1...last {
+            let (from, to) = (stops[index - 1].fix, stops[index].fix)
+            var places = [end]
+            if index < last {
+                places = try graph.places(near: to, holding: Set(reached.map(\.road))).filter { $0.road != road }
+            }
+            let (straight, deviation) = Self.measure(from: from, to: to)
+            let limit = MatchModel.longestRoute(straight: straight, deviation: deviation)
+            var arrivals = places.map { _ in Double.infinity }
+            let least = reached.map(\.cost).min() ?? .infinity
+            for before in reached where before.cost < least + MatchModel.negligible {
+                try graph.hold(before.road, near: from)
+                let search = try RoadGraphSearch(from: before, within: limit, avoiding: road, in: &graph)
+                for (index, place) in places.enumerated() {
+                    let cost = before.cost + search.stepCost(to: place, straight: straight, deviation: deviation)
+                    arrivals[index] = min(arrivals[index], cost)
+                }
+            }
+            for index in places.indices { places[index].cost += arrivals[index] }
+            reached = places
+        }
+        return reached.map(\.cost).min() ?? .infinity
     }
 
     // MARK: Off the roads and unknown
@@ -330,22 +400,54 @@ struct TrackMatcher {
     /// The stretches of road so far. Legs that go on from each other on one road in one direction are one stretch; the
     /// little that the error of the fixes moves a rider back along it stays within it.
     private struct Line {
-        private var ended: [RoadStretch] = []
-        private var open: (last: RoadGraphSearch.Leg, from: Double, to: Double)?
+        /// A short stretch between two other roads: its place in ``ended``, and the first and the last of the stops that
+        /// the way led to over it.
+        struct Visit {
+            let stretch: Int
+            let first: Int
+            let last: Int
+        }
+
+        private struct Open {
+            var last: RoadGraphSearch.Leg
+            var from: Double
+            var to: Double
+            /// The road before it, when the way led from that straight onto this one.
+            let previous: RoadSegment.ID?
+            /// Nil when part of it lies in a gap.
+            var stops: (first: Int, last: Int)?
+        }
+
+        private(set) var ended: [RoadStretch] = []
+        private(set) var visits: [Visit] = []
+        /// The stretches that don't count, by their place in ``ended``.
+        var doubted: Set<Int> = []
+        private var open: Open?
 
         var stretches: [RoadStretch] {
             var line = self
             line.end()
-            return line.ended
+            return line.ended.enumerated().filter { !doubted.contains($0.offset) }.map(\.element)
         }
 
-        mutating func add(_ leg: RoadGraphSearch.Leg) {
+        var doubtedLength: Double { doubted.reduce(0) { $0 + ended[$1].to - ended[$1].from } }
+
+        /// - Parameter stop: The index of the stop that the way leads to over `leg`; nil in a gap.
+        mutating func add(_ leg: RoadGraphSearch.Leg, at stop: Int?) {
             let (from, to) = (min(leg.from, leg.to), max(leg.from, leg.to))
-            if let open, open.last.road == leg.road, open.last.direction == leg.direction, open.last.to == leg.from {
-                self.open = (leg, min(open.from, from), max(open.to, to))
+            if var open, open.last.road == leg.road, open.last.direction == leg.direction, open.last.to == leg.from {
+                (open.last, open.from, open.to) = (leg, min(open.from, from), max(open.to, to))
+                open.stops = if let stop, let first = open.stops?.first { (first, stop) } else { nil }
+                self.open = open
             } else {
+                let previous = open?.last.road
+                if let open, let stops = open.stops, let before = open.previous, before != open.last.road,
+                   leg.road != open.last.road, open.from < open.to, open.to - open.from < MatchModel.shortVisit,
+                   stops.last - stops.first < MatchModel.enoughFixes {
+                    visits.append(Visit(stretch: ended.count, first: stops.first, last: stops.last))
+                }
                 end()
-                open = (leg, from, to)
+                open = Open(last: leg, from: from, to: to, previous: previous, stops: stop.map { ($0, $0) })
             }
         }
 
