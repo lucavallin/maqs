@@ -245,6 +245,10 @@ let thumbnail = try MaqsMap(maqs: maqs)
 thumbnail.isInteractive = false                               // a map nobody can move; the calls below still do
 thumbnail.show(here, zoom: 12)
 
+// Zoom and pan without a finger: for buttons, hardware keys and screens without touch.
+map.zoom(by: 1)                                               // one level in; keeps following the location
+map.pan(by: CGSize(width: 100, height: 0))                    // shows 100 points more to the right; stops following
+
 // When the user erases the app's data: MapLibre's tile cache, which every map of the process shares.
 Task { try await map.clearTileCache() }                       // throws MapError.tileCacheNotCleared if MapLibre fails
 
@@ -260,7 +264,7 @@ struct MapScreen: View {
 
 Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so. What the map cached shows the areas it showed; `clearTileCache()` erases it through MapLibre, for every map of the process, and leaves the installed packs and the tiles a map is drawing.
 
-The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
+The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)`, `zoom(by:)`, `pan(by:)` and `show(_:)` are there for the app's buttons, hardware keys and screens without touch. Zooms and pans add up when they come faster than the map moves, and jump instead of gliding under Reduce Motion. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
 A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. A solid line can have a `color`, a `width` from 1 to 20 points and no casing; without them it takes the map's own look, the accent for the active line and grey for the others. A line's own colour stays when the line is active, and a colour with a light and a dark variant follows the scheme.
 
@@ -595,9 +599,12 @@ MaqsUI/
 │   ├── MaqsMap+Packs.swift        # reads the packs, their archive headers and the online sources; the offer
 │   ├── MaqsMap+Style.swift        # builds the light and dark styles off the main actor; credits, gateway set-up
 │   ├── MaqsMap+TileCache.swift    # clearTileCache(): erases MapLibre's tile cache, which every map shares
+│   ├── MaqsMap+ZoomPan.swift      # zoom(by:) and pan(by:), for buttons, keys and screens without touch
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
 │   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
 │   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
+│   ├── MaqsMapView+ZoomPan.swift  # moves the camera for them, quick calls adding up
+│   ├── CameraTarget.swift         # where a zoom or a pan ends: the maths of a pan in points
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
@@ -683,7 +690,7 @@ Tests/
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines,
     │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
-    │                               #   templates, the pause, region offers, style loads, tap runs; on the
+    │                               #   templates, the pause, region offers, style loads, tap runs, pans; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
     │                               #   behind a network tripwire, and MapLibre's tile cache cleared;
     │                               #   TrackAppendMeasurement prints timings

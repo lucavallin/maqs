@@ -56,6 +56,8 @@ extension MaqsMapView {
         /// MapLibre's own location manager, kept while the provided one is installed so ``UserLocationMode/system``
         /// gets it back.
         @ObservationIgnored private var systemLocationManager: (any MLNLocationManager)?
+        /// Where the running move of a zoom or a pan ends, so the next one adds to it; `nil` once the camera settles.
+        @ObservationIgnored var cameraStep: CameraTarget?
         /// SwiftUI's layout direction, which says which side the leading and trailing insets are on.
         @ObservationIgnored private var layoutDirection = LayoutDirection.leftToRight
 
@@ -176,7 +178,7 @@ extension MaqsMapView {
         /// Whether a camera change may animate. While MapLibre follows the location, each location or heading update
         /// cancels a running animation and moves on without its pitch, and without its bearing unless it follows the
         /// course, so a change made then would stop partway: it is made at once instead.
-        private var cameraMayAnimate: Bool {
+        var cameraMayAnimate: Bool {
             mapView.userTrackingMode == .none
         }
 
@@ -357,6 +359,7 @@ extension MaqsMapView {
         /// The first layout with a size changes the region too: a box or a centre the map was asked to show before is
         /// applied then, at once.
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            cameraStep = nil
             self.mapView.invalidateMarkerElements()
             if canFitBounds, let pending = map?.takePendingCamera() {
                 switch pending {

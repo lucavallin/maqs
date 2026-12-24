@@ -1,0 +1,273 @@
+#if canImport(MapLibre)
+import CoreLocation
+import MapLibre
+import SwiftUI
+import Testing
+
+@testable import MaqsUI
+
+extension SharedGatewaySuite.MapCameraTests {
+    // MARK: Zoom and pan without a finger
+
+    /// The coordinate `offset` points from the camera's centre on the map as it is drawn now.
+    private func coordinate(_ offset: CGSize, on host: MapHost) -> CLLocationCoordinate2D {
+        let mapView = host.mapView
+        let center = mapView.convert(mapView.centerCoordinate, toPointTo: mapView)
+        return mapView.convert(CGPoint(x: center.x + offset.width, y: center.y + offset.height), toCoordinateFrom: mapView)
+    }
+
+    /// Within about a tenth of a point at zoom 13, what converting through the view's points gives.
+    private func isAt(_ lhs: CLLocationCoordinate2D, _ rhs: CLLocationCoordinate2D) -> Bool {
+        abs(lhs.latitude - rhs.latitude) < 1e-5 && abs(lhs.longitude - rhs.longitude) < 1e-5
+    }
+
+    @Test func zoomingByOneAddsOneLevel() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+
+        map.zoom(by: 1)
+
+        #expect(host.mapView.zoomLevel < 13.5, "it glides")
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(near(map.camera.center, TestRegion.center))
+
+        map.zoom(by: -1.5)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 12.5) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
+    /// Past a limit nothing is left over: the next zoom back shows at once.
+    @Test func zoomingStopsAtTheMapsLimits() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let closest = host.mapView.maximumZoomLevel
+
+        map.zoom(by: 50)
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - closest) < 0.01, "zoom \(map.camera.zoom)")
+
+        map.zoom(by: 50)
+        map.zoom(by: -1)
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - (closest - 1)) < 0.01, "zoom \(map.camera.zoom)")
+
+        map.zoom(by: -50)
+        try await waitForIdle(host)
+        #expect(map.camera.zoom < 0.5, "zoom \(map.camera.zoom)")
+    }
+
+    @Test func zoomingKeepsFollowing() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        try await followFromAFirstFix(map, host)
+
+        map.zoom(by: 1)
+
+        #expect(abs(host.mapView.zoomLevel - 14) < 0.01, "at once, or the next fix would stop it partway")
+        #expect(map.followMode == .position)
+        #expect(host.mapView.userTrackingMode == .follow)
+
+        let next = offset(TestRegion.center, lat: -0.002, lon: 0.003)
+        map.provide(location(next))
+
+        try await waitForIdle(host)
+        #expect(abs(host.mapView.zoomLevel - 14) < 0.01)
+        #expect(isAt(host.mapView.centerCoordinate, next))
+        #expect(map.followMode == .position)
+    }
+
+    @Test func panningMovesTheCentreAndStopsFollowing() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        try await followFromAFirstFix(map, host)
+        let start = map.camera.center
+        let expected = coordinate(CGSize(width: 100, height: 60), on: host)
+        #expect(expected.longitude > start.longitude && expected.latitude < start.latitude)
+
+        map.pan(by: CGSize(width: 100, height: 60))
+
+        #expect(map.followMode == .none)
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, expected), "centre \(map.camera.center), not \(expected)")
+        #expect(abs(map.camera.zoom - 13) < 0.01)
+    }
+
+    @Test func aPanGoesByTheScreenOnATurnedMapWithAnInset() async throws {
+        let (map, host) = try await shownMap {
+            $0.contentInsets = EdgeInsets(top: 0, leading: 0, bottom: 200, trailing: 0)
+        }
+        defer { host.close() }
+        host.mapView.setDirection(120, animated: false)
+        let expected = coordinate(CGSize(width: -70, height: 90), on: host)
+
+        map.pan(by: CGSize(width: -70, height: 90))
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, expected), "centre \(map.camera.center), not \(expected)")
+        #expect(abs(map.camera.heading - 120) < 0.01)
+    }
+
+    @Test func oppositePansOnATiltedMapEndWhereTheyStarted() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        map.setPitch(60)
+        try await waitForIdle(host)
+
+        map.pan(by: CGSize(width: 0, height: -400))
+        try await waitForIdle(host)
+        #expect(map.camera.center.latitude > TestRegion.center.latitude + 0.001)
+        map.pan(by: CGSize(width: 0, height: 400))
+        try await waitForIdle(host)
+
+        #expect(isAt(map.camera.center, TestRegion.center))
+        #expect(abs(map.camera.pitch - 60) < 0.01)
+    }
+
+    // MARK: Quick calls
+
+    @Test func quickCallsAddUp() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let expected = coordinate(CGSize(width: 160, height: -40), on: host)
+
+        map.pan(by: CGSize(width: 80, height: -40))
+        map.pan(by: CGSize(width: 80, height: 0))
+        for _ in 0..<3 { map.zoom(by: 1) }
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 16) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(isAt(map.camera.center, expected), "centre \(map.camera.center), not \(expected)")
+    }
+
+    /// MapLibre ignores a call to where the camera still is, and would let the first move run to its end.
+    @Test func aCallBackInTheSameTurnTakesTheFirstOneBack() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+
+        map.zoom(by: 1)
+        map.zoom(by: -1)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+
+        map.pan(by: CGSize(width: 100, height: 0))
+        map.pan(by: CGSize(width: -100, height: 0))
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, TestRegion.center))
+    }
+
+    @Test func aCallDuringAMoveAddsToWhereItEnds() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let mapView = host.mapView, coordinator = host.coordinator
+        let idles = coordinator.idlesSinceStyleLoad
+
+        map.zoom(by: 1)
+        mapView.triggerRepaint()
+        // The camera reports nothing while it moves; idle ends the wait of a map that never moved.
+        while mapView.zoomLevel < 13.05, coordinator.idlesSinceStyleLoad == idles {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        #expect(mapView.zoomLevel > 13 && mapView.zoomLevel < 14, "zoom \(mapView.zoomLevel) is not underway")
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
+    /// The sum counts only while its move runs: another camera call ends it.
+    @Test func aZoomAfterAnotherCameraCallStartsThere() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let target = offset(TestRegion.center, lat: 0.01, lon: 0.01)
+
+        map.pan(by: CGSize(width: 100, height: 0))
+        map.zoom(by: 2)
+        map.show(target, zoom: 12)
+        try await waitForIdle(host)
+        map.zoom(by: 1)
+        try await waitForIdle(host)
+
+        #expect(near(map.camera.center, target))
+        #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
+    // MARK: Reduce Motion, other maps and bad input
+
+    @Test func underReduceMotionTheMapJumps() async throws {
+        let (map, host) = try await shownMap(reducesMotion: true)
+        defer { host.close() }
+        let expected = coordinate(CGSize(width: 100, height: 0), on: host)
+
+        map.pan(by: CGSize(width: 100, height: 0))
+        #expect(isAt(host.mapView.centerCoordinate, expected))
+        map.zoom(by: 1)
+        map.zoom(by: 1)
+
+        #expect(abs(host.mapView.zoomLevel - 15) < 1e-6)
+        #expect(isAt(map.camera.center, expected))
+    }
+
+    @Test func zoomAndPanMoveAMapThatIsNotInteractive() async throws {
+        let (map, host) = try await shownMap { $0.isInteractive = false }
+        defer { host.close() }
+        let expected = coordinate(CGSize(width: 0, height: 100), on: host)
+
+        map.pan(by: CGSize(width: 0, height: 100))
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, expected))
+        #expect(abs(map.camera.zoom - 14) < 0.01)
+        #expect(!host.mapView.isUserInteractionEnabled)
+    }
+
+    /// The bad calls come while a move runs: one that reached MapLibre would stop it.
+    @Test func badInputIsIgnored() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let expected = coordinate(CGSize(width: 100, height: 0), on: host)
+        func sendBadInput() {
+            for bad in [Double.nan, .infinity, -.infinity] {
+                map.zoom(by: bad)
+                map.pan(by: CGSize(width: bad, height: 0))
+                map.pan(by: CGSize(width: 0, height: bad))
+            }
+            map.pan(by: .zero)
+        }
+        map.pan(by: CGSize(width: 100, height: 0))
+        map.zoom(by: 1)
+
+        sendBadInput()
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, expected))
+        #expect(abs(map.camera.zoom - 14) < 0.01)
+
+        map.provide(location(TestRegion.center))
+        map.follow(.position)
+        sendBadInput()
+
+        #expect(map.followMode == .position)
+    }
+
+    @Test func nothingMovesBeforeAViewWithASizeShowsTheMap() async throws {
+        let map = try newMap()
+        map.zoom(by: 3)
+        map.pan(by: CGSize(width: 100, height: 0))
+        let host = try await MapHost.show(map, size: .zero)
+        defer { host.close() }
+        let center = host.mapView.centerCoordinate, zoom = host.mapView.zoomLevel
+
+        map.zoom(by: 3)
+        map.pan(by: CGSize(width: 100, height: 0))
+
+        #expect(host.mapView.zoomLevel == zoom)
+        #expect(near(host.mapView.centerCoordinate, center))
+    }
+}
+#endif

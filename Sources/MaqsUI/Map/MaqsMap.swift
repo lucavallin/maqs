@@ -7,13 +7,15 @@ import UIKit
 import os
 
 /// What a map needs from its surroundings, replaced in tests: the base of the gateway's session, where connectivity
-/// comes from, how often the gateway's pause and counters are read, and what clears MapLibre's tile cache.
+/// comes from, how often the gateway's pause and counters are read, what clears MapLibre's tile cache, and whether the
+/// user asked for less motion.
 struct MapSeams {
     var gatewaySession: URLSessionConfiguration = .ephemeral
     var connectivity: () -> AsyncStream<Connectivity> = { Connectivity.updates() }
     var gatewayReadInterval: Duration = .seconds(5)
     /// Clears MapLibre's tile cache and returns the error it reports, if any.
     var clearTileCache: @MainActor () async -> (any Error)? = { await MapNetwork.clearAmbientCache() }
+    var reducesMotion: @MainActor () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 }
 
 /// The two assembled styles; the view shows the one of its colour scheme.
@@ -152,9 +154,9 @@ struct MapStyles: Sendable, Equatable {
         }
     }
 
-    /// How the camera follows the user's location now. It drops to ``FollowMode/none`` when the user pans the map, the
-    /// app shows a place or the location is hidden, and from heading or course to ``FollowMode/position`` when the map
-    /// turns north or the user rotates it.
+    /// How the camera follows the user's location now. It drops to ``FollowMode/none`` when the user or the app pans the
+    /// map, the app shows a place or the location is hidden, and from heading or course to ``FollowMode/position`` when
+    /// the map turns north or the user rotates it.
     public private(set) var followMode: FollowMode = .none
 
     /// Where the map looks, updated when the camera settles, not while it moves.

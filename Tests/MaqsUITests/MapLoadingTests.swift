@@ -207,6 +207,49 @@ extension SharedGatewaySuite {
             #expect(abs(mapView.zoomLevel - 14) < 0.01, "zoom \(mapView.zoomLevel)")
         }
 
+        /// What one map does stays with it: two maps of one `Maqs`, one light and following the
+        /// location, the other dark and moved by the app, both drawn from the installed region.
+        @Test func twoMapsKeepTheirOwnCameraStyleAndFollowMode() async throws {
+            let maqs = try await TestRegion.install(on: server, layers: [.basemap], in: directory)
+            let light = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let dark = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            light.userLocation = .provided
+            let lightHost = try await MapHost.show(light)
+            defer { lightHost.close() }
+            let darkHost = try await MapHost.show(dark)
+            defer { darkHost.close() }
+            darkHost.setInterfaceStyle(.dark)
+            for host in [lightHost, darkHost] {
+                host.mapView.setCenter(TestRegion.center, zoomLevel: 13, animated: false)
+            }
+            func near(_ map: MaqsMap, lat: Double, lon: Double) -> Bool {
+                abs(map.camera.center.latitude - lat) < 1e-5 && abs(map.camera.center.longitude - lon) < 1e-5
+            }
+
+            light.follow(.position)
+            light.provide(CLLocation(latitude: 46.10, longitude: 12.24))
+            dark.show(CLLocationCoordinate2D(latitude: 46.11, longitude: 12.26), zoom: 14)
+            try await waitUntil {
+                near(light, lat: 46.10, lon: 12.24) && near(dark, lat: 46.11, lon: 12.26)
+                    && dark.styles != nil && darkHost.coordinator.loadedStyle == dark.styles?.dark
+            }
+            dark.zoom(by: 1)
+            try await waitUntil { abs(dark.camera.zoom - 15) < 0.01 }
+
+            #expect(near(light, lat: 46.10, lon: 12.24))
+            #expect(abs(light.camera.zoom - 13) < 0.01)
+            #expect(light.followMode == .position && dark.followMode == .none)
+            #expect(lightHost.coordinator.loadedStyle == light.styles?.light)
+            #expect(light.styles?.light != dark.styles?.dark)
+            for host in [lightHost, darkHost] {
+                let coordinator = host.coordinator
+                let idles = coordinator.idlesSinceStyleLoad
+                host.mapView.triggerRepaint()
+                try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+                #expect(!host.mapView.visibleFeatures(in: host.mapView.bounds).isEmpty)
+            }
+        }
+
         @Test func removingAPackDropsItsOverlayAndItsTiles() async throws {
             let maqs = try await TestRegion.install(on: server, layers: [.basemap, .trails, .places], in: directory)
             let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())

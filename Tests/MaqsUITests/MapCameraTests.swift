@@ -24,19 +24,24 @@ extension SharedGatewaySuite {
             NetworkTripwire.reset()
         }
 
-        private func seams(_ connectivity: @escaping () -> AsyncStream<Connectivity> = { AsyncStream { $0.yield(.online) } })
-            -> MapSeams {
-            MapSeams(gatewaySession: server.configuration, connectivity: connectivity, gatewayReadInterval: .milliseconds(20))
+        /// Motion is not reduced unless the test says so, whatever the simulator is set to.
+        private func seams(
+            reducesMotion: Bool = false,
+            _ connectivity: @escaping () -> AsyncStream<Connectivity> = { AsyncStream { $0.yield(.online) } }
+        ) -> MapSeams {
+            MapSeams(gatewaySession: server.configuration, connectivity: connectivity,
+                     gatewayReadInterval: .milliseconds(20), reducesMotion: { reducesMotion })
         }
 
-        func newMap() throws -> MaqsMap {
+        func newMap(reducesMotion: Bool = false) throws -> MaqsMap {
             let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
-            return try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            return try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams(reducesMotion: reducesMotion))
         }
 
         /// A map set up by `configure`, shown at zoom 13 over the `test` region and drawn. Close the host when done.
-        func shownMap(_ configure: (MaqsMap) -> Void = { _ in }) async throws -> (MaqsMap, MapHost) {
-            let map = try newMap()
+        func shownMap(reducesMotion: Bool = false, _ configure: (MaqsMap) -> Void = { _ in }) async throws
+            -> (MaqsMap, MapHost) {
+            let map = try newMap(reducesMotion: reducesMotion)
             configure(map)
             let host = try await MapHost.show(map)
             host.mapView.setCenter(TestRegion.center, zoomLevel: 13, animated: false)
