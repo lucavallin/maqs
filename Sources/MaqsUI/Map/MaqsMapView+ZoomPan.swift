@@ -7,7 +7,7 @@ extension MaqsMapView.Coordinator {
     // MARK: Zoom and pan without a finger
 
     /// Where the next zoom or pan starts: where the running one ends, or where the camera is.
-    private var stepStart: CameraTarget {
+    var stepStart: CameraTarget {
         cameraStep ?? CameraTarget(center: mapView.centerCoordinate, zoom: mapView.zoomLevel)
     }
 
@@ -19,7 +19,7 @@ extension MaqsMapView.Coordinator {
         if mapView.userTrackingMode == .none {
             step(to: CameraTarget(center: start.center, zoom: zoom))
         } else {
-            zoomWhileFollowing(to: zoom)
+            setCameraWhileFollowing(CameraTarget(center: start.center, zoom: zoom))
         }
     }
 
@@ -46,27 +46,48 @@ extension MaqsMapView.Coordinator {
         mapView.setCenter(target.center, zoomLevel: target.zoom, animated: glides)
     }
 
-    /// Zooms at once and keeps following. The centre goes to the location in the same call, because a zoom alone would
-    /// end MapLibre's move to the location partway, until the next fix. `setCamera` keeps following; `setCenter` stops it.
-    private func zoomWhileFollowing(to zoom: Double) {
-        guard let location = mapView.userLocation?.location else {
-            mapView.setZoomLevel(zoom, animated: false)
-            return
-        }
+    /// Turns, tilts or zooms the map at once and keeps following; `setCenter` would stop it. While MapLibre follows, each
+    /// location or heading update cancels a running animation and drops its pitch and zoom, so none is made.
+    ///
+    /// The centre goes to the location in the same call, because the change would end MapLibre's move there partway, until
+    /// the next fix. Before the first fix it goes to `target`'s, where the move that runs ends.
+    func setCameraWhileFollowing(_ target: CameraTarget, heading: Double? = nil, pitch: Double? = nil) {
+        guard canFitBounds else { return }
+        let location = mapView.userLocation?.location
+        let center = location?.coordinate ?? target.center
         let camera = mapView.camera
-        camera.centerCoordinate = location.coordinate
-        camera.altitude = MLNAltitudeForZoomLevel(zoom, camera.pitch, location.coordinate.latitude, mapView.frame.size)
-        if mapView.userTrackingMode == .followWithCourse, location.course >= 0 { camera.heading = location.course }
+        camera.centerCoordinate = center
+        if let pitch { camera.pitch = pitch }
+        camera.altitude = MLNAltitudeForZoomLevel(target.zoom, camera.pitch, center.latitude, mapView.frame.size)
+        if let heading {
+            camera.heading = heading
+        } else if mapView.userTrackingMode == .followWithCourse, let course = location?.course, course >= 0 {
+            camera.heading = course
+        }
         mapView.setCamera(camera, animated: false)
     }
 
     /// Where the move that starts now ends, when that is known: a step's target, or for MapLibre's own move to the
-    /// followed location the location at the zoom the move starts with. A long one zooms out on the way.
+    /// followed location the location at the zoom the move ends with. A long one zooms out on the way.
     func endOfStartingMove(_ reason: MLNCameraChangeReason) -> CameraTarget? {
         if let nextStep { return nextStep }
-        guard mapView.userTrackingMode != .none, reason.contains(.programmatic),
+        let mode = mapView.userTrackingMode
+        guard mode != .none, reason.contains(.programmatic),
               let location = mapView.userLocation?.location else { return nil }
-        return CameraTarget(center: location.coordinate, zoom: mapView.zoomLevel)
+        let zoomsIn = startsWithAFlight(mode) && mapView.zoomLevel < Self.lowestZoomAFlightKeeps
+        flownMode = mode
+        return CameraTarget(center: location.coordinate,
+                            zoom: zoomsIn ? withinLimits(Self.zoomOfAFlightFromBelow) : mapView.zoomLevel)
+    }
+
+    /// `MLNMinimumZoomLevelForUserTracking` and `MLNDefaultZoomLevelForUserTracking` in `MLNMapView.mm` at `ios-v7.1.0`.
+    private static let lowestZoomAFlightKeeps = 10.5
+    private static let zoomOfAFlightFromBelow = 14.0
+
+    /// Whether MapLibre's next move to the location in `mode` is its flight. Turning to the heading from another mode that
+    /// has flown needs none.
+    func startsWithAFlight(_ mode: MLNUserTrackingMode) -> Bool {
+        mode == .followWithHeading ? flownMode == .none : mode != flownMode
     }
 }
 #endif

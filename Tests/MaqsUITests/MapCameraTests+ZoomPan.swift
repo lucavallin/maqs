@@ -300,6 +300,116 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(map.followMode == .position)
     }
 
+    /// From below zoom 10.5 MapLibre's first flight zooms in to 14, and it flies again when following turns to the course.
+    @Test(arguments: [FollowMode.none, .position])
+    func aZoomDuringAFlightThatZoomsInAddsTo14(before mode: FollowMode) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        var fix = offset(TestRegion.center, lat: 0.3)
+        if mode == .none {
+            host.mapView.setZoomLevel(8, animated: false)
+            map.follow(.position)
+            map.provide(location(fix))
+        } else {
+            try await followFromAFirstFix(map, host, mode: mode)
+            map.zoom(by: -5)
+            fix = offset(TestRegion.center, lat: -0.004)
+            map.follow(.course)
+        }
+
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
+        #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == (mode == .none ? .position : .course))
+    }
+
+    /// Only the flight zooms in. The glide to a later fix, and turning from the position to the heading, keep the zoom.
+    @Test(arguments: [FollowMode.position, .heading])
+    func aZoomDuringAGlideToALaterFixAddsToTheMapsZoom(mode: FollowMode) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        try await followFromAFirstFix(map, host)
+        map.zoom(by: -5)
+        map.follow(mode)
+        let next = offset(TestRegion.center, lat: 0.05)
+        map.provide(location(next))
+        #expect(host.coordinator.cameraStep != nil, "it glides")
+
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, next), "centre \(map.camera.center), not \(next)")
+        #expect(abs(map.camera.zoom - 9) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == mode)
+    }
+
+    /// Following starts to move the map with the first fix. Until then a zoom adds to the glide that runs.
+    @Test func aZoomWhileFollowingWaitsForItsFirstFixEndsWhereTheGlideDoes() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let target = offset(TestRegion.center, lat: 0.01, lon: 0.01)
+
+        map.show(target, zoom: 12)
+        map.follow(.position)
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, target), "centre \(map.camera.center), not \(target)")
+        #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
+
+    // MARK: Turning and tilting on the way to the location
+
+    enum Turn: CaseIterable { case north, tilt }
+
+    /// A long flight dips its zoom on the way; the map lands at the zoom the flight would have ended with.
+    @Test(arguments: Turn.allCases)
+    func turningOrTiltingDuringAFlightToTheLocationStillGoesThere(_ turn: Turn) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let mapView = host.mapView
+        mapView.setDirection(90, animated: false)
+        let fix = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(fix))
+        try await startMove(host) {
+            map.follow(.none)
+            map.follow(.position)
+        } isUnderway: {
+            mapView.zoomLevel < 12.5
+        }
+
+        switch turn {
+        case .north: map.resetNorth()
+        case .tilt: map.setPitch(45)
+        }
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
+        #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(abs(signed(map.camera.heading) - (turn == .north ? 0 : 90)) < 0.01, "heading \(map.camera.heading)")
+        #expect(abs(map.camera.pitch - (turn == .north ? 0 : 45)) < 0.01, "pitch \(map.camera.pitch)")
+        #expect(map.followMode == .position)
+    }
+
+    /// MapLibre refuses to turn a map without an animation there.
+    @Test func northUpBelowZoom3WhileFollowingTurnsTheMap() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        host.mapView.setDirection(90, animated: false)
+        try await followFromAFirstFix(map, host)
+        map.zoom(by: -11)
+        try #require(abs(host.mapView.direction - 90) < 0.01)
+
+        map.resetNorth()
+
+        #expect(abs(signed(host.mapView.direction)) < 0.01, "heading \(host.mapView.direction)")
+        #expect(abs(host.mapView.zoomLevel - 2) < 0.01, "zoom \(host.mapView.zoomLevel)")
+        #expect(map.followMode == .position)
+    }
+
     // MARK: Reduce Motion, other maps and bad input
 
     @Test func underReduceMotionTheMapJumps() async throws {

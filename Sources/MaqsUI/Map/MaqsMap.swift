@@ -346,8 +346,8 @@ struct MapStyles: Sendable, Equatable {
     }
 
     /// Turns the map to north. Following the heading or the course becomes following the position. While the camera
-    /// follows the location the map turns at once, because the next location would stop an animation partway, and so it
-    /// does while the user has Reduce Motion on.
+    /// follows the location the map turns at once, because the next location would stop an animation partway, and is at
+    /// the location then, also when it was still on the way there. Under Reduce Motion it turns at once too.
     public func resetNorth() {
         coordinator?.resetNorth()
     }

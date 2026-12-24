@@ -370,8 +370,8 @@ final class GatewayState: Sendable {
     }
 
     /// Settles what the network answered: the pause, the counters and what MapLibre gets. A cancelled request is
-    /// answered with its error and not counted: `stopLoading` cancelled it, and the gateway drops the answer. A body
-    /// over the cap arrives as `dataLengthExceedsMaximum`, not as cancelled: it is counted as a failure and answered
+    /// answered with its error and not counted: `stopLoading` cancelled it, and the answer is dropped, or a still picture
+    /// stopped waiting for it and takes ``answerWithoutNetwork(_:)`` instead. A body over the cap arrives as `dataLengthExceedsMaximum`, not as cancelled: it is counted as a failure and answered
     /// with that error, and nothing installed answers it, because the network did answer.
     private func finish(_ online: OnlineTile, data: Data?, response: URLResponse?, error: (any Error)?) -> TileAnswer {
         if let error {

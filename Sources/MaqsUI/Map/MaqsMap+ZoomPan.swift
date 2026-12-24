@@ -8,11 +8,12 @@ extension MaqsMap {
     ///
     /// For buttons, hardware keys and screens without touch. Calls of this and ``pan(by:)`` that come while an earlier one
     /// still moves the map add up, so three quick taps on a button zoom three levels; they add to a running
-    /// ``show(_:zoom:)`` and to a flight to the followed location in the same way.
+    /// ``show(_:zoom:)`` and to a flight to the followed location in the same way. Such a flight ends at zoom 14 when it
+    /// starts below zoom 10.5, and at the zoom it starts with otherwise.
     ///
-    /// They do not add up with ``show(_:)``, ``setPitch(_:)`` or ``resetNorth()``: while the map glides, the later call
-    /// stops the earlier one where the camera is then, so a tilt and a zoom made in one turn leave the map without the
-    /// tilt. Make the next call once ``camera`` changes.
+    /// They do not add up with ``show(_:)``, nor with ``setPitch(_:)`` and ``resetNorth()`` on a map that does not follow:
+    /// while the map glides, the later call stops the earlier one where the camera is then, so a tilt and a zoom made in
+    /// one turn leave the map without the tilt. Make the next call once ``camera`` changes.
     ///
     /// The map jumps instead of gliding while the user has Reduce Motion on, and while the camera follows the location, as
     /// ``resetNorth()`` turns. It works on a map that is not interactive (``isInteractive``). A value that is not finite

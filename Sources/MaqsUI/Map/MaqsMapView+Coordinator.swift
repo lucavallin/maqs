@@ -63,6 +63,8 @@ extension MaqsMapView {
         @ObservationIgnored private(set) var cameraStep: CameraTarget?
         /// Where the camera call being made now goes; ``cameraStep`` once its move starts.
         @ObservationIgnored var nextStep: CameraTarget?
+        /// The mode MapLibre has flown to the location in. It flies once in a mode, and glides to the fixes after that.
+        @ObservationIgnored var flownMode = MLNUserTrackingMode.none
         /// SwiftUI's layout direction, which says which side the leading and trailing insets are on.
         @ObservationIgnored private var layoutDirection = LayoutDirection.leftToRight
 
@@ -187,29 +189,29 @@ extension MaqsMapView {
             map?.seams.reducesMotion() != true
         }
 
-        /// Whether a camera change may animate. While MapLibre follows the location, each location or heading update
-        /// cancels a running animation and moves on without its pitch, and without its bearing unless it follows the
-        /// course, so a change made then would stop partway: it is made at once instead.
-        private var cameraMayAnimate: Bool {
-            mapView.userTrackingMode == .none && glides
-        }
-
         func resetNorth() {
             guard mapView.userTrackingMode == .none else {
-                mapView.setDirection(0, animated: false)
+                let start = stepStart
+                // The heading and the course would turn the map back.
+                follow(.position)
+                setCameraWhileFollowing(start, heading: 0)
                 return
             }
             // `setDirection` without an animation does nothing below zoom 3.
             let camera = mapView.camera
             camera.heading = 0
-            mapView.setCamera(camera, animated: cameraMayAnimate)
+            mapView.setCamera(camera, animated: glides)
         }
 
         /// Tilts the camera at the same distance from the centre, so the zoom stays.
         func setPitch(_ degrees: Double) {
+            guard mapView.userTrackingMode == .none else {
+                setCameraWhileFollowing(stepStart, pitch: degrees)
+                return
+            }
             let camera = mapView.camera
             mapView.setCamera(MLNMapCamera(lookingAtCenter: camera.centerCoordinate, acrossDistance: camera.viewingDistance,
-                                           pitch: degrees, heading: camera.heading), animated: cameraMayAnimate)
+                                           pitch: degrees, heading: camera.heading), animated: glides)
         }
 
         /// Whether the view has a size to fit a box to. MapLibre fits one to the size at the call, and below 64 points it
@@ -395,6 +397,7 @@ extension MaqsMapView {
         /// Every change of MapLibre's tracking comes here: the map's own, a pan (none), a rotation or north-up
         /// (heading and course become follow), a hidden or denied location (none).
         func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
+            if startsWithAFlight(mode) { flownMode = .none } else { flownMode = mode }
             map?.followModeDidChange(FollowMode(mode))
         }
 

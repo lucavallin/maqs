@@ -44,8 +44,9 @@ import os
     }
 
     /// Draws a picture. It takes at most the request's ``MapSnapshotRequest/timeout``, the wait behind other pictures
-    /// included. Tiles that have not come after four fifths of it are left out, so a slow network gives a picture that
-    /// is not complete rather than none; ``MapSnapshot/isComplete`` says which.
+    /// included. Tiles that have not come after four fifths of it are taken from a base pack or the border of an
+    /// installed region where one has them, and left out otherwise, so a slow network gives a picture that is not
+    /// complete rather than none; ``MapSnapshot/isComplete`` says which.
     ///
     /// - Throws: ``MapError/invalidSnapshotRequest`` at once for a request that cannot be drawn: a side outside 1 to
     ///   4,096 pixels, a scale outside 1 to 3, a place off the earth, an inverted box or insets that leave it no room.
