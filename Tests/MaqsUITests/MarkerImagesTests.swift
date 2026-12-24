@@ -120,6 +120,23 @@ import UIKit
         #expect(abs(Int(p.r) - Int(p.g)) < 40 && abs(Int(p.g) - Int(p.b)) < 40)
     }
 
+    /// An app can hand the map a colour computed from bad input: the marker is still named and drawn, and the name still
+    /// tells the colours apart.
+    @Test(arguments: [CGFloat.nan, .infinity, -.infinity, 1e300])
+    func aColourWithAnUnusableComponentStillNamesAndDrawsItsMarker(component: CGFloat) {
+        let odd = UIColor(red: component, green: 0.4, blue: 0.9, alpha: 1)
+        let symbol = MarkerContent.symbol(swatch(.white), fill: Color(uiColor: odd))
+        let plain = MarkerContent.symbol(swatch(.white), fill: Color(uiColor: Self.accent))
+
+        let byAccent = MarkerImages.name(for: .dot, hidden: false, selected: true, accent: odd, dark: false)
+        let byFill = MarkerImages.name(for: symbol, hidden: false, selected: false, accent: Self.accent, dark: false)
+
+        #expect(byAccent != MarkerImages.name(for: .dot, hidden: false, selected: true, accent: Self.accent, dark: false))
+        #expect(byFill != MarkerImages.name(for: plain, hidden: false, selected: false, accent: Self.accent, dark: false))
+        #expect(MarkerImages.image(for: .dot, hidden: false, selected: true, accent: odd, dark: false).cgImage != nil)
+        #expect(render(symbol).cgImage != nil)
+    }
+
     @Test func namesAreStableAndDistinct() {
         let again = contents()
         var seen = Set<String>()

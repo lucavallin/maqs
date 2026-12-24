@@ -94,11 +94,14 @@ enum MarkerImages {
     }
 
     /// A colour as a name describes it: its components in 255ths, not clamped, so two wide-gamut colours that draw
-    /// differently never share a name.
+    /// differently never share a name. A component with no such whole number, not finite or far too large, is written as
+    /// it is: `Int(_:)` would trap on it.
     private static func rgba(_ color: UIColor) -> String {
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        return [red, green, blue, alpha].map { String(Int(($0 * 255).rounded())) }.joined(separator: ",")
+        return [red, green, blue, alpha].map { component in
+            Int(exactly: (component * 255).rounded()).map(String.init) ?? "\(component)"
+        }.joined(separator: ",")
     }
 
     // MARK: Images
