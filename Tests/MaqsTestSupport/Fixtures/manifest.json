@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "created_at": "2026-12-24T01:11:36Z",
+  "created_at": "2026-12-24T04:39:51Z",
   "release": "data-ci",
   "shortbread_version": "1.1",
   "attribution": [
@@ -144,8 +144,8 @@
             "layer_schema_version": 1,
             "file": "test-boundaries.v1.sqlite",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-boundaries.v1.sqlite",
-            "bytes": 307200,
-            "sha256": "f24c068fbe0cd6211f2f171192d5dc1fb2497084cafebb2a22317c91c2b4ee12",
+            "bytes": 315392,
+            "sha256": "0f53cc6a6c43ff89251850e387f8847f1d18dd2252fd1ae0759c5c0c8ed20805",
             "data_date": "2026-12-24",
             "osm_timestamp": "2026-12-22T21:21:12Z"
           }

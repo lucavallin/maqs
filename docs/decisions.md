@@ -1872,7 +1872,7 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - **Simplified outlines share their borders.** `coverage_simplify` works on all areas of a level at once, in metres, with a tolerance of 50 m. That is the side of the square a dropped triangle may cover, not the furthest a line moves: narrow piers and spits can go, 604 m of one in Trieste. Simplifying one area at a time would leave gaps and overlaps between neighbours.
 - **An area that can't be used is reported, not fatal.** Missing border ways, an outline that doesn't close, a missing name, a coastline that ends inside an area and one that looks reversed are anomalies in the build report. One bad edit in OpenStreetMap must not stop a month.
 - **A reversed coastline is noticed by contradiction.** An area reports `coast_direction` when one stretch of its shore has the land on the other side from the rest, or when a closed coastline has the sea inside. The check has a limit: where one reversed way is an area's whole shore, nothing in that area contradicts it, and its outline is the sea instead of the land. Only a larger area with more of the shore, such as its district, reports it. As a trial, 70 coastline ways of Liguria, Tuscany and Friuli-Venezia Giulia were turned round one at a time: each time at least one area reported `coast_direction` or `no_land`. On the real data the check is silent in all twelve regions.
-- **The file says which stretch of road lies in which area** (`road_pieces`) **and how much road each area has** (`area_roads`), from the curvature layer's segments. A reader that knows which stretches of a way it has can compare them with an area's total by adding up intervals, without geometry. The lengths are the curvature layer's own, measured with the same function on the same stored line.
+- **The file says which stretch of road lies in which area** (`road_pieces`) **and how much road each area has** (`area_roads`), from the curvature layer's segments. A reader that knows which stretches of a way it has can compare them with an area's total by adding up intervals, without geometry. The lengths are the curvature layer's own, measured with the same function on the same stored line. Each piece also carries its way's class, because `area_roads` counts by class and a reader of this file has no other place to find it; it makes the file a tenth to a fifth larger.
 - **Every stretch belongs to one area, the smallest.** An area's total is its subtree's, so districts that overlap and municipalities without a district never make a road count twice. In the overlap of two areas the smaller one has the road, and the other one's total is that much lower: one of the two Neuchâtel districts reads 6.7 % less than what its outline holds.
 - **A way keeps its area within 5 m of the border.** Many roads are the border themselves, drawn on it or a little beside it, and the 5 m vertex merge moves a line off it. Cutting exactly would split such a road into many pieces that mean nothing. Which of the two neighbours gets it depends on where the way comes from; a start of less than 1 m does not count.
 - **No curvature file from the same extract, no boundaries file.** Trails goes on without the terrain because an unknown ascent is null. An empty road table has no such value: it would read as an area without roads.
@@ -1907,9 +1907,11 @@ These sizes and times are without the roads. With them, measured in four regions
 | Region | Ways | Pieces | Size | Extra time |
 |---|---|---|---|---|
 | `test` | 141 | 144 | 0.3 MB | under 1 s |
-| `emilia-romagna` | 115,206 | 118,741 | 6.6 MB | 5 s |
-| `switzerland` | 215,460 | 224,036 | 21.1 MB | 20 s |
+| `emilia-romagna` | 115,206 | 118,741 | 7.9 MB | 5 s |
+| `switzerland` | 215,460 | 224,036 | 23.5 MB | 20 s |
 | `rhone-alpes` | 272,042 | 284,670 | 23.2 MB | 20 s |
+
+The sizes of `rhone-alpes` and of the regions below are from before the pieces had their class; `emilia-romagna` was 6.6 MB and `switzerland` 21.1 MB then.
 
 In these four the step takes up to 2.6 GB of memory. The other regions were then built with roads too, curvature and boundaries together, from the extract and with the cutting: 32 to 122 s each. `bayern`, the largest (122 s, 32 MB), and `provence-alpes-cote-d-azur` peaked at 6.1 GB, the others at 3.8 to 4.1 GB. GitHub's runners have 16 GB.
 

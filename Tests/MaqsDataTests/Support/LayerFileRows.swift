@@ -246,6 +246,7 @@ struct RoadPieceRow {
     var from: Double
     var to: Double
     var area: Int64
+    var highway = "secondary"
 }
 
 /// One `area_roads` row: the length of road of one class in an area and the areas below it.

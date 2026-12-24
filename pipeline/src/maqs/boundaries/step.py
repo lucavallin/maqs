@@ -118,8 +118,8 @@ class BoundariesStep(Step):
                     (row_id, west, east, south, north),
                 )
             conn.executemany(
-                "INSERT INTO road_pieces VALUES (?, ?, ?, ?)",
-                ((p.osm_way_id, p.from_m, p.to_m, p.area_relation_id) for p in pieces),
+                "INSERT INTO road_pieces VALUES (?, ?, ?, ?, ?)",
+                ((p.osm_way_id, p.from_m, p.to_m, p.area_relation_id, p.highway) for p in pieces),
             )
             conn.executemany(
                 "INSERT INTO area_roads VALUES (?, ?, ?)",

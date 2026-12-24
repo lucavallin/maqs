@@ -260,7 +260,8 @@ CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_
   name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE road_pieces (
   osm_way_id INTEGER NOT NULL, from_m REAL NOT NULL, to_m REAL NOT NULL,
-  area_relation_id INTEGER NOT NULL     -- the smallest area that holds the piece
+  area_relation_id INTEGER NOT NULL,    -- the smallest area that holds the piece
+  highway TEXT NOT NULL                 -- the way's class, as area_roads counts it
 );
 CREATE INDEX road_pieces_way ON road_pieces(osm_way_id, from_m);
 CREATE TABLE area_roads (
@@ -300,6 +301,7 @@ Areas of one level can overlap where OSM's do. In the regions checked this happe
 | `osm_way_id` | the way, as in `segments` |
 | `from_m`, `to_m` | where the piece starts and ends, in metres along the segment's stored geometry from its first vertex, measured as `length_m` is (great-circle metres from vertex to vertex). The end of a way is its `length_m` to the last digit. Two pieces that meet share the same number |
 | `area_relation_id` | the area the piece belongs to |
+| `highway` | the class of the way, as in `segments`. `area_roads` adds up the pieces by this value, so a share worked out from pieces fits its totals |
 
 - **One area for every stretch.** Pieces of a way never overlap. A stretch belongs to the smallest area that holds it: a municipality before a district, a district before a region, and where two areas of one level overlap, the smaller one. So a piece belongs to a district only where the district has no municipality. The larger areas follow from `parent_relation_id`.
 - **Outside every area there is no piece.** That is a stretch across the region's border, and a bridge, causeway or tunnel over or under open water, because outlines end at the shore. A segment none of which lies in an area has no row.

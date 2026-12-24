@@ -51,7 +51,7 @@ enum Layer: String, Sendable {
                 ]),
                 ("areas_fts", []),
                 ("areas_rtree", []),
-                ("road_pieces", ["osm_way_id", "from_m", "to_m", "area_relation_id"]),
+                ("road_pieces", ["osm_way_id", "from_m", "to_m", "area_relation_id", "highway"]),
                 ("area_roads", ["area_relation_id", "highway", "length_m"]),
             ]
         }

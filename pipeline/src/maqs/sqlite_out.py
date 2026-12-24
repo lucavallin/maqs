@@ -100,7 +100,8 @@ CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_
   name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE road_pieces (
   osm_way_id INTEGER NOT NULL, from_m REAL NOT NULL, to_m REAL NOT NULL,
-  area_relation_id INTEGER NOT NULL     -- the smallest area that holds the piece
+  area_relation_id INTEGER NOT NULL,    -- the smallest area that holds the piece
+  highway TEXT NOT NULL                 -- the way's class, as area_roads counts it
 );
 CREATE INDEX road_pieces_way ON road_pieces(osm_way_id, from_m);
 CREATE TABLE area_roads (

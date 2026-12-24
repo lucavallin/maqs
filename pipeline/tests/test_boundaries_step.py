@@ -170,9 +170,10 @@ def test_the_step_writes_the_roads_of_every_area(build):
     result, conn = build(nested(), roads=roads)
     pieces = conn.execute("SELECT * FROM road_pieces ORDER BY rowid").fetchall()
     (lane_piece, west, east, north) = pieces
-    assert lane_piece == (5, 0.0, line_length_m(lane), 30)
+    assert lane_piece == (5, 0.0, line_length_m(lane), 30, "tertiary")
     # Along the way: Bolzano, Prato, and the district's ground north of both.
     assert [(p[0], p[3]) for p in (west, east, north)] == [(9, 30), (9, 31), (9, 20)]
+    assert {p[4] for p in (west, east, north)} == {"primary"}
     assert west[1] == 0.0
     assert (west[2], east[2], north[2]) == (east[1], north[1], line_length_m(across))
     lengths = {(a, h): m for a, h, m in conn.execute("SELECT * FROM area_roads")}
@@ -186,6 +187,26 @@ def test_the_step_writes_the_roads_of_every_area(build):
         (10, "tertiary"): lane_piece[2],
     }
     assert result.outputs[0].rows == {"areas": 4, "road_pieces": 4, "area_roads": 7}
+
+
+def test_the_road_totals_are_the_sum_of_the_pieces_by_area_and_class(build):
+    roads = [
+        (9, "primary", [(12.05, 46.05), (12.15, 46.05), (12.15, 46.2)]),
+        (5, "tertiary", [(12.02, 46.02), (12.03, 46.02)]),
+        (6, "tertiary", [(12.06, 46.02), (12.16, 46.02)]),
+    ]
+    _, conn = build(nested(), roads=roads)
+    # Every area with itself and all areas below it.
+    summed = conn.execute(
+        "WITH RECURSIVE below(area, member) AS ("
+        " SELECT osm_relation_id, osm_relation_id FROM areas UNION ALL"
+        " SELECT area, osm_relation_id FROM below JOIN areas ON parent_relation_id = member)"
+        " SELECT area, highway, sum(to_m - from_m) FROM below"
+        " JOIN road_pieces ON area_relation_id = member GROUP BY area, highway"
+    )
+    totals = {(a, h): m for a, h, m in conn.execute("SELECT * FROM area_roads")}
+    assert {h for _, h in totals} == {"primary", "tertiary"}
+    assert {(a, h): m for a, h, m in summed} == pytest.approx(totals)
 
 
 def test_the_step_fails_without_the_curvature_layer(ctx):
