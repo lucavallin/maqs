@@ -1,9 +1,8 @@
 import CoreLocation
 import os
 
-/// A ``MapArea``'s outline as the map draws it, with the box around it. Made once when an app sets its areas: the
-/// source's data comes from it and every tap is looked up in it, so the points are checked, and a bad one logged, only
-/// once.
+/// A ``MapArea``'s outline as the map draws it, with the box around it. Made when the source's data is set, which is when
+/// an outline changes and after a style load. Every tap is looked up in it, so a tap checks no points and logs none.
 struct AreaOutline: Sendable {
     let id: MapArea.ID
     /// The polygons with at least their outer ring, which comes first. Every ring is closed.
