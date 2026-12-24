@@ -14,12 +14,21 @@ def test_layers_run_in_one_order_with_terrain_hd_opt_in():
         "trails",
         "places",
         "curvature",
+        "boundaries",
     )
     assert [layer for layer in LAYER_ORDER if layer != "terrain-hd"] == list(STANDARD_LAYERS)
 
 
 def test_every_standard_layer_has_schema_version_one_today():
-    assert STANDARD_LAYERS == ("basemap", "landcover", "terrain", "trails", "places", "curvature")
+    assert STANDARD_LAYERS == (
+        "basemap",
+        "landcover",
+        "terrain",
+        "trails",
+        "places",
+        "curvature",
+        "boundaries",
+    )
     assert {LAYER_SCHEMA_VERSION[layer] for layer in STANDARD_LAYERS} == {1}
     assert LAYER_SCHEMA_VERSION["terrain-hd"] == 1
 

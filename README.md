@@ -19,9 +19,10 @@ Two halves live here:
   trails and places and finds the corners ahead on a road; `MaqsUI` is the map,
   which draws installed regions from their files and streams everywhere else.
 
-**Status:** the pipeline builds all six layers of a region (basemap, land
-cover, terrain, trails, places, curvature) and the bundled base packs. The
-latest release is `data-2026-12`, with all eighteen regions. The package's four
+**Status:** the pipeline builds all seven layers of a region (basemap, land
+cover, terrain, trails, places, curvature, boundaries) and the bundled base
+packs. The latest release is `data-2026-12`, with all eighteen regions and
+every layer but `boundaries`, which comes with the next one. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
 behind it (ADRs 0001–0038).
@@ -298,6 +299,7 @@ flowchart LR
         Trails["trails/ — OSM route=hiking,<br/>merged by source priority"]
         Places["places/ — peaks, passes, huts,<br/>settlements, with a rank"]
         Curv["curvature/ — per-way score,<br/>corners, junctions"]
+        Bounds["boundaries/ — administrative areas,<br/>cut at the shore"]
         Out["sqlite_out.py · overlay.py (tippecanoe)<br/>validate.py · report.py"]
     end
 
@@ -307,7 +309,7 @@ flowchart LR
     end
 
     VT --> Tiles --> Out
-    GF --> Osm --> Trails & Places & Curv --> Out
+    GF --> Osm --> Trails & Places & Curv & Bounds --> Out
     Out --> Files
     Out -- "build-report.json per region" --> Manifest
 ```
@@ -315,10 +317,10 @@ flowchart LR
 - **Tile layers** (basemap, land cover, terrain, and optional HD terrain) are
   cut from VersaTiles' planet archives by remote range requests: no planet ever
   lands on the runner (ADR 0004).
-- **Data layers** (trails, places, curvature) read the region's Geofabrik
-  extract (or several, merged), filtered and cut with osmium, then parsed with
-  pyosmium. Each writes one SQLite file with an R\*Tree and, for trails and places, an FTS5 index and
-  a vector overlay for the map.
+- **Data layers** (trails, places, curvature, boundaries) read the
+  region's Geofabrik extract (or several, merged), filtered and cut with osmium, then parsed with
+  pyosmium. Each writes one SQLite file with an R\*Tree; all but
+  curvature add an FTS5 index, and trails and places a vector overlay for the map.
 - **Every output is validated** before it is reported, and every build writes
   a `build-report.json`: what was built, from what, with which tools. The
   manifest is assembled from the reports; `release.py` checks every asset
@@ -724,7 +726,10 @@ pipeline/
 │   │                              # the normalised record, merging by priority, the OSM adapter, the layer
 │   ├── places/step.py             # peaks, passes, huts, shelters, settlements with a rank
 │   ├── curvature/score.py · step.py # per-vertex radius, per-way score, corners; the layer
-│   ├── sqlite_out.py              # the three SQLite schemas and the one way they are written
+│   ├── boundaries/areas.py · coast.py · step.py
+│   │                              # administrative areas, their parents and simplified outlines; the cut
+│   │                              #   at the shore; the layer
+│   ├── sqlite_out.py              # the four SQLite schemas and the one way they are written
 │   ├── overlay.py                 # tippecanoe: GeoJSONSeq in, MVT PMTiles out
 │   ├── pmtiles_header.py · pmtiles_reader.py # the archive header and metadata, read to validate outputs;
 │   │                              #   tile lookup for the terrain sampler and its golden file;
@@ -858,14 +863,14 @@ uv run maqs manifest --release data-ci --regions test  # a CI manifest from the 
 pipeline/bootstrap.sh            # installs versatiles, pmtiles, osmium-tool, tippecanoe (macOS or Ubuntu 24.04)
 cd pipeline && uv sync
 uv run maqs check-tools
-uv run maqs build --region test  # all six default layers and build-report.json in dist/test/ at the repository root
+uv run maqs build --region test  # all seven default layers and build-report.json in dist/test/ at the repository root
 uv run maqs build --region veneto
 uv run maqs build --region veneto --layers basemap,terrain  # only some layers
 uv run maqs build --region base  # the base packs, in dist/base/
 uv run maqs regions
 ```
 
-Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite` and `build-report.json`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places and curvature layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
+Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite`, `<region>-boundaries.v1.sqlite` and `build-report.json`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places, curvature and boundaries layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
 
 ## Linting, formatting & checks
 

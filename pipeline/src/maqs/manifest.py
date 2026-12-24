@@ -32,7 +32,7 @@ ATTRIBUTION: tuple[dict, ...] = (
         "text": "© OpenStreetMap contributors",
         "licence": "ODbL 1.0",
         "url": "https://www.openstreetmap.org/copyright",
-        "layers": ["basemap", "landcover", "trails", "places", "curvature"],
+        "layers": ["basemap", "landcover", "trails", "places", "curvature", "boundaries"],
     },
     {
         "text": "ESA WorldCover 2021 (CC BY 4.0)",

@@ -7,6 +7,7 @@ paths:
   - "pipeline/src/maqs/trails/**"
   - "pipeline/src/maqs/places/**"
   - "pipeline/src/maqs/curvature/**"
+  - "pipeline/src/maqs/boundaries/**"
 ---
 
 # SQLite layers and MaqsData

@@ -81,6 +81,12 @@
             "neighbours": { "type": "array", "items": { "$ref": "#/$defs/extract" } }
           }
         },
+        "areas": {
+          "$comment": "OSM admin_level to level name. config.py checks the keys, which are whole numbers in YAML.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "enum": ["region", "district", "municipality"] }
+        },
         "trails": {
           "type": "object",
           "additionalProperties": false,
@@ -95,7 +101,8 @@
           "properties": {
             "trails": { "$ref": "#/$defs/rowRange" },
             "places": { "$ref": "#/$defs/rowRange" },
-            "curvature_segments": { "$ref": "#/$defs/rowRange" }
+            "curvature_segments": { "$ref": "#/$defs/rowRange" },
+            "areas": { "$ref": "#/$defs/rowRange" }
           }
         }
       }

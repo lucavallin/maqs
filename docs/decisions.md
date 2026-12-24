@@ -1787,3 +1787,60 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - **One source for the whole track:** the cost this decision removes.
 - **A source for the finished part and one for the last points:** each time the last points move over, the finished part is set whole, which is a stall that grows with the track.
 - **Building the data off the main actor:** it would hide the cost but not the growth, and an append could then overtake another.
+
+## 0040 — Administrative areas as a data layer
+
+**Date:** 2026-12-24 · **Status:** accepted; twelve regions built locally, none published yet
+
+**Context.** The regions carry trails, places and roads, but nothing that says which municipality, province or region a point is in, or what an area's outline is. OpenStreetMap has both, as `boundary=administrative` relations, in the extracts the data layers already read. Two things stand between those relations and a usable outline: some borders run out to sea, and a full outline has far more points than a phone should draw.
+
+**Decision.**
+- **A seventh standard layer, `boundaries`,** one SQLite file per region (`<region>-boundaries.v1.sqlite`): each area's names, level, parent, full outline and simplified outline. The format is in [`docs/data-format.md`](data-format.md).
+- **Three levels, by `admin_level`:** 4 is a `region`, 6 a `district`, 8 a `municipality`. A region can map others with `areas` in `config/regions.yaml`; none of the eighteen needs to.
+- **Areas are read from the region's extract, not from its cut,** so an area on the region's border has all its border ways. An area is in the file when at least 99 % of its land is inside the clip. The clip follows the same OSM borders, so in all eighteen regions an area was either inside or outside, never in between; the last percent is room for rounding.
+- **Outlines end at the shore.** The area's polygon is cut along `natural=coastline`, and the pieces on the coastline's left are kept: OSM draws a coastline with land on the left. No list of harbours or islands is needed.
+- **Lagoons are land.** OSM's coastline runs along the outer shore of Venice's barrier islands, so the lagoon stays in the outline. Taking it out would need the lagoon's own water polygons, a different rule for one place.
+- **Simplified outlines share their borders.** `coverage_simplify` works on all areas of a level at once, in metres, with a tolerance of 50 m. Simplifying one area at a time would leave gaps and overlaps between neighbours.
+- **An area that can't be used is reported, not fatal.** Missing border ways, an outline that doesn't close, a missing name and a broken coastline are anomalies in the build report. One bad edit in OpenStreetMap must not stop a month.
+
+**New dependency: Shapely** (locked at 2.2.0; `>=2.1` for `coverage_simplify`). It does the polygon work: cutting along the coastline, containment, area, and simplifying a coverage. pyosmium only assembles areas, `osmium` has no command for any of this, and robust polygon clipping is not something to write ourselves when a maintained library does it. Shapely is BSD-3-Clause, and its wheel includes GEOS (LGPL-2.1), which the pipeline uses and does not ship. It brings NumPy (BSD-3-Clause). Together they are about 7 MB to download and 30 MB installed. Nothing of either reaches an app.
+
+**Measured** on a Mac, from the extracts of 2026-12-22, already downloaded. The time is the whole step, with the merge of several extracts where a region has them:
+
+| Region | Regions | Districts | Municipalities | Size | Time |
+|---|---|---|---|---|---|
+| `test` | 1 | 1 | 3 | 0.3 MB | 7 s |
+| `veneto` | 1 | 7 | 559 | 3.8 MB | 11 s |
+| `friuli-venezia-giulia` | 1 | 4 | 215 | 2.2 MB | 11 s |
+| `liguria` | 1 | 4 | 234 | 2.0 MB | 13 s |
+| `emilia-romagna` | 1 | 9 | 330 | 1.8 MB | 38 s |
+| `toscana` | 1 | 10 | 273 | 3.5 MB | 11 s |
+| `slovenia` | 0 | 0 | 212 | 1.5 MB | 5 s |
+| `switzerland` | 26 | 137 | 2,130 | 11.7 MB | 27 s |
+| `austria-east` | 6 | 74 | 1,587 | 11.4 MB | 20 s |
+| `bayern` | 1 | 96 | 2,192 | 18.4 MB | 29 s |
+| `rhone-alpes` | 0 | 9 | 2,738 | 11.3 MB | 14 s |
+| `provence-alpes-cote-d-azur` | 1 | 6 | 946 | 5.3 MB | 21 s |
+
+Simplifying leaves between an eighth and just over a third of the municipalities' points. In every built region with a coast, no outline reaches into the sea: of the points taken one metre off the shore, the few that fall inside an outline are on the other side of a tip narrower than that.
+
+**What the extracts hold, by country.**
+- **Italy:** all three levels. The Aosta Valley has no provinces, so its municipalities have the region as their parent.
+- **Switzerland and Liechtenstein:** 26 cantons. Not every canton has districts, so 184 municipalities have the canton as their parent. Level 6 also holds bodies that aren't districts in the strict sense, such as St. Gallen's electoral districts, Neuchâtel's regions and the Ursern corporation, and no tag tells them apart. Liechtenstein is a country (`admin_level` 2), which the layer doesn't hold, so its two districts have no parent; its 11 municipalities are in those two.
+- **Austria:** all three levels.
+- **Germany:** a city that is a district of its own has no municipality, so municipalities cover 95 to 97 % of the land.
+- **Slovenia:** municipalities only.
+- **France:** departments and communes. The region Auvergne-Rhône-Alpes reaches beyond the `rhone-alpes` extract, so its outline is incomplete and there is no `region` row; the departments have no parent. Lyon's metropolis is one of the nine districts.
+
+**Consequences.**
+- A full run builds one more layer for each region, under a minute each on a Mac and no new download.
+- The manifest now requires `boundaries` of every region in a release, like the other standard layers. A manifest without it still passes the schema, so earlier releases stay readable as `--previous`.
+- NumPy and Shapely are installed wherever the pipeline runs.
+- Counts are unchecked until `expect.areas` is set from a published build.
+
+**Rejected.**
+- **An area kept when it only touches the region:** the file would hold neighbours the region has no other data for.
+- **OSM's sea polygons from osmdata.openstreetmap.de:** a new source to download, for what the coastline in the extract already says.
+- **`water` or `place=sea` polygons to cut the lagoon:** it would treat one place differently from every lake.
+- **`osmium export` and a hand-written clipper:** the export has no coverage simplification and no clipping, so the hard part would still be ours.
+- **The outlines as a tile overlay:** the outlines are few and answer questions beside being drawn. One file does both.

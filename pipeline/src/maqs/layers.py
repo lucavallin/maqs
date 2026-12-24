@@ -11,6 +11,7 @@ STANDARD_LAYERS: tuple[str, ...] = (
     "trails",
     "places",
     "curvature",
+    "boundaries",
 )
 # Every layer a build can run, in the order a region's steps run: trails reads the terrain archive.
 # STANDARD_LAYERS plus the opt-in terrain-hd.
@@ -22,6 +23,7 @@ LAYER_ORDER: tuple[str, ...] = (
     "trails",
     "places",
     "curvature",
+    "boundaries",
 )
 
 # Tile layers, version 1: basemap is Shortbread 1.x gzip MVT z0-14 (a minor Shortbread version is

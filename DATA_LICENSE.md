@@ -4,9 +4,9 @@ The data maqs publishes is derived from the sources below. Anyone who redistribu
 
 The strings below were checked against the live sources on 2026-10-15, and the land cover's on 2026-11-26: the VersaTiles TileJSON files for the `osm`, `landcover-vector` and `elevation` tilesets, the VersaTiles tileset documentation and the `landcover-vectors` README, and Mapterhorn's `attribution.json`.
 
-## OpenStreetMap (basemap, land cover, trails, places, curvature)
+## OpenStreetMap (basemap, land cover, trails, places, curvature, boundaries)
 
-Map data © OpenStreetMap contributors, available under the [Open Database License (ODbL) 1.0](https://www.openstreetmap.org/copyright). Derived databases that maqs publishes, such as the trails, places and curvature SQLite files, are ODbL as well.
+Map data © OpenStreetMap contributors, available under the [Open Database License (ODbL) 1.0](https://www.openstreetmap.org/copyright). Derived databases that maqs publishes, such as the trails, places, curvature and boundaries SQLite files, are ODbL as well.
 
 Required display text: **© OpenStreetMap contributors**, linking to https://www.openstreetmap.org/copyright.
 

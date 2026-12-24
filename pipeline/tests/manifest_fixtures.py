@@ -58,6 +58,7 @@ def region_report(label: str, *, drop: str | None = None, fail: str | None = Non
         step("trails", [output(label, "trails", "sqlite"), output(label, "trails", "pmtiles")]),
         step("places", [output(label, "places", "sqlite"), output(label, "places", "pmtiles")]),
         step("curvature", [output(label, "curvature", "sqlite")]),
+        step("boundaries", [output(label, "boundaries", "sqlite")]),
     ]
     steps = [s for s in steps if s["name"] != drop]
     failures = []

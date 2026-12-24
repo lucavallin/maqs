@@ -62,7 +62,7 @@ def test_write_sqlite_creates_schema_metadata_and_indexes(tmp_path):
         )
 
 
-@pytest.mark.parametrize("layer", ["trails", "places", "curvature"])
+@pytest.mark.parametrize("layer", ["trails", "places", "curvature", "boundaries"])
 def test_every_schema_creates_its_tables(tmp_path, layer):
     path = tmp_path / f"x-{layer}.sqlite"
     write_sqlite(path, layer, Metadata(layer, "x", "2026-10-15", None), lambda conn: None)

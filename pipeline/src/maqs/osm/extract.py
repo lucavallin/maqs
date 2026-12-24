@@ -4,7 +4,7 @@ A region names one extract or several, which are merged into one file in the reg
 An extract is downloaded once and reused, --force included. To refresh it, delete it and
 rebuild with --force, because the merged file and the cuts made from it (including
 `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers
-trails,places,curvature` does that without asking VersaTiles for the tile layers again.
+trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again.
 Hiking relations are completed across the clip boundary with osmium's smart strategy, so
 a relation that crosses a region border keeps all its member ways (ADR 0006).
 """
@@ -186,6 +186,20 @@ def write_poly(features: Iterable[dict[str, Any]], path: Path, name: str) -> int
     return count
 
 
+def read_poly(path: Path) -> list[tuple[list[tuple[float, float]], bool]]:
+    """The rings of a .poly that `write_poly` wrote, each with whether it is an inner one."""
+    rings: list[tuple[list[tuple[float, float]], bool]] = []
+    ring: list[tuple[float, float]] = []
+    for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+        if line.startswith(" "):
+            lon, lat = line.split()
+            ring.append((float(lon), float(lat)))
+        elif line != "END":
+            ring = []
+            rings.append((ring, line.startswith("!")))
+    return rings
+
+
 def refuse_missing(features: Iterable[dict[str, Any]], admin: Sequence[int], region: str) -> None:
     """FetchError naming the `admin` relations that have no area among osmium export's `features`.
 
@@ -361,6 +375,20 @@ def filtered_region_pbf(ctx: BuildContext, name: str, expressions: Sequence[str]
     if dst.exists() and not ctx.force:
         return dst
     tags_filter(region_pbf(ctx), dst, expressions)
+    return dst
+
+
+def boundaries_pbf(ctx: BuildContext) -> Path:
+    """The source's administrative relations and coastlines with their members, cached as
+    `<cache>/<region>/boundaries.osm.pbf`; --force rebuilds it.
+
+    From the uncut source: an area on the region's border keeps all its border ways.
+    """
+    dst = ctx.cache / ctx.require_region().id / "boundaries.osm.pbf"
+    if dst.exists() and not ctx.force:
+        return dst
+    expressions = ["r/boundary=administrative", "w/natural=coastline"]
+    tags_filter(geofabrik_pbf(ctx), dst, expressions)
     return dst
 
 

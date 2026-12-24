@@ -114,6 +114,7 @@ def test_build_manifest_assembles_every_region_and_base_pack(cfg, full_dist):
         "trails",
         "places",
         "curvature",
+        "boundaries",
     }
     trail_files = [e["file"] for e in veneto["layers"]["trails"]]
     assert trail_files == ["veneto-trails.v1.sqlite", "veneto-trails.v1.pmtiles"]

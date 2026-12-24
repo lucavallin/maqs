@@ -1,4 +1,4 @@
-"""The three SQLite layer schemas and the one way they are written: temp file, schema, rows,
+"""The SQLite layer schemas and the one way they are written: temp file, schema, rows,
 metadata, FTS rebuild, VACUUM, rename. Formats are documented in docs/data-format.md."""
 
 from __future__ import annotations
@@ -9,7 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
-SCHEMA_VERSION: dict[str, int] = {"trails": 1, "places": 1, "curvature": 1}
+SCHEMA_VERSION: dict[str, int] = {
+    "trails": 1,
+    "places": 1,
+    "curvature": 1,
+    "boundaries": 1,
+}
 
 _METADATA = """
 CREATE TABLE metadata (
@@ -77,6 +82,23 @@ CREATE INDEX junctions_segment ON junctions(segment_id, along_m);
 CREATE VIRTUAL TABLE segments_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 CREATE VIRTUAL TABLE corners_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 """,
+    "boundaries": _METADATA
+    + """
+CREATE TABLE areas (
+  id INTEGER PRIMARY KEY, osm_relation_id INTEGER NOT NULL UNIQUE,
+  level TEXT NOT NULL,              -- region | district | municipality
+  name TEXT NOT NULL, name_it TEXT, name_de TEXT, name_fr TEXT, name_fur TEXT, name_sl TEXT,
+  name_en TEXT,
+  parent_relation_id INTEGER,       -- the smallest larger area that holds it, in this file
+  min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
+  -- polyline6 rings: ';' between the rings of a polygon (outer first), ',' between polygons
+  outline TEXT NOT NULL, outline_simple TEXT NOT NULL
+);
+CREATE INDEX areas_parent ON areas(parent_relation_id);
+CREATE VIRTUAL TABLE areas_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
+CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_fur, name_sl,
+  name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+""",
 }
 
 TABLES: dict[str, frozenset[str]] = {
@@ -85,16 +107,19 @@ TABLES: dict[str, frozenset[str]] = {
     "curvature": frozenset(
         {"metadata", "segments", "corners", "junctions", "segments_rtree", "corners_rtree"}
     ),
+    "boundaries": frozenset({"metadata", "areas", "areas_fts", "areas_rtree"}),
 }
 COUNT_TABLES: dict[str, tuple[str, ...]] = {
     "trails": ("trails",),
     "places": ("places",),
     "curvature": ("segments", "corners", "junctions"),
+    "boundaries": ("areas",),
 }
 FTS_TABLES: dict[str, tuple[str, ...]] = {
     "trails": ("trails_fts",),
     "places": ("places_fts",),
     "curvature": (),
+    "boundaries": ("areas_fts",),
 }
 
 

@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from maqs.boundaries.step import BoundariesStep
 from maqs.config import Config
 from maqs.context import BASE_TARGET, BuildContext
 from maqs.curvature.step import CurvatureStep
@@ -24,6 +25,7 @@ LAYER_STEPS: dict[str, type] = {
     "trails": TrailsStep,
     "places": PlacesStep,
     "curvature": CurvatureStep,
+    "boundaries": BoundariesStep,
 }
 
 

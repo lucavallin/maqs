@@ -13,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from maqs.cli import main
+from maqs.layers import STANDARD_LAYERS
 from maqs.osm import extract
 from maqs.pmtiles_header import read_header
 from maqs.pmtiles_reader import PMTilesArchive, zxy_to_tile_id
@@ -115,7 +116,7 @@ def test_test_region_builds_end_to_end(tmp_path):
     report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert report["validation"]["ok"] is True
     by_name = {s["name"]: s for s in report["steps"]}
-    assert set(by_name) == {"basemap", "landcover", "terrain", "trails", "places", "curvature"}
+    assert tuple(by_name) == STANDARD_LAYERS
     basemap, terrain = by_name["basemap"]["outputs"][0], by_name["terrain"]["outputs"][0]
     assert basemap["compression"] == "gzip" and basemap["max_zoom"] == 14 and basemap["tiles"] > 20
     landcover = by_name["landcover"]["outputs"][0]
@@ -141,11 +142,14 @@ def test_test_region_builds_end_to_end(tmp_path):
     curvature_rows = by_name["curvature"]["outputs"][0]["rows"]
     assert 80 <= curvature_rows["segments"] <= 280
     assert 400 <= curvature_rows["corners"] <= 1250
+    # Three municipalities meet the box, in one province of one region.
+    assert by_name["boundaries"]["outputs"][0]["rows"]["areas"] == 5
     for name in (
         "test-trails.v1.sqlite",
         "test-trails.v1.pmtiles",
         "test-places.v1.sqlite",
         "test-places.v1.pmtiles",
         "test-curvature.v1.sqlite",
+        "test-boundaries.v1.sqlite",
     ):
         assert (tmp_path / "test" / name).exists()

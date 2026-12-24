@@ -422,7 +422,7 @@ def test_build_runs_the_default_layers_in_order_without_terrain_hd(monkeypatch, 
     monkeypatch.setattr(build_module, "run_step", fake_run_step)
     result = build("--region", "test", "--dist", str(tmp_path))
     assert result.exit_code == 0, result.output
-    assert ran == ["basemap", "landcover", "terrain", "trails", "places", "curvature"]
+    assert ran == list(STANDARD_LAYERS)
 
 
 def check_config(*args: str):

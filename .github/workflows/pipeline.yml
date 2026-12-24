@@ -187,7 +187,7 @@ jobs:
         working-directory: pipeline
       - name: Assert the fixture budget (live network test)
         # Builds the test region again into a temp dir (reusing the repo-root .cache) and asserts
-        # all six layers' outputs and row-count ranges plus gzip, zoom, tile type, tile count and
+        # all seven layers' outputs and row-count ranges plus gzip, zoom, tile type, tile count and
         # the 5 MB budget, so a fixture regression fails CI instead of warning.
         run: uv run pytest tests/test_integration_network.py --run-network -q
         working-directory: pipeline

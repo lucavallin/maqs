@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -54,6 +54,13 @@ DEFAULT_EXCLUDE_SURFACES: tuple[str, ...] = (
     "pebblestone",
 )
 
+# The administrative areas of the boundaries layer, largest first.
+AREA_LEVEL_NAMES: tuple[str, ...] = ("region", "district", "municipality")
+# OSM's `admin_level` for each, unless a region's `areas` says otherwise. A country without one of
+# the levels has no such areas.
+DEFAULT_AREA_LEVELS: dict[int, str] = {4: "region", 6: "district", 8: "municipality"}
+MAX_ADMIN_LEVEL = 12
+
 
 class ConfigError(ValueError):
     """The configuration file is invalid; the message says what and where."""
@@ -93,6 +100,8 @@ class Region:
     # place in the box, where its terrain is, from its own extract and the neighbours (ADR 0020).
     places_extent: str = "clip"
     places_neighbours: tuple[str, ...] = ()
+    # OSM admin_level -> one of AREA_LEVEL_NAMES.
+    area_levels: dict[int, str] = field(default_factory=lambda: dict(DEFAULT_AREA_LEVELS))
 
     @property
     def extracts(self) -> tuple[str, ...]:
@@ -218,7 +227,21 @@ def _parse_region(raw: dict) -> Region:
         expect=_parse_expect(raw.get("expect"), where),
         places_extent=places_extent,
         places_neighbours=places_neighbours,
+        area_levels=_parse_areas(raw.get("areas"), where),
     )
+
+
+def _parse_areas(raw: dict | None, where: str) -> dict[int, str]:
+    # The schema checked the names. It cannot check the keys: JSON's are text, YAML's are not.
+    if raw is None:
+        return dict(DEFAULT_AREA_LEVELS)
+    for key in raw:
+        if type(key) is not int or not 1 <= key <= MAX_ADMIN_LEVEL:
+            raise ConfigError(
+                f"{where}: areas: {key!r} is not an admin_level:"
+                f" write a whole number from 1 to {MAX_ADMIN_LEVEL}"
+            )
+    return dict(raw)
 
 
 def _parse_places(raw: dict | None, osm: dict | None, where: str) -> tuple[str, tuple[str, ...]]:

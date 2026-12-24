@@ -1,8 +1,8 @@
 # Data formats
 
-This document lists every file maqs publishes, with a version for each format. A format change bumps the version named in its section and states the compatibility rule. The pipeline builds the tile archives, the trails and places overlay archives, the three SQLite layers (trails, places, curvature), the build report and `manifest.json`. `config/sources.json` is kept by hand and validated in CI.
+This document lists every file maqs publishes, with a version for each format. A format change bumps the version named in its section and states the compatibility rule. The pipeline builds the tile archives, the trails and places overlay archives, the four SQLite layers (trails, places, curvature, boundaries), the build report and `manifest.json`. `config/sources.json` is kept by hand and validated in CI.
 
-Every layer file carries its layer's `layer_schema_version` in its name: `<label>-<layer>.v<N>.<ext>`. `<label>` is the region id, or `base-<pack>` for a base pack; `<layer>` is `basemap`, `landcover`, `terrain`, `terrain-hd`, `trails`, `places` or `curvature`; `<ext>` is `pmtiles` or `sqlite` (`output_name` in `pipeline/src/maqs/layers.py`). Two versions of one layer can therefore sit side by side in a release (see the [compatibility rule](#compatibility-rule)). All files of a layer share its version: the trails SQLite file and the trails overlay are both `.v1.` today.
+Every layer file carries its layer's `layer_schema_version` in its name: `<label>-<layer>.v<N>.<ext>`. `<label>` is the region id, or `base-<pack>` for a base pack; `<layer>` is `basemap`, `landcover`, `terrain`, `terrain-hd`, `trails`, `places`, `curvature` or `boundaries`; `<ext>` is `pmtiles` or `sqlite` (`output_name` in `pipeline/src/maqs/layers.py`). Two versions of one layer can therefore sit side by side in a release (see the [compatibility rule](#compatibility-rule)). All files of a layer share its version: the trails SQLite file and the trails overlay are both `.v1.` today.
 
 ## Tile archives (PMTiles v3)
 
@@ -67,12 +67,12 @@ Secondary trails (`secondary_of` set) and trails without geometry are in the SQL
 
 ## SQLite layers
 
-Three files per region: `<region>-trails.v1.sqlite`, `<region>-places.v1.sqlite` and `<region>-curvature.v1.sqlite`. The schemas live in `pipeline/src/maqs/sqlite_out.py`; the DDL below is copied from it.
+Four files per region: `<region>-trails.v1.sqlite`, `<region>-places.v1.sqlite`, `<region>-curvature.v1.sqlite` and `<region>-boundaries.v1.sqlite`. The schemas live in `pipeline/src/maqs/sqlite_out.py`; the DDL below is copied from it.
 
-Rules shared by all three:
+Rules shared by all four:
 
 - **Writing.** Python's `sqlite3` builds the file as `<name>.sqlite.tmp`: schema, rows, the metadata row, an FTS5 `rebuild`, a commit, then `VACUUM`. The finished file is renamed into place, so a crash never leaves a half-written file under the final name. Page size and journal mode are SQLite's defaults.
-- **Metadata.** Every file has this table with exactly one row. `schema_version` is the layer's `layer_schema_version`; `layer` is `trails`, `places` or `curvature`; `region` is the region id; `data_date` is the UTC date of the build run (`YYYY-MM-DD`), one value for the whole run and the same as the manifest entry's `data_date`; `osm_timestamp` is the `osmosis_replication_timestamp` in the Geofabrik extract's header (null when the header has none); `attribution` is `© OpenStreetMap contributors (ODbL)`.
+- **Metadata.** Every file has this table with exactly one row. `schema_version` is the layer's `layer_schema_version`; `layer` is `trails`, `places`, `curvature` or `boundaries`; `region` is the region id; `data_date` is the UTC date of the build run (`YYYY-MM-DD`), one value for the whole run and the same as the manifest entry's `data_date`; `osm_timestamp` is the `osmosis_replication_timestamp` in the Geofabrik extract's header (null when the header has none); `attribution` is `© OpenStreetMap contributors (ODbL)`.
 
   ```sql
   CREATE TABLE metadata (
@@ -81,7 +81,7 @@ Rules shared by all three:
   );
   ```
 
-- **Ids.** `id` is the row's position in write order, from 1. The R\*Tree tables use the same `id` and the FTS5 tables use it as `rowid`. An `id`, and the overlay feature `id` that points at it, is valid only within one build: the same trail, place or segment can get another `id` in the next release. A reader that keeps a reference across releases stores the source key instead: `source` and `source_id` (or `osm_type` and `osm_id`) for a trail, `osm_type` and `osm_id` for a place, `osm_way_id` for a segment. OSM ids are stored as they are, with their type in a column (`osm_type`) or in the column name (`osm_way_id`, `start_node`), never folded into one number space.
+- **Ids.** `id` is the row's position in write order, from 1. The R\*Tree tables use the same `id` and the FTS5 tables use it as `rowid`. An `id`, and the overlay feature `id` that points at it, is valid only within one build: the same trail, place or segment can get another `id` in the next release. A reader that keeps a reference across releases stores the source key instead: `source` and `source_id` (or `osm_type` and `osm_id`) for a trail, `osm_type` and `osm_id` for a place, `osm_way_id` for a segment, `osm_relation_id` for an area. OSM ids are stored as they are, with their type in a column (`osm_type`) or in the column name (`osm_way_id`, `start_node`), never folded into one number space.
 - **Text search.** FTS5 with `tokenize='unicode61 remove_diacritics 2'`, as external-content tables over the main table (`content='…', content_rowid='id'`). The index keeps no copy of the text: match in the FTS table, then read the row from the main table by `rowid`.
 - **Spatial search.** R\*Tree tables with columns `(id, min_lon, max_lon, min_lat, max_lat)` in WGS 84 degrees; a point is a box whose minimum equals its maximum.
 - **Units.** Lengths and distances are metres along the Earth's surface, summed haversine distances with a radius of 6,371,008.8 m; elevation is ignored.
@@ -241,6 +241,47 @@ CREATE VIRTUAL TABLE corners_rtree USING rtree(id, min_lon, max_lon, min_lat, ma
 4. **Score.** score = Σ over interior vertices B of weight(radius at B) × (|AB| + |BC|) / 2. Each vertex weighs half of each adjacent segment, so a way scores the same in both directions. The end vertices have no radius, so half of the first and half of the last segment weigh 0. With fewer than three merged vertices the score is 0.
 5. **Corners.** A corner is a maximal run of consecutive interior vertices that turn the same way with a radius under 500 m. A straight vertex, a radius of 500 m or more, or a turn the other way ends the run; an opposite turn starts the next run at once. The apex is the run's vertex with the smallest radius (the first one on a tie); entry and exit are the vertices just before and just after the run. `min_radius_m` is the radius of the circle through entry, apex and exit (the apex's own radius if those three are collinear), so it can exceed both the apex vertex's radius and 500 m. `direction` is the run's turn. When the turn flips from one vertex to the next, the two corners overlap by one segment: the first corner's exit is the second run's first vertex, and the second corner's entry is the first run's last vertex.
 
+### Boundaries (`layer_schema_version` 1)
+
+```sql
+CREATE TABLE areas (
+  id INTEGER PRIMARY KEY, osm_relation_id INTEGER NOT NULL UNIQUE,
+  level TEXT NOT NULL,              -- region | district | municipality
+  name TEXT NOT NULL, name_it TEXT, name_de TEXT, name_fr TEXT, name_fur TEXT, name_sl TEXT,
+  name_en TEXT,
+  parent_relation_id INTEGER,       -- the smallest larger area that holds it, in this file
+  min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
+  -- polyline6 rings: ';' between the rings of a polygon (outer first), ',' between polygons
+  outline TEXT NOT NULL, outline_simple TEXT NOT NULL
+);
+CREATE INDEX areas_parent ON areas(parent_relation_id);
+CREATE VIRTUAL TABLE areas_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
+CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_fur, name_sl,
+  name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+```
+
+**`areas`** has one row per administrative area of the region: an OSM relation with `boundary=administrative` (type `boundary` or `multipolygon`) whose `admin_level` the region maps to a level. Rows are ordered by level, largest first, then by relation id. Why the rules are these is in [ADR 0040](decisions.md).
+
+| Column | Meaning |
+|---|---|
+| `osm_relation_id` | the relation id, the key to keep across releases |
+| `level` | `region` (`admin_level` 4), `district` (6) or `municipality` (8), unless the region's `areas` in `config/regions.yaml` maps other levels. A country without one of them has no such rows: Slovenia has municipalities only |
+| `name`, `name_it` … `name_en` | the relation's `name`, `name:it`, `name:de`, `name:fr`, `name:fur`, `name:sl` and `name:en` tags, as tagged; null for a missing translation. Names are not unique: Bavaria has three municipalities called Kastl |
+| `parent_relation_id` | the smallest area of a larger level, in this file, that holds at least 99 % of this one's land. A municipality without a district has its region; null when the file has no such area |
+| `min_lon` … `max_lat` | the bounds of `outline` |
+| `outline` | the area's land, every point of it |
+| `outline_simple` | the same for drawing: simplified with a tolerance of 50 m |
+
+**Which areas.** An area is in the file when at least 99 % of its land lies inside the region's clip, and then it is there whole. A region without `clip.admin` (only `test`) holds every area that meets its box, whole too.
+
+**Outlines.** A ring is an encoded polyline with six decimals, in the encoding the trails and segments use, closed (its last point repeats its first). `;` separates the rings of one polygon, the outer ring first and then its holes; `,` separates polygons. Neither character is in the polyline alphabet. Rounding to six decimals can make a ring touch or cross itself by about 0.1 m at a very narrow tip, so a reader must not require a strictly valid polygon; an even-odd point test works on all of them.
+
+**Land only.** An outline ends at the shore: the part of an area seaward of OSM's `natural=coastline` is cut off, harbour basins included, and islands stay. A lake is not sea, so an area that reaches into a lake keeps that part. OSM's coastline runs outside the lagoons of Venice, Marano and Grado, so they count as land. An area the coastline does not meet keeps its border as mapped.
+
+**Simplified outlines.** Each level is simplified as one coverage, so two neighbours of one level keep the same line between them, without gaps or overlaps. Lines of different levels are simplified apart and can differ by some tens of metres.
+
+Areas of one level can overlap where OSM's do. In the regions checked this happens once, between two districts in the canton of Neuchâtel.
+
 ## `manifest.json` (`manifest_version` 1)
 
 One file per data release, uploaded as the release asset `manifest.json`. Clients read it from `https://github.com/lucavallin/maqs/releases/latest/download/manifest.json`, and that is the only file they fetch through `latest`: every `url` inside the manifest names the release tag its file was uploaded under, so a manifest keeps pointing at its own files after a newer release becomes latest.
@@ -352,7 +393,7 @@ The top level has exactly these fields. The schema sets `additionalProperties: f
 | `regions` | at least one region, in `config/regions.yaml` order |
 | `base` | the base packs, in `config/regions.yaml` order; may be empty |
 
-**Attribution.** Each entry has `text`, the display string verbatim from [`DATA_LICENSE.md`](../DATA_LICENSE.md) (a test checks that they agree); `licence`; `url`, an HTTPS link; and `layers`, the layers that need the credit (at least one, no repeats). The three entries are constants in `manifest.py` and are the same in every manifest: OpenStreetMap for basemap, trails, places and curvature, ESA WorldCover for basemap, Mapterhorn for terrain and terrain-hd.
+**Attribution.** Each entry has `text`, the display string verbatim from [`DATA_LICENSE.md`](../DATA_LICENSE.md) (a test checks that they agree); `licence`; `url`, an HTTPS link; and `layers`, the layers that need the credit (at least one, no repeats). The three entries are constants in `manifest.py` and are the same in every manifest: OpenStreetMap for basemap, landcover, trails, places, curvature and boundaries, ESA WorldCover for basemap and landcover, Mapterhorn for terrain and terrain-hd.
 
 **Region.** `id`, lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`) of at most 64 characters; `name`, with non-empty `it` and `en` (the schema allows further language keys, the pipeline writes these two); `bbox`, the four numbers `[lon_min, lat_min, lon_max, lat_max]` from `regions.yaml`; `layers`, with a non-empty list of entries for each of `basemap`, `terrain`, `trails`, `places` and `curvature`, plus `landcover` (every region the pipeline builds since November 2026; optional in the schema, so the releases before validate) and `terrain-hd` when the region was built with them, and no other key.
 
@@ -370,7 +411,7 @@ A `data-YYYY-MM` manifest lists every region in `regions.yaml` that is not `fixt
 | `bytes` | the file size, from 1 to 2,040,109,465 (1.9 GiB) |
 | `sha256` | 64 lowercase hex digits |
 | `data_date` | `YYYY-MM-DD`: the UTC date of the build run that wrote the region's report, also for an output that run skipped because it already existed. It is one value per build run, taken when the run starts, so a run that crosses midnight does not mix two dates. In CI `dist/` starts empty, so this is the date of the build run that produced the release, except for a file [reused from the previous release](#reused-files), which keeps the date it was cut |
-| `osm_timestamp` | `YYYY-MM-DDTHH:MM:SSZ` or null; the build report's `source_data_date`. Basemap and base packs: the OSM replication time of the VersaTiles build (`planetiler:osm:osmosisreplicationtime`), which lags the Geofabrik data by months ([ADR 0004](decisions.md)). Trails, places and curvature SQLite files: the Geofabrik extract's replication timestamp, as in their `metadata` row. Land cover, terrain, terrain-hd and the two overlays: null, because their archives carry no date |
+| `osm_timestamp` | `YYYY-MM-DDTHH:MM:SSZ` or null; the build report's `source_data_date`. Basemap and base packs: the OSM replication time of the VersaTiles build (`planetiler:osm:osmosisreplicationtime`), which lags the Geofabrik data by months ([ADR 0004](decisions.md)). The SQLite files: the Geofabrik extract's replication timestamp, as in their `metadata` row. Land cover, terrain, terrain-hd and the two overlays: null, because their archives carry no date |
 | `role` | `"overlay"` on the trails and places tile archives, absent on every other entry |
 | `build_key` | optional: 64 lowercase hex digits that stand for everything the file was made from ([Reused files](#reused-files)). On basemap, land cover, terrain and base-pack files whose source gave a version; absent on every other entry and in older releases. For the pipeline alone; a client ignores it |
 
@@ -483,7 +524,7 @@ Every run writes `dist/<region>/build-report.json`, also when a step fails. `--r
 | `region` | the region id, or `base` for the base packs |
 | `built_at` | ISO 8601 UTC, `YYYY-MM-DDTHH:MM:SSZ` |
 | `tools` | tool name → version found (`dev` for the Homebrew `pmtiles` build) |
-| `steps[]` | `name`, `status` (`built`, `reused` from the previous release, `skipped` or `failed`), `seconds`, `command` (the argv of the step's main tool run: the tile tool, or tippecanoe for trails and places; empty for curvature and when skipped or reused), `outputs[]`, `anomalies`, `anomaly_count`, `anomaly_kinds`, and `error` when failed |
+| `steps[]` | `name`, `status` (`built`, `reused` from the previous release, `skipped` or `failed`), `seconds`, `command` (the argv of the step's main tool run: the tile tool, or tippecanoe for trails and places; empty for curvature and boundaries and when skipped or reused), `outputs[]`, `anomalies`, `anomaly_count`, `anomaly_kinds`, and `error` when failed |
 | `steps[].outputs[]` | `file`, `layer` (the step's layer; `basemap` for a base pack), `layer_schema_version` (the layer's version, as in the file name), `data_date` (the UTC date of this run, `YYYY-MM-DD`, one value for the whole run, also for the outputs of a skipped step; a reused output keeps the previous manifest's date), `build_key` (as in the manifest; null for a layer without one, for a source without an ETag and for a skipped step, whose file may come from an older source), `bytes`, `sha256`, `tile_type`, `min_zoom`, `max_zoom`, `tiles`, `compression`, `attribution`, `source_data_date` (both null when the archive metadata has no value), and `source`: the archive the output was cut from (`https://download.versatiles.org/osm-vector/osm-vector.versatiles` for basemap and base packs, `https://download.versatiles.org/landcover-vector/landcover-vector.versatiles` for land cover, `https://download.versatiles.org/elevation-raster/elevation-raster.versatiles` for terrain, `https://download.mapterhorn.com` for terrain-hd, which reads several archives there; null for the overlays and SQLite files). A SQLite output has `tile_type`, `min_zoom`, `max_zoom`, `tiles` and `compression` null, takes `attribution` and `source_data_date` from its metadata row (`attribution`, `osm_timestamp`), and adds `rows`: table → row count (`trails`; `places`; `segments`, `corners` and `junctions`) |
 | `steps[].anomalies` | data problems the step recorded and built past, each `{kind, id, message}`, in the order found and capped at 1,000 entries. `id` names the object: `way/<id>`, `relation/<id>`, `node/<id>`, the region id (`terrain_missing`) or the terrain file name (`terrain_unreadable`) |
 | `steps[].anomaly_count` | the total before the cap |
@@ -508,6 +549,11 @@ A skipped or reused step builds nothing, so it reports no anomalies; they are in
 | places | `ele` | an `ele` value that does not parse |
 | curvature | `too_short` | a way with fewer than two located nodes, skipped |
 | curvature | `unlocated_nodes` | a way with some unlocated nodes, kept and joined over them |
+| boundaries | `incomplete` | an area some of whose border ways are not in the extract, skipped. Normal for the areas across the extract's edge, so a region has a few hundred |
+| boundaries | `open_outline` | an area whose border ways are all there and do not close, skipped |
+| boundaries | `unnamed` | an area without a `name`, skipped |
+| boundaries | `open_coast` | an area in which the coastline does not separate land from sea, for example because it ends inside the area; kept uncut |
+| boundaries | `no_land` | an area with no land on its side of the coastline, skipped |
 
 Compatibility rule: readers ignore unknown fields. A new `report_version` means a field changed meaning or was removed. `maqs manifest` reads `layer`, `layer_schema_version` and `data_date`; a report written before outputs had them is refused (below).
 
@@ -533,9 +579,9 @@ Every SQLite file:
 
 - smaller than 1.9 GiB;
 - opens read-only and `PRAGMA integrity_check` answers `ok`;
-- every table of its layer exists: `metadata`, `trails`, `trails_fts`, `trails_rtree`; `metadata`, `places`, `places_fts`, `places_rtree`; `metadata`, `segments`, `corners`, `junctions`, `segments_rtree`, `corners_rtree`;
-- `metadata` has exactly one row, its `layer` and `region` match the step and the region, and its `schema_version` is the layer's `layer_schema_version` (1 for all three today);
-- the row counts of the counted tables are recorded, and a count outside the region's `expect` range in `config/regions.yaml` fails the step (`trails` for the `trails` table, `places` for `places`, `curvature_segments` for `segments`; `corners` has no range). A region without an `expect` entry records its counts unchecked. A table with zero rows logs a warning, also when zero is inside the range;
+- every table of its layer exists: `metadata`, `trails`, `trails_fts`, `trails_rtree`; `metadata`, `places`, `places_fts`, `places_rtree`; `metadata`, `segments`, `corners`, `junctions`, `segments_rtree`, `corners_rtree`; `metadata`, `areas`, `areas_fts`, `areas_rtree`;
+- `metadata` has exactly one row, its `layer` and `region` match the step and the region, and its `schema_version` is the layer's `layer_schema_version` (1 for all four today);
+- the row counts of the counted tables are recorded, and a count outside the region's `expect` range in `config/regions.yaml` fails the step (`trails` for the `trails` table, `places` for `places`, `curvature_segments` for `segments`, `areas` for `areas`; `corners` has no range). A region without an `expect` entry records its counts unchecked. A table with zero rows logs a warning, also when zero is inside the range;
 - its SHA-256 recorded.
 
 Base packs must also be under 15 MB (15,000,000 bytes). For every `fixture: true` region (today `test`) the build prints a warning when its basemap plus terrain exceed 5,000,000 bytes. A failed check fails the step, and the build exits non-zero.
@@ -549,7 +595,7 @@ Validation follows JSON Schema draft 2020-12, where `pattern` is an ECMA-262 reg
 - every region it covers has `dist/<region>/build-report.json`: every non-fixture region for a `data-YYYY-MM` release, the `--regions` list for `data-ci`, where an unknown id fails;
 - every report parses, has `validation.ok` true (otherwise the command lists its failures), and every output in it carries `layer`, `layer_schema_version` and `data_date`. A report from before the versioned file names is refused with a hint to rebuild with `--force`;
 - every report belongs where it sits: its `region` is the name of its directory, and every output file starts with `<region>-`, or `base-<pack>-` for a base pack's step. A report copied into the wrong directory is refused;
-- every covered region has entries for the six standard layers (`basemap`, `landcover`, `terrain`, `trails`, `places`, `curvature`); the outputs of a failed step do not count;
+- every covered region has entries for the seven standard layers (`basemap`, `landcover`, `terrain`, `trails`, `places`, `curvature`, `boundaries`); the outputs of a failed step do not count;
 - when base packs are configured, `dist/base/build-report.json` exists and every pack's step built at least one output, all of layer `basemap`;
 - with `--previous`, the previous manifest passes the schema and, for a `data-YYYY-MM` release, is an earlier dated release or the same month;
 - after the carry-over, every entry's `url` ends in its `file`, and no entry of a `data-YYYY-MM` manifest points at `data-ci`;

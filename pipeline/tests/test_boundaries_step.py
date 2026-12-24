@@ -1,0 +1,154 @@
+"""The boundaries step end to end, on synthetic files and without osmium."""
+
+import dataclasses
+
+import pytest
+import shapely
+
+from maqs.boundaries.step import BoundariesStep
+from maqs.config import RowRange
+from maqs.context import BuildContext
+from maqs.geometry import decode_polyline
+from maqs.osm import extract
+from maqs.sqlite_out import open_readonly
+from maqs.steps.base import run_step
+from tests.osm_fixtures import OsmMap, rectangle
+from tests.step_fixtures import stub_tags_filter
+
+STAMP = "2026-12-21T20:21:06Z"
+
+
+def polygons(text):
+    return shapely.union_all(
+        [
+            shapely.Polygon(rings[0], rings[1:])
+            for rings in ([decode_polyline(r) for r in p.split(";")] for p in text.split(","))
+        ]
+    )
+
+
+@pytest.fixture
+def build(ctx, tmp_path, monkeypatch):
+    """Runs the step for a region over a drawn map; `clip` is the region's clip, as a ring."""
+    seen = stub_tags_filter(monkeypatch)
+
+    def run(osm, *, bbox=(12.0, 46.0, 12.4, 46.4), clip=None):
+        pbf = osm.write(tmp_path / "source.osm.pbf", timestamp=STAMP)
+        monkeypatch.setattr(extract, "geofabrik_pbf", lambda c: pbf)
+        monkeypatch.setattr(extract, "osm_timestamp", lambda p: STAMP)
+        poly = None
+        if clip is not None:
+            poly = tmp_path / "clip.poly"
+            ring = {"type": "Polygon", "coordinates": [[*clip, clip[0]]]}
+            extract.write_poly([{"geometry": ring}], poly, "x")
+        monkeypatch.setattr(extract, "clip_poly", lambda c: poly)
+        region = dataclasses.replace(ctx.config.region("test"), bbox=bbox)
+        own = BuildContext(ctx.config, ctx.dist, ctx.cache, force=True, region=region)
+        result = run_step(BoundariesStep(), own)
+        assert result.status == "built", result.error
+        assert seen["expressions"] == ["r/boundary=administrative", "w/natural=coastline"]
+        return result, open_readonly(own.out_dir / "test-boundaries.v1.sqlite")
+
+    return run
+
+
+def nested():
+    osm = OsmMap()
+    osm.area(10, rectangle(12.0, 46.0, 12.4, 46.4), level=4, name="Land")
+    osm.area(20, rectangle(12.0, 46.0, 12.2, 46.4), level=6, name="Kreis")
+    bolzano = {"name": "Bolzano - Bozen", "name:it": "Bolzano", "name:de": "Bözen"}
+    osm.area(30, rectangle(12.0, 46.0, 12.1, 46.1), **bolzano)
+    osm.area(31, rectangle(12.1, 46.0, 12.2, 46.1), name="Prato")
+    return osm
+
+
+def test_the_step_writes_every_area_with_its_parent(build):
+    result, conn = build(nested())
+    assert result.outputs[0].rows == {"areas": 4}
+    rows = conn.execute(
+        "SELECT id, osm_relation_id, level, name, name_it, name_de, name_fr, name_fur, name_sl,"
+        " name_en, parent_relation_id FROM areas ORDER BY id"
+    ).fetchall()
+    nothing = (None, None, None, None)
+    assert rows == [
+        (1, 10, "region", "Land", None, None, *nothing, None),
+        (2, 20, "district", "Kreis", None, None, *nothing, 10),
+        (3, 30, "municipality", "Bolzano - Bozen", "Bolzano", "Bözen", *nothing, 20),
+        (4, 31, "municipality", "Prato", None, None, *nothing, 20),
+    ]
+    assert conn.execute(
+        "SELECT region, layer, schema_version, osm_timestamp FROM metadata"
+    ).fetchall() == [("test", "boundaries", 1, STAMP)]
+
+
+def test_the_outlines_box_and_search_index_belong_to_the_row(build):
+    _, conn = build(nested())
+    row = conn.execute(
+        "SELECT min_lon, min_lat, max_lon, max_lat, outline, outline_simple FROM areas WHERE id = 3"
+    ).fetchone()
+    assert row[:4] == (12.0, 46.0, 12.1, 46.1)
+    assert polygons(row[4]).equals(shapely.box(12.0, 46.0, 12.1, 46.1))
+    assert polygons(row[5]).equals(shapely.box(12.0, 46.0, 12.1, 46.1))
+    point = (
+        "SELECT id FROM areas_rtree WHERE min_lon<=? AND max_lon>=? AND min_lat<=? AND max_lat>=?"
+    )
+    assert conn.execute(point + " ORDER BY id", (12.05, 12.05, 46.3, 46.3)).fetchall() == [
+        (1,),
+        (2,),
+    ]
+    match = "SELECT rowid FROM areas_fts WHERE areas_fts MATCH ?"
+    assert conn.execute(match, ('"bozen"',)).fetchall() == [(3,)]
+    assert conn.execute(match, ('name_de : "bozen"',)).fetchall() == [(3,)]
+
+
+def test_a_region_with_a_clip_holds_the_areas_inside_it(build):
+    osm = nested()
+    _, conn = build(osm, clip=rectangle(12.0, 46.0, 12.2, 46.4))
+    held = conn.execute("SELECT osm_relation_id, parent_relation_id FROM areas ORDER BY id")
+    # The region reaches beyond the clip, so the district is at the top of this file.
+    assert held.fetchall() == [(20, None), (30, 20), (31, 20)]
+
+
+def test_a_region_without_a_clip_holds_every_area_that_meets_its_box(build):
+    _, conn = build(nested(), bbox=(12.12, 46.05, 12.18, 46.2))
+    held = conn.execute("SELECT osm_relation_id FROM areas ORDER BY id").fetchall()
+    assert held == [(10,), (20,), (31,)]
+
+
+def test_the_sea_is_no_part_of_an_area_and_does_not_count_for_the_clip(build):
+    osm = OsmMap()
+    osm.area(1, rectangle(12.0, 46.0, 12.1, 46.3))  # two thirds of it sea, outside the clip
+    osm.coast((12.4, 46.1), (12.05, 46.1), (11.9, 46.1))
+    _, conn = build(osm, clip=rectangle(11.9, 45.9, 12.2, 46.1))
+    ((outline,),) = conn.execute("SELECT outline FROM areas").fetchall()
+    assert polygons(outline).equals(shapely.box(12.0, 46.0, 12.1, 46.1))
+
+
+def test_a_skipped_relation_is_in_the_report_and_fails_nothing(build):
+    osm = nested()
+    osm.area(40, rectangle(12.3, 46.0, 12.4, 46.1))
+    osm.drop_edge((12.4, 46.0), (12.4, 46.1))
+    result, conn = build(osm)
+    assert result.anomaly_kinds == {"incomplete": 1}
+    assert result.anomalies[0].id == "relation/40"
+    assert conn.execute("SELECT count(*) FROM areas WHERE osm_relation_id = 40").fetchone() == (0,)
+
+
+def test_outputs_and_expectation(ctx):
+    step = BoundariesStep()
+    (sqlite,) = step.outputs(ctx)
+    assert sqlite == ctx.dist / "test" / "test-boundaries.v1.sqlite"
+    expected = step.expectation(ctx, sqlite)
+    assert (expected.layer, expected.region) == ("boundaries", "test")
+    assert expected.count_tables == ("areas",)
+    assert expected.tables == {"metadata", "areas", "areas_rtree", "areas_fts"}
+    assert expected.row_ranges == {}
+    region = dataclasses.replace(ctx.config.region("test"), expect={"areas": RowRange(1, 9)})
+    ranged = BuildContext(ctx.config, ctx.dist, ctx.cache, force=False, region=region)
+    assert step.expectation(ranged, sqlite).row_ranges == {"areas": RowRange(1, 9)}
+
+
+def test_a_region_without_areas_gives_an_empty_layer(build):
+    result, conn = build(nested(), clip=rectangle(12.3, 46.1, 12.35, 46.2))
+    assert result.outputs[0].rows == {"areas": 0}
+    assert conn.execute("SELECT count(*) FROM areas_rtree").fetchone() == (0,)
