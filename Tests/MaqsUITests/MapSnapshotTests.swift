@@ -356,13 +356,28 @@ extension SharedGatewaySuite {
             #expect(try Pixels(again.image).colors.count > Self.drawnColors)
         }
 
+        /// The provider would confirm the empty tiles MapLibre kept, which leaves it nothing to draw: the picture would wait
+        /// until its time is up. Offline nothing can say whether they are still empty.
+        @Test(arguments: [204, 404, 200]) func aPictureOfEmptyTilesIsDrawnAgain(_ status: Int) async throws {
+            let snapshotter = try await online { request, _, _, _ in
+                (request.value(forHTTPHeaderField: "If-None-Match") == "\"empty\"" ? 304 : status, ["ETag": "\"empty\""], Data())
+            }
+            var request = request()
+            request.timeout = .seconds(10)
+            #expect(try await snapshotter.snapshot(request).isComplete)
+            #expect(try await snapshotter.snapshot(request).isComplete)
+            GatewayState.shared.setOffline(true)
+            #expect(try await !snapshotter.snapshot(request).isComplete)
+        }
+
         /// A base pack's tile takes the place of the provider's in MapLibre's cache, but not its tag: the provider would
         /// confirm it.
         @Test func aBasePacksTileInAPictureGivesWayOnceOnlineIsBack() async throws {
             let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
             try await maqs.registerBundledBasePack(id: "triveneto", basemap: try Fixtures.url("test/test-basemap.v1.pmtiles"))
             let session = AnyTileServer.configuration { request, _, _, _ in
-                (request.value(forHTTPHeaderField: "If-None-Match") == "\"provider\"" ? 304 : 200, ["ETag": "\"provider\""], Data())
+                (request.value(forHTTPHeaderField: "If-None-Match") == "\"provider\"" ? 304 : 200, ["ETag": "\"provider\""],
+                 vectorTile(from: "provider"))
             }
             let snapshotter = try await snapshotter(maqs, seams(.online, session))
             #expect(try Pixels(try await snapshotter.snapshot(request()).image).colors.count < Self.drawnColors)

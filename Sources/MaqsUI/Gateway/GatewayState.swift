@@ -344,8 +344,8 @@ final class GatewayState: Sendable {
     /// What goes out for `online` under `templates`: MapLibre's request as it came when its URL is a tile of those
     /// templates; for a tile of a retired template, the same request on the current template's URL. The validators of a
     /// copy that is not that URL's stay behind: those kept for the old URL, and those of a copy the gateway made itself.
-    /// Of the latter the date goes too, which MapLibre takes over from the provider's copy that one replaced. Nil when the
-    /// current templates have no template for the tile's layer.
+    /// The date goes too, as a precaution: MapLibre sends one only when it has no tag. Nil when the current templates have
+    /// no template for the tile's layer.
     private static func outbound(_ online: OnlineTile, through templates: TileTemplates) -> URLRequest? {
         let isCurrent = templates.request(for: online.url) == online.tile
         if isCurrent, !TileTag.isOurs(online.request) { return online.request }
@@ -371,8 +371,9 @@ final class GatewayState: Sendable {
 
     /// Settles what the network answered: the pause, the counters and what MapLibre gets. A cancelled request is
     /// answered with its error and not counted: `stopLoading` cancelled it, and the answer is dropped, or a still picture
-    /// stopped waiting for it and takes ``answerWithoutNetwork(_:)`` instead. A body over the cap arrives as `dataLengthExceedsMaximum`, not as cancelled: it is counted as a failure and answered
-    /// with that error, and nothing installed answers it, because the network did answer.
+    /// stopped waiting for it and takes ``answerWithoutNetwork(_:)`` instead. A body over the cap arrives as
+    /// `dataLengthExceedsMaximum`, not as cancelled: it is counted as a failure and answered with that error, and nothing
+    /// installed answers it, because the network did answer.
     private func finish(_ online: OnlineTile, data: Data?, response: URLResponse?, error: (any Error)?) -> TileAnswer {
         if let error {
             let code = (error as? URLError)?.code
@@ -570,7 +571,7 @@ final class GatewayState: Sendable {
             headers[name] = value
         }
         if TileTag.isOurs(online.request), response.value(forHTTPHeaderField: "ETag") == nil {
-            headers["ETag"] = TileTag.unconfirmed
+            headers["ETag"] = TileTag.provided
         }
         return HTTPURLResponse(
             url: online.url, statusCode: response.statusCode, httpVersion: "HTTP/1.1", headerFields: headers) ?? response

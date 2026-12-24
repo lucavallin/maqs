@@ -152,13 +152,21 @@ extension SharedGatewaySuite.TileGatewayTests {
         #expect(server.requests.first?.value(forHTTPHeaderField: "If-None-Match") == "W/\"provider\"")
     }
 
-    /// Without one, MapLibre would keep the tag of the region's tile beside the provider's.
+    /// Without one, MapLibre would keep the tag of the region's tile beside the provider's. The tag confirms nothing, but
+    /// a picture knows by it that its copy is the provider's, which stands in for a tile that cannot be had.
     @Test func aProvidersTileWithoutATagDoesNotInheritTheGateways() async throws {
         server.route(try Self.url(Self.outside), body: Data("online tile".utf8))
         configure()
         let ours = TileTag.tag(of: Data("region tile".utf8))
-        #expect(try tag(try await get(Self.outside, headers: ["If-None-Match": ours]).1) == TileTag.unconfirmed)
+        let tag = try tag(try await get(Self.outside, headers: ["If-None-Match": ours]).1)
+        #expect(tag.hasPrefix("\"maqs-") && tag != ours)
         #expect(try await get(Self.outside).1.value(forHTTPHeaderField: "ETag") == nil)
+        #expect(try await get(Self.outside, headers: ["If-None-Match": tag]).1.statusCode == 200)
+
+        SnapshotTiles.shared.begin()
+        GatewayState.shared.setOffline(true)
+        #expect(try await get(marked: Self.outside, headers: ["If-None-Match": tag]).1.statusCode == 304)
+        #expect(SnapshotTiles.shared.missing == 0)
     }
 
     // MARK: Still pictures
@@ -170,6 +178,18 @@ extension SharedGatewaySuite.TileGatewayTests {
         let (_, response) = try await get(marked: Self.inside, headers: ["If-None-Match": tag])
         #expect(response.statusCode == 304)
         #expect(response.value(forHTTPHeaderField: "Cache-Control") == "must-revalidate")
+    }
+
+    /// MapLibre has nothing to draw when an empty copy is confirmed, so a picture never keeps the provider's tag for one.
+    @Test(arguments: [204, 404, 200]) func anEmptyAnswerToAPictureIsNeverConfirmed(_ status: Int) async throws {
+        server.route(try Self.url(Self.outside), status: status, headers: ["ETag": "\"provider\""], body: Data())
+        configure()
+        #expect(try tag(try await get(marked: Self.outside).1) == TileTag.unconfirmed)
+        #expect(try tag(try await get(Self.outside).1) == "\"provider\"", "a map keeps it")
+        SnapshotTiles.shared.begin()
+        GatewayState.shared.setOffline(true)
+        #expect(try await get(marked: Self.outside, headers: ["If-None-Match": TileTag.unconfirmed]).1.statusCode == 204)
+        #expect(SnapshotTiles.shared.missing == 1)
     }
 
     /// The region has gone, and with it the tile: the copy may not stand in, as the provider's may.

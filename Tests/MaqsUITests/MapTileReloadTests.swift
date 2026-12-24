@@ -9,23 +9,6 @@ import Testing
 @testable import MaqsCore
 @testable import MaqsUI
 
-/// A vector tile that says who made it: one polygon over the whole tile in the basemap's `ocean` layer, which the style
-/// draws at every zoom, with the attribute `from`.
-private func vectorTile(from maker: String) -> Data {
-    func field(_ number: UInt64, _ bytes: [UInt8]) -> [UInt8] {
-        PMTilesWriter.varint(number << 3 | 2) + PMTilesWriter.varint(UInt64(bytes.count)) + bytes
-    }
-    func field(_ number: UInt64, _ value: UInt64) -> [UInt8] {
-        PMTilesWriter.varint(number << 3) + PMTilesWriter.varint(value)
-    }
-    // Move to 0,0, then a line right, down and left by 4,096, then close, as zigzag deltas.
-    let square = [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15].flatMap { PMTilesWriter.varint($0) }
-    let feature = field(2, [0, 0]) + field(3, 3) + field(4, square)
-    let layer = field(15, 2) + field(1, Array("ocean".utf8)) + field(2, feature) + field(3, Array("from".utf8))
-        + field(4, field(1, Array(maker.utf8))) + field(5, 4096)
-    return Data(field(3, layer))
-}
-
 /// An online provider whose every tile says `provider` and has one tag, which it answers 304 to.
 private final class TaggingProvider: Sendable {
     private static let tag = "\"provider\""
@@ -59,21 +42,28 @@ extension SharedGatewaySuite {
 
         private var counters: GatewayCounters { GatewayState.shared.counters }
 
+        /// The middle of the tile 13/4374/2911, which at zoom 13.9 is all the map shows.
+        private static let middleOfATile = CLLocationCoordinate2D(latitude: 46.0885, longitude: 12.2388)
+
         /// Shows a new map of `maqs` over the `test` region until `isDone`, which gets the gateway's counters from before
         /// this map and who made the features the map shows: `region`, or the name in the tile. MapLibre draws its own copy
         /// of a tile first, so it is asked again after every frame that leaves nothing to load.
         ///
+        /// `table` takes the place of the one the map gave the gateway, before the map asks for a tile.
+        ///
         /// No test replaces a tile that has labels by one without: when the new one comes before the labels' glyphs, MapLibre
         /// 7.1.0 never draws it and never becomes idle (`GeometryTileWorker::symbolDependenciesChanged`).
-        private func show(_ maqs: Maqs, _ connectivity: Connectivity, keepsTileCache: Bool = true,
+        private func show(_ maqs: Maqs, _ connectivity: Connectivity, keepsTileCache: Bool = true, table: RoutingTable? = nil,
                           until isDone: (_ before: GatewayCounters, _ makers: Set<String>) -> Bool) async throws {
             let before = counters
             let session = provider.configuration
             let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: MapSeams(
                 gatewaySession: session, connectivity: { AsyncStream { $0.yield(connectivity) } }))
+            try await waitUntil { map.styles != nil }
+            if let table { GatewayState.shared.setTable(table) }
             let host = try await MapHost.show(map, keepsTileCache: keepsTileCache)
             defer { host.close() }
-            host.mapView.setCenter(TestRegion.center, zoomLevel: 13, animated: false)
+            host.mapView.setCenter(Self.middleOfATile, zoomLevel: 13.9, animated: false)
             try await host.waitUntilDrawn()
             while !isDone(before, makers(in: host.mapView)) {
                 let coordinator = host.coordinator
@@ -137,6 +127,24 @@ extension SharedGatewaySuite {
             try await show(maqs, .offline) { _, makers in makers == ["base"] }
 
             try await show(maqs, .online) { _, makers in makers == ["provider"] }
+
+            #expect(provider.tags.isSubset(of: ["\"provider\""]))
+        }
+
+        /// The same for a tile of the ring round a region. The fixture's archive holds none, so the region here has the base
+        /// pack's file, and a box in the tile west of the one the map shows.
+        @Test func aRingsTileGivesWayOnceOnlineIsBack() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let middle = Self.middleOfATile
+            let box = BoundingBox(minLon: middle.longitude - 0.05, minLat: middle.latitude - 0.001,
+                                  maxLon: middle.longitude - 0.04, maxLat: middle.latitude + 0.001)
+            let archive = LocalArchive(pack: .region("ring"), layer: .basemap, url: try basePack(), minZoom: 0, maxZoom: 13,
+                                       bounds: box, dataDate: nil)
+            let table = RoutingTable(regions: [InstalledRegion(id: "ring", bbox: box, archives: [archive])], basePacks: [])
+            try await show(maqs, .online, keepsTileCache: false, table: table) { _, makers in makers == ["provider"] }
+            try await show(maqs, .offline, table: table) { _, makers in makers == ["base"] }
+
+            try await show(maqs, .online, table: table) { _, makers in makers == ["provider"] }
 
             #expect(provider.tags.isSubset(of: ["\"provider\""]))
         }

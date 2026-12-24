@@ -13,15 +13,25 @@ import Foundation
 enum TileTag {
     private static let prefix = "\"maqs-"
 
-    /// For an answer that no 304 may ever confirm: one without a tile, or a tile of the provider's without a tag.
+    /// For an answer without a tile, which no 304 may confirm.
     static let unconfirmed = prefix + "none\""
+
+    /// For a tile of the provider's that came without a tag and replaces a copy of the gateway's, whose tag it would take
+    /// over. It confirms nothing either, but the copy is the provider's.
+    static let provided = prefix + "provided\""
 
     static func tag(of tile: Data) -> String {
         prefix + SHA256.hash(data: tile).prefix(16).hexDigits + "\""
     }
 
-    /// Whether `request` asks about a copy that came from the gateway, which the provider knows nothing of.
+    /// Whether `request` asks about a copy by a tag of the gateway's, which the provider knows nothing of.
     static func isOurs(_ request: URLRequest) -> Bool {
         request.value(forHTTPHeaderField: "If-None-Match")?.contains(prefix) == true
+    }
+
+    /// Whether `request` asks about a tile that came from the provider.
+    static func hasProvidersTile(_ request: URLRequest) -> Bool {
+        if isOurs(request) { return request.value(forHTTPHeaderField: "If-None-Match") == provided }
+        return ["If-None-Match", "If-Modified-Since"].contains { request.value(forHTTPHeaderField: $0) != nil }
     }
 }
