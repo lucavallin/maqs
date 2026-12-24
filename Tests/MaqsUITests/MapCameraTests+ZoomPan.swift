@@ -4,6 +4,7 @@ import MapLibre
 import SwiftUI
 import Testing
 
+@testable import MaqsCore
 @testable import MaqsUI
 
 extension SharedGatewaySuite.MapCameraTests {
@@ -19,6 +20,25 @@ extension SharedGatewaySuite.MapCameraTests {
     /// Within about a tenth of a point at zoom 13, what converting through the view's points gives.
     private func isAt(_ lhs: CLLocationCoordinate2D, _ rhs: CLLocationCoordinate2D) -> Bool {
         abs(lhs.latitude - rhs.latitude) < 1e-5 && abs(lhs.longitude - rhs.longitude) < 1e-5
+    }
+
+    /// Makes `start` start a move and returns while it runs, as `isUnderway` sees it. A stalled machine may draw no frame
+    /// before the move ends, so a move that was missed starts again from where the camera was.
+    private func startMove(_ host: MapHost, _ start: () -> Void, isUnderway: () -> Bool) async throws {
+        let mapView = host.mapView, coordinator = host.coordinator
+        let camera = mapView.camera
+        while true {
+            let idles = coordinator.idlesSinceStyleLoad
+            start()
+            mapView.triggerRepaint()
+            while !isUnderway(), coordinator.idlesSinceStyleLoad == idles {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+            if isUnderway() { return }
+            mapView.setCamera(camera, animated: false)
+            try await waitForIdle(host)
+        }
     }
 
     @Test func zoomingByOneAddsOneLevel() async throws {
@@ -194,6 +214,93 @@ extension SharedGatewaySuite.MapCameraTests {
 
         #expect(near(map.camera.center, target))
         #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
+    /// A zoom that moves nothing, at the closest zoom, must not count when the map goes elsewhere.
+    @Test func aZoomRightAfterAShowKeepsToThePlaceShown() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let closest = host.mapView.maximumZoomLevel
+        host.mapView.setZoomLevel(closest, animated: false)
+        let target = offset(TestRegion.center, lat: 0.001, lon: 0.001)
+
+        map.zoom(by: 1)
+        map.show(target, zoom: nil)
+        map.zoom(by: -1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, target), "centre \(map.camera.center), not \(target)")
+        #expect(abs(map.camera.zoom - (closest - 1)) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
+    /// Neither a zoom at the closest zoom nor one in and out in one turn moves the map, so nothing says when they end. A
+    /// zoom during the next move starts from where the camera is then.
+    @Test(arguments: [true, false])
+    func aZoomThatMovedNothingIsForgotten(atTheClosestZoom: Bool) async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let mapView = host.mapView
+        if atTheClosestZoom { mapView.setZoomLevel(mapView.maximumZoomLevel, animated: false) }
+        let start = mapView.centerCoordinate
+        let end = offset(start, lat: 0.003, lon: 0.003)
+        let box = BoundingBox(minLon: end.longitude - 1e-4, minLat: end.latitude - 1e-4,
+                              maxLon: end.longitude + 1e-4, maxLat: end.latitude + 1e-4)
+        try await startMove(host) {
+            map.zoom(by: 1)
+            if !atTheClosestZoom { map.zoom(by: -1) }
+            map.show(box)
+        } isUnderway: {
+            let moved = mapView.centerCoordinate.latitude - start.latitude
+            return moved > 0.0005 && moved < 0.0025
+        }
+        let here = mapView.centerCoordinate
+
+        map.zoom(by: -1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, here), "centre \(map.camera.center), not \(here)")
+    }
+
+    // MARK: Zooming on the way to the location
+
+    /// MapLibre flies to the first fix, and a zoom alone would end the flight where it is.
+    @Test(arguments: [FollowMode.position, .course])
+    func aZoomRightAfterFollowingStillGoesToTheLocation(mode: FollowMode) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let fix = offset(TestRegion.center, lat: 0.01, lon: 0.01)
+
+        map.follow(mode)
+        map.provide(location(fix, course: 90))
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(abs(map.camera.heading - (mode == .course ? 90 : 0)) < 0.01, "heading \(map.camera.heading)")
+        #expect(map.followMode == mode)
+    }
+
+    /// A long flight zooms out on the way; the zoom adds to the one it lands with.
+    @Test func aZoomDuringAFlightToTheLocationAddsToWhereItLands() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let mapView = host.mapView
+        let fix = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(fix))
+        try await startMove(host) {
+            map.follow(.none)
+            map.follow(.position)
+        } isUnderway: {
+            mapView.zoomLevel < 12.5
+        }
+
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
     }
 
     // MARK: Reduce Motion, other maps and bad input

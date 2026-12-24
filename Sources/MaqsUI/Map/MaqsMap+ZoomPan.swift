@@ -7,7 +7,8 @@ extension MaqsMap {
     /// level doubles or halves the scale. The centre stays, and so does ``followMode``.
     ///
     /// For buttons, hardware keys and screens without touch. Calls of this and ``pan(by:)`` that come while an earlier one
-    /// still moves the map add up, so three quick taps on a button zoom three levels. The map jumps instead of gliding
+    /// still moves the map add up, so three quick taps on a button zoom three levels; they add to a running
+    /// ``show(_:zoom:)`` and to a flight to the followed location in the same way. The map jumps instead of gliding
     /// while the user has Reduce Motion on, and while the camera follows the location, as ``resetNorth()`` turns. It
     /// works on a map that is not interactive (``isInteractive``). A value that is not finite does nothing, and nothing
     /// happens before a view with a size shows the map.

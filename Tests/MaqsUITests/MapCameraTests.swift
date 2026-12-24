@@ -54,8 +54,10 @@ extension SharedGatewaySuite {
             CLLocationCoordinate2D(latitude: coordinate.latitude + lat, longitude: coordinate.longitude + lon)
         }
 
-        func location(_ coordinate: CLLocationCoordinate2D) -> CLLocation {
-            CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        /// A fix at `coordinate`, moving towards `course` when it is given.
+        func location(_ coordinate: CLLocationCoordinate2D, course: CLLocationDirection = -1) -> CLLocation {
+            CLLocation(coordinate: coordinate, altitude: 0, horizontalAccuracy: 0, verticalAccuracy: -1,
+                       course: course, speed: -1, timestamp: Date())
         }
 
         func near(_ lhs: CLLocationCoordinate2D, _ rhs: CLLocationCoordinate2D) -> Bool {

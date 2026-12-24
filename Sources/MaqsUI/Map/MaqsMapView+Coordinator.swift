@@ -56,8 +56,11 @@ extension MaqsMapView {
         /// MapLibre's own location manager, kept while the provided one is installed so ``UserLocationMode/system``
         /// gets it back.
         @ObservationIgnored private var systemLocationManager: (any MLNLocationManager)?
-        /// Where the running move of a zoom or a pan ends, so the next one adds to it; `nil` once the camera settles.
-        @ObservationIgnored var cameraStep: CameraTarget?
+        /// Where the running camera move ends, when that is known, so a zoom or a pan adds to it; `nil` once the camera
+        /// settles.
+        @ObservationIgnored private(set) var cameraStep: CameraTarget?
+        /// Where the camera call being made now goes; ``cameraStep`` once its move starts.
+        @ObservationIgnored var nextStep: CameraTarget?
         /// SwiftUI's layout direction, which says which side the leading and trailing insets are on.
         @ObservationIgnored private var layoutDirection = LayoutDirection.leftToRight
 
@@ -178,7 +181,7 @@ extension MaqsMapView {
         /// Whether a camera change may animate. While MapLibre follows the location, each location or heading update
         /// cancels a running animation and moves on without its pitch, and without its bearing unless it follows the
         /// course, so a change made then would stop partway: it is made at once instead.
-        var cameraMayAnimate: Bool {
+        private var cameraMayAnimate: Bool {
             mapView.userTrackingMode == .none
         }
 
@@ -195,10 +198,6 @@ extension MaqsMapView {
             let camera = mapView.camera
             mapView.setCamera(MLNMapCamera(lookingAtCenter: camera.centerCoordinate, acrossDistance: camera.viewingDistance,
                                            pitch: degrees, heading: camera.heading), animated: cameraMayAnimate)
-        }
-
-        func show(_ coordinate: CLLocationCoordinate2D, zoom: Double?) {
-            mapView.setCenter(coordinate, zoomLevel: zoom ?? mapView.zoomLevel, animated: true)
         }
 
         /// Whether the view has a size to fit a box to. MapLibre fits one to the size at the call, and below 64 points it
@@ -354,6 +353,11 @@ extension MaqsMapView {
             idlesSinceStyleLoad += 1
             // Markers are placed, or given way, once a frame is drawn: VoiceOver's buttons follow.
             self.mapView.invalidateMarkerElements()
+        }
+
+        /// Any new move, a drag or MapLibre's own included, replaces the one before.
+        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            cameraStep = animated ? endOfStartingMove(reason) : nil
         }
 
         /// The first layout with a size changes the region too: a box or a centre the map was asked to show before is
