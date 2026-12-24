@@ -124,7 +124,8 @@ extension SharedGatewaySuite.TileGatewayTests {
 
     // MARK: Online again
 
-    /// The provider knows nothing of the gateway's tags. The date is of the provider's copy the gateway's one replaced.
+    /// The provider knows nothing of the gateway's tags. MapLibre sends no date beside a tag; the gateway takes one off all
+    /// the same.
     @Test func aCopyTheGatewayMadeIsNotTheProvidersToConfirm() async throws {
         let online = Data("online tile".utf8)
         server.route(try Self.url(Self.outside), headers: ["ETag": "\"provider\""], body: online)
@@ -178,6 +179,19 @@ extension SharedGatewaySuite.TileGatewayTests {
         let (_, response) = try await get(marked: Self.inside, headers: ["If-None-Match": tag])
         #expect(response.statusCode == 304)
         #expect(response.value(forHTTPHeaderField: "Cache-Control") == "must-revalidate")
+    }
+
+    /// MapLibre would ask about the copy of a tile without a tag and a date as if it had none, and it could not stand in.
+    @Test func aPicturesTileWithoutATagIsKnownAsTheProviders() async throws {
+        server.route(try Self.url(Self.outside), body: Data("online tile".utf8))
+        configure()
+        #expect(try tag(try await get(marked: Self.outside).1) == TileTag.provided)
+        #expect(try await get(Self.outside).1.value(forHTTPHeaderField: "ETag") == nil, "a map's stays as it came")
+
+        server.route(try Self.url(Self.outside), headers: ["Last-Modified": "Thu, 24 Dec 2026 06:00:00 GMT"],
+                     body: Data("online tile".utf8))
+        let dated = try await get(marked: Self.outside).1
+        #expect(dated.value(forHTTPHeaderField: "ETag") == nil, "MapLibre sends its date only without a tag")
     }
 
     /// MapLibre has nothing to draw when an empty copy is confirmed, so a picture never keeps the provider's tag for one.

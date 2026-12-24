@@ -356,6 +356,29 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(map.followMode == .heading)
     }
 
+    /// The map is at the location already and nothing flies. New insets move the location's place on screen, and MapLibre
+    /// flies there.
+    @Test func newInsetsOnAMapAtTheLocationStartTheFlight() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let coordinator = host.coordinator
+        host.mapView.setZoomLevel(8, animated: false)
+        map.provide(location(TestRegion.center))
+        map.follow(.position)
+        try #require(coordinator.cameraStep == nil, "nothing moves yet")
+        map.contentInsets = EdgeInsets(top: 0, leading: 0, bottom: 300, trailing: 0)
+        while coordinator.cameraStep == nil {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
+
     /// A pan stops following, and the next `follow` is a first move again.
     @Test func followingAgainAfterAPanFliesAgain() async throws {
         let (map, host) = try await shownMap { $0.userLocation = .provided }

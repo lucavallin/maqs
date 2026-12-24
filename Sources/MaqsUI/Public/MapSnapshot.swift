@@ -83,8 +83,10 @@ public struct MapSnapshot: Sendable {
     /// the device was offline, or online tiles are off or paused. False too where a map has a hole: an installed region
     /// without the layer, or whose file cannot be read, and a base pack that does not hold the tile. True where an
     /// installed region's file, or the provider, says that there is nothing on a tile, and where the picture used the
-    /// copy an earlier one kept. The areas, lines and markers are on the picture either way, so an app can show an
-    /// incomplete one and ask again later. Letters that the bundled fonts lack are left out and do not count.
+    /// copy an earlier one kept. A copy with nothing on it is used only until the provider's expiry has passed; after that
+    /// such a tile counts as missing when the network cannot give it. The areas, lines and markers are on the picture
+    /// either way, so an app can show an incomplete one and ask again later. Letters that the bundled fonts lack are left
+    /// out and do not count.
     public let isComplete: Bool
     /// The credits of the sources the picture draws, whether or not they are written on it.
     public let credits: [MapCredit]

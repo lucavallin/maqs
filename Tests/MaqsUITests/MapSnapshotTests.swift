@@ -370,6 +370,27 @@ extension SharedGatewaySuite {
             #expect(try await !snapshotter.snapshot(request).isComplete)
         }
 
+        /// Until the provider's expiry has passed MapLibre uses its empty copy and does not ask.
+        @Test func anEmptyTileStandsInUntilItExpires() async throws {
+            let snapshotter = try await online { _, _, _, _ in (204, ["Cache-Control": "max-age=21600"], Data()) }
+            #expect(try await snapshotter.snapshot(request()).isComplete)
+            GatewayState.shared.setOffline(true)
+            #expect(try await snapshotter.snapshot(request()).isComplete)
+        }
+
+        /// The copy of a tile that came without a tag, a date and an expiry stands in offline as any other of the provider's.
+        @Test func aTileWithoutATagStandsInOffline() async throws {
+            let archive = try PMTilesArchive(url: Fixtures.url("test/test-basemap.v1.pmtiles"))
+            let snapshotter = try await online { _, z, x, y in
+                (try? archive.tile(z: z, x: x, y: y)).map { (200, [:], $0) } ?? (204, ["Cache-Control": "max-age=21600"], Data())
+            }
+            #expect(try await snapshotter.snapshot(request()).isComplete)
+            GatewayState.shared.setOffline(true)
+            let again = try await snapshotter.snapshot(request())
+            #expect(again.isComplete)
+            #expect(try Pixels(again.image).colors.count > Self.drawnColors)
+        }
+
         /// A base pack's tile takes the place of the provider's in MapLibre's cache, but not its tag: the provider would
         /// confirm it.
         @Test func aBasePacksTileInAPictureGivesWayOnceOnlineIsBack() async throws {

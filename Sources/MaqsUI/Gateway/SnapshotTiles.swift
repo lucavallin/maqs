@@ -94,19 +94,27 @@ struct SnapshotTile: Sendable {
     /// other copy stands in: it is an empty tile, or one from a pack that may be gone.
     ///
     /// An empty answer goes on with ``TileTag/unconfirmed`` in place of the provider's tag, so that no 304 confirms it:
-    /// MapLibre has nothing to draw for a 304 to an empty copy and waits until the picture's time is up.
+    /// MapLibre has nothing to draw for a 304 to an empty copy and waits until the picture's time is up. A tile that came
+    /// without a tag and a date goes on with ``TileTag/provided``: MapLibre would ask about its copy as if it had none.
     func answer(_ answer: TileAnswer) -> TileAnswer {
         if case .response(let response, let body) = answer,
            (200..<300).contains(response.statusCode) || [304, 404].contains(response.statusCode) {
-            let isEmpty = response.statusCode == 404 || response.statusCode != 304 && body.isEmpty
-            return Self.askedAgain(response.statusCode, response, body, isEmpty: isEmpty) ?? answer
+            return Self.askedAgain(response.statusCode, response, body, tag: Self.tag(response, body)) ?? answer
         }
         let hasCopy = TileTag.hasProvidersTile(request)
         if !hasCopy { SnapshotTiles.shared.miss(self) }
         guard let url = request.url,
               let none = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: [:])
         else { return answer }
-        return Self.askedAgain(hasCopy ? 304 : 204, none, Data(), isEmpty: !hasCopy) ?? answer
+        return Self.askedAgain(hasCopy ? 304 : 204, none, Data(), tag: hasCopy ? nil : TileTag.unconfirmed) ?? answer
+    }
+
+    /// The tag that takes the place of the answer's own; nil when that one stays.
+    private static func tag(_ response: HTTPURLResponse, _ body: Data) -> String? {
+        if response.statusCode == 304 { return nil }
+        if response.statusCode == 404 || body.isEmpty { return TileTag.unconfirmed }
+        let hasValidator = ["ETag", "Last-Modified"].contains { response.value(forHTTPHeaderField: $0) != nil }
+        return hasValidator ? nil : TileTag.provided
     }
 
     /// Whether the picture no longer waits for the network.
@@ -120,9 +128,9 @@ struct SnapshotTile: Sendable {
     /// `response` with `must-revalidate`: MapLibre then asks before it uses its copy of an expired tile, and what the
     /// gateway answers itself has no expiry. Without it a picture never finishes when the tile it started from is
     /// followed by an empty answer, as after a region was removed.
-    private static func askedAgain(_ status: Int, _ response: HTTPURLResponse, _ body: Data, isEmpty: Bool) -> TileAnswer? {
-        let replaced = isEmpty ? ["cache-control", "etag"] : ["cache-control"]
-        var headers = isEmpty ? ["ETag": TileTag.unconfirmed] : [:]
+    private static func askedAgain(_ status: Int, _ response: HTTPURLResponse, _ body: Data, tag: String?) -> TileAnswer? {
+        let replaced = tag == nil ? ["cache-control"] : ["cache-control", "etag"]
+        var headers = tag.map { ["ETag": $0] } ?? [:]
         for case let (name as String, value as String) in response.allHeaderFields where !replaced.contains(name.lowercased()) {
             headers[name] = value
         }

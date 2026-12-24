@@ -87,11 +87,12 @@ extension MaqsMapView.Coordinator {
 
     /// Whether the map is a point or more from having `coordinate` in its middle. When it is not, MapLibre does not move to
     /// the location, except to turn to the course (`userLocationUpdateIsSignificant`), and what moves the map is a turn to
-    /// the heading.
+    /// the heading. The middle is that of the content insets as they are set now: when they change, the map's centre is
+    /// still drawn in the middle of the old ones as the move there starts.
     private func isAway(from coordinate: CLLocationCoordinate2D) -> Bool {
         let place = mapView.convert(coordinate, toPointTo: mapView)
-        let middle = mapView.convert(mapView.centerCoordinate, toPointTo: mapView)
-        return abs(place.x - middle.x) >= 1 || abs(place.y - middle.y) >= 1
+        let content = mapView.bounds.inset(by: mapView.contentInset)
+        return abs(place.x - content.midX) >= 1 || abs(place.y - content.midY) >= 1
     }
 
     /// Whether MapLibre's next move to the location in `mode` is its flight. Turning to the heading from another mode that

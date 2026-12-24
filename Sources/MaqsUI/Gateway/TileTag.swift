@@ -16,8 +16,8 @@ enum TileTag {
     /// For an answer without a tile, which no 304 may confirm.
     static let unconfirmed = prefix + "none\""
 
-    /// For a tile of the provider's that came without a tag and replaces a copy of the gateway's, whose tag it would take
-    /// over. It confirms nothing either, but the copy is the provider's.
+    /// For a tile of the provider's that came without a tag, when it replaces a copy of the gateway's, whose tag it would
+    /// take over, or goes to a still picture (``SnapshotTile``). It confirms nothing either, but the copy is the provider's.
     static let provided = prefix + "provided\""
 
     static func tag(of tile: Data) -> String {
