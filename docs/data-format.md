@@ -463,7 +463,7 @@ A client knows which `layer_schema_version`s it can read for each layer. When it
 3. Treats a layer with no readable entry as not available in that region, and the client can tell the user to update. `MaqsCore` lists such a layer as unreadable and keeps the pack's other layers in the catalog, but refuses to install or update the pack while any configured layer is unreadable, and leaves the installed files as they are (ADR 0012, *Amendment 2026-12-03*).
 4. Ignores fields and layer keys it does not know, and any entry whose `role` it does not know.
 
-A new `kind` value in the places layer keeps its `layer_schema_version`: it adds rows, not columns, and a client reads a kind it does not know as other (`MaqsData`'s `.other`), which it can still filter on.
+A new `kind` value in the places layer keeps its `layer_schema_version`: it adds rows, not columns, and a client reads a kind it does not know as other (`MaqsData`'s `.other`), which it can still filter on. A new `level` value in the boundaries layer bumps the version: `MaqsData` knows the three levels only, because their order is part of its answers, and a query that meets another one fails as damaged data.
 
 Adding a field or a layer key keeps `manifest_version`. Renaming or removing a field, or changing what one means, bumps it. The schema is strict, so a new field goes into `config/schemas/manifest.schema.json` in the same change.
 

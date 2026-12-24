@@ -1,16 +1,16 @@
 # ``MaqsData``
 
-Query the trails, places and roads of the installed regions offline: search by name, what lies in a cone or a box, and
-the corners ahead on a road.
+Query the trails, places, roads and administrative areas of the installed regions offline: search by name, what lies in
+a cone or a box, the corners ahead on a road, and the municipality a position is in.
 
 ## Overview
 
-``Trails``, ``Places`` and ``Roads`` are actors, one per layer, that read the SQLite files of installed region packs.
-Create each from the file URLs of its layer, which the app takes from `MaqsCore` (`InstalledFile.url`): this module
+``Trails``, ``Places``, ``Roads`` and ``Areas`` are actors, one per layer, that read the SQLite files of installed
+region packs. Create each from the file URLs of its layer, which the app takes from `MaqsCore` (`InstalledFile.url`): this module
 imports no other Maqs product. Several files of one layer are read together: a record found in more than one
 comes back once, from the first file given, and with no files every query answers empty. `init(files:)` opens and
 checks its files on the caller's thread, so on the main actor create a reader with no files and then `await`
-``Trails/setFiles(_:)``, ``Places/setFiles(_:)`` or ``Roads/setFiles(_:)``.
+``Trails/setFiles(_:)``, ``Places/setFiles(_:)``, ``Roads/setFiles(_:)`` or ``Areas/setFiles(_:)``.
 
 Call `setFiles(_:)` on each reader after every install, update or removal. Apple's SQLite cannot read an open file
 that was deleted or renamed over, so until then a query on a replaced file throws ``QueryError/unreadable(file:)``.
@@ -31,6 +31,7 @@ compare with those stored in the curvature files; it reads no file.
 - ``Trails``
 - ``Places``
 - ``Roads``
+- ``Areas``
 - ``QueryArea``
 
 ### Trails
@@ -63,6 +64,11 @@ compare with those stored in the curvature files; it reads no file.
 - ``UpcomingCorner``
 - ``Corner``
 - ``Turn``
+
+### Administrative areas
+
+- ``Area``
+- ``AreaOutline``
 
 ### Curvature of a recorded track
 

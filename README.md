@@ -16,8 +16,9 @@ Two halves live here:
 - **The `Maqs` Swift package** (`Sources/`): reads those releases on the device.
   `MaqsCore` discovers, downloads and installs region packs; `MaqsTerrain` reads
   elevations and tells which peaks the observer can see; `MaqsData` searches
-  trails and places and finds the corners ahead on a road; `MaqsUI` is the map,
-  which draws installed regions from their files and streams everywhere else.
+  trails and places, finds the corners ahead on a road and says which
+  municipality a position is in; `MaqsUI` is the map, which draws installed
+  regions from their files and streams everywhere else.
 
 **Status:** the pipeline builds all seven layers of a region (basemap, land
 cover, terrain, trails, places, curvature, boundaries) and the bundled base
@@ -84,7 +85,7 @@ The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. 
 |---|---|---|
 | `MaqsCore` | the region catalog from the latest manifest, verified downloads and installs, the online tile sources | built and tested, unreleased |
 | `MaqsTerrain` | elevation at a point, along a route, on a grid or along a profile, and line of sight, from installed packs or online tiles | built and tested, unreleased |
-| `MaqsData` | trail search, places along a bearing, road segments and the corners ahead, from the installed files | built and tested, unreleased |
+| `MaqsData` | trail search, places along a bearing, road segments and the corners ahead, administrative areas and their outlines, from the installed files | built and tested, unreleased |
 | `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks and markers, the trails and places overlays and the credits; iOS only | built and tested, unreleased |
 
 No package version is tagged yet.
@@ -170,9 +171,11 @@ let files = { (layer: Layer) in (pack?.files[layer] ?? []).filter { $0.role == n
 let trails = try Trails(files: [])
 let places = try Places(files: [])
 let roads = try Roads(files: [])
+let areas = try Areas(files: [])
 try await trails.setFiles(files(.trails))
 try await places.setFiles(files(.places))
 try await roads.setFiles(files(.curvature))
+try await areas.setFiles(files(.boundaries))
 
 // Trail search: the exact number first, then numbers inside a ref (926A, E926), then text.
 for trail in try await trails.search("926", near: here, limit: 5) {
@@ -196,9 +199,19 @@ if let near = try await roads.segments(near: here).first {
         print(corner.turn, corner.minRadius, corner.entry, corner.afterFork)  // afterFork: past a guessed branch
     }
 }
+
+// Which municipality, district and region this is, smallest first. An area's id is safe to store.
+for area in try await areas.areas(containing: here) {
+    print(area.level, area.name, area.localizedNames["de"] ?? "")
+}
+if let area = try await areas.search("belluno").first {
+    let outline = try await areas.outline(of: area.id)           // simplified, for drawing; the full one on request
+    let metres = try await areas.roadLengths(in: area.id)        // by highway class, the areas below included
+    print(outline?.polygons.count ?? 0, metres["secondary"] ?? 0)
+}
 ```
 
-Matching a position to a road, and choosing the direction of travel, stay with the app; `MaqsData` returns the segments near a position, with the heading at the nearest point, to match against. Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADR 0016 in [`docs/decisions.md`](docs/decisions.md) gives the rules and the measurements.
+Matching a position to a road, and choosing the direction of travel, stay with the app; `MaqsData` returns the segments near a position, with the heading at the nearest point, to match against. Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADR 0016 in [`docs/decisions.md`](docs/decisions.md) gives the rules and the measurements.
 
 `MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` from the `MaqsData` one):
 
@@ -340,7 +353,7 @@ flowchart TB
     App["The app"]
     Core["MaqsCore<br/>catalog · verified installs · online sources"]
     Terrain["MaqsTerrain<br/>elevation · profiles · line of sight · panorama"]
-    Data["MaqsData<br/>trails · places · roads and corners"]
+    Data["MaqsData<br/>trails · places · roads and corners · areas"]
     UI["MaqsUI (iOS)<br/>the map · tile gateway · credits"]
     PM["MaqsPMTiles (internal)<br/>bounds-checked PMTiles v3 reader"]
     ML["MapLibre Native<br/>(only MaqsUI imports it)"]
@@ -511,7 +524,7 @@ MaqsTerrain/
     └── TileCache.swift            # the bounded LRU of decoded tiles, keyed by provider and tile
 ```
 
-### `Sources/MaqsData/` — trails, places, roads
+### `Sources/MaqsData/` — trails, places, roads, areas
 
 ```
 MaqsData/
@@ -526,14 +539,18 @@ MaqsData/
 │   ├── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
 │   ├── LookaheadWalk+Branches.swift # the junction points on a segment and the branches found at each
 │   └── LookaheadWalk+ForkRule.swift # the likeliest branch: same ref, name or highway, then the smallest turn
+├── Areas/
+│   ├── Areas.swift                # the areas a position is in, by id, level or name; outlines, road lengths
+│   └── AreaRows.swift             # the boundaries SQL, row and outline decoding, and the order of areas
 ├── Curvature/Curvature.swift      # the pipeline's corner formula, for a recorded track
 ├── Geometry/
 │   ├── Geodesy.swift              # great-circle geometry on the pipeline's sphere
+│   ├── PolygonContains.swift      # the point-in-outline test, exact on a border two areas share
 │   └── Polyline6.swift            # decoding the files' encoded polylines
 ├── Store/
 │   ├── SQLite.swift               # read-only immutable connections: no locks, no journal, no -wal or -shm
 │   ├── LayerFile.swift            # opening a layer file and checking its metadata, tables and schema version
-│   └── FullText.swift             # the FTS5 rule both searches share: quoted words, the last a prefix, ss and ß
+│   └── FullText.swift             # the FTS5 rule every search shares: quoted words, the last a prefix, ss and ß
 ├── Logging.swift
 ├── MaqsData.docc/MaqsData.md      # the DocC landing page: what the module reads, and its public types by topic
 └── Public/                        # the value types the readers return
@@ -541,6 +558,7 @@ MaqsData/
     ├── Place.swift · PlaceID.swift · PlaceKind.swift · PlaceInCone.swift · BearingCone.swift · QueryArea.swift
     ├── RoadSegment.swift · NearbySegment.swift · RoadPosition.swift · RoadBranch.swift · OneWay.swift
     ├── TravelDirection.swift · Lookahead.swift · PathStep.swift · Fork.swift · UpcomingCorner.swift
+    ├── Area.swift · AreaOutline.swift
     ├── Corner.swift · Turn.swift · CurvatureAnalysis.swift
     └── QueryError.swift           # why a reader could not open its files or answer; names files, never paths
 ```
@@ -648,7 +666,8 @@ Tests/
 │   │                               #   prints timings
 │   └── Support/                    # SyntheticTerrain, GatedTerrain, Golden
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
-│   │                               #   kinds, roads and the lookahead, curvature, polylines, geodesy, files
+│   │                               #   kinds, roads and the lookahead, areas and the point-in-outline test,
+│   │                               #   curvature, polylines, geodesy, files
 │   │                               #   removed under an open reader, errors, the synthetic files' schema
 │   │                               #   against the fixtures; QueryMeasurement prints timings
 │   └── Support/                    # LayerFileWriter (+Database) and LayerFileRows, RoadNetwork, the
