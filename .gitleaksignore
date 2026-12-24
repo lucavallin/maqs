@@ -1,0 +1,8 @@
+# Findings of the gitleaks scan that are not secrets, one fingerprint each, with the reason.
+
+# `build_key` in the fixture manifest: a SHA-256 of what a tile file is built from (maqs.reuse), public in every
+# release's manifest.json. Fixtures built again from another extract have new keys, and so need new lines here.
+00674ee5213051cf48cab70e648fbb5a617dd48d:Tests/MaqsTestSupport/Fixtures/manifest.json:generic-api-key:62
+00674ee5213051cf48cab70e648fbb5a617dd48d:Tests/MaqsTestSupport/Fixtures/manifest.json:generic-api-key:74
+00674ee5213051cf48cab70e648fbb5a617dd48d:Tests/MaqsTestSupport/Fixtures/manifest.json:generic-api-key:86
+00674ee5213051cf48cab70e648fbb5a617dd48d:Tests/MaqsTestSupport/Fixtures/manifest.json:generic-api-key:173

@@ -407,6 +407,7 @@ maqs/
 │                            #   CODEOWNERS
 ├── .gitignore               # Xcode and Swift build output, .cache/, dist/, Python caches, machine-local tool state,
 │                            #   environment files, private keys, certificates and provisioning profiles
+├── .gitleaksignore         # findings of the secret scan that are not secrets, by fingerprint, with the reason
 ├── README.md                # this file
 ├── CONTRIBUTING.md          # the commands for the pipeline and the package; how to propose a change
 ├── SECURITY.md              # how to report a vulnerability
