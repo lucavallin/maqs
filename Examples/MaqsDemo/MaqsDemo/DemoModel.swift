@@ -415,7 +415,8 @@ final class DemoModel {
         switch hit {
         case .trail(let feature): (feature, true)
         case .place(let feature): (feature, false)
-        case .marker, .line, .area: nil
+        // Anything else has no record to open, and neither has a kind of hit a later version adds.
+        default: nil
         }
     }
 

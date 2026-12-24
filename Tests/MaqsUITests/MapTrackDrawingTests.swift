@@ -197,10 +197,10 @@ extension SharedGatewaySuite {
             map.tracks = [stays, goes]
             #expect(source(host, "maqs-track-2-2")?.shape != nil, "back with the points it got meanwhile")
             try await waitForNextIdle(host)
-            #expect(tap(host, map, at: points(0..<1)[0]) == [.line("goes")])
+            #expect(tap(host, map, at: points(0..<1)[0]) == [.track("goes")])
         }
 
-        @Test func aTapOnATrackHitsItsLine() async throws {
+        @Test func aTapOnATrackHitsTheTrackAndALineTheLine() async throws {
             let map = try makeMap()
             let track = MapTrack(id: "track", segments: [points(-1_500..<1_500)])
             map.tracks = [track]
@@ -209,7 +209,7 @@ extension SharedGatewaySuite {
             let host = try await show(map)
             defer { host.close() }
 
-            #expect(tap(host, map, at: TestRegion.center) == [.marker("here"), .line("track"), .line("route")])
+            #expect(tap(host, map, at: TestRegion.center) == [.marker("here"), .track("track"), .line("route")])
             #expect(tap(host, map, at: points(0..<1, north: 0.01)[0]).isEmpty)
         }
 
@@ -224,8 +224,8 @@ extension SharedGatewaySuite {
             track.append(points(800..<1_200))
             try await waitForNextIdle(host)
 
-            #expect(tap(host, map, at: points(-1_000..<(-999))[0]) == [.line("track")])
-            #expect(tap(host, map, at: points(1_000..<1_001)[0]) == [.line("track")])
+            #expect(tap(host, map, at: points(-1_000..<(-999))[0]) == [.track("track")])
+            #expect(tap(host, map, at: points(1_000..<1_001)[0]) == [.track("track")])
             #expect(tap(host, map, at: TestRegion.center).isEmpty)
         }
 
@@ -276,7 +276,7 @@ extension SharedGatewaySuite {
             host.mapView.setCenter(TestRegion.center, zoomLevel: 17, animated: false)
             try await host.waitUntilDrawn()
 
-            #expect(tap(host, map, at: points(0..<1)[0]) == [.line("track")])
+            #expect(tap(host, map, at: points(0..<1)[0]) == [.track("track")])
             let shape = try #require(source(host, "maqs-track-0-0")?.shape as? MLNMultiPolylineFeature)
             #expect(shape.polylines.map(\.pointCount) == [10])
         }
@@ -319,7 +319,7 @@ extension SharedGatewaySuite {
             center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
             try await waitForNextIdle(host)
             #expect(source(host, "maqs-track-0-1")?.shape != nil)
-            #expect(tap(host, map, at: TestRegion.center) == [.line("track")])
+            #expect(tap(host, map, at: TestRegion.center) == [.track("track")])
         }
     }
 }

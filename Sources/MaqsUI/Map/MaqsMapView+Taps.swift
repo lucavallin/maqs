@@ -111,7 +111,7 @@ extension TapTarget {
         switch self {
         case .marker: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.marker)
         case .line: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.line)
-        case .track(let number): trackIDs[number].map(MapHit.line)
+        case .track(let number): trackIDs[number].map(MapHit.track)
         case .trail(let region): Self.featureID(feature).map { .trail(OverlayFeature(region: region, featureID: $0)) }
         case .place(let region): Self.featureID(feature).map { .place(OverlayFeature(region: region, featureID: $0)) }
         }

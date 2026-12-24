@@ -1132,6 +1132,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 **Amendment (2026-12-24): before the first version.** A review of the public API before the first package tag settled what was open and changed what follows.
 - **UIKit's background handler is taken as it is.** `Maqs.handleEventsForBackgroundURLSession(identifier:completionHandler:)` is `@MainActor` and takes a plain `@escaping () -> Void`. Inside, a `@MainActor` closure holds it: such a closure is `Sendable` and may still hold what is not (SE-0434), so it can wait in the download session and is called on the main thread, and nothing in the package or the app is marked unsafe.
+- **`MapHit.track(_:)`.** A tap on a track was reported as `.line` with the track's id, so an app with a line and a track of one id could not tell them apart. `.line` is now for lines only.
 
 ## 0018 — Warnings as errors from the CI commands, not from `Package.swift`
 
