@@ -139,22 +139,22 @@ import Testing
         let base = archive(.base("triveneto"), name: "base", zooms: 0...6)
         let table = RoutingTable(regions: [], basePacks: [base])
         let low = tile(z: 6, lon: inside.lon, lat: inside.lat)
-        #expect(TileRouter.fallback(low, in: table) == .local(base.url))
-        #expect(TileRouter.fallback(tile(z: 7, lon: inside.lon, lat: inside.lat), in: table) == .unavailable)
+        #expect(TileRouter.fallback(low, in: table) == [base])
+        #expect(TileRouter.fallback(tile(z: 7, lon: inside.lon, lat: inside.lat), in: table).isEmpty)
     }
 
     @Test func theFallbackIsUnavailableOutsideTheBasePackBoundsOrForAnotherLayer() {
         let base = archive(.base("triveneto"), name: "base", zooms: 0...6)
         let table = RoutingTable(regions: [], basePacks: [base])
-        #expect(TileRouter.fallback(tile(z: 5, lon: 2.35, lat: 48.85), in: table) == .unavailable)
-        #expect(TileRouter.fallback(tile(.terrain, z: 5, lon: inside.lon, lat: inside.lat), in: table) == .unavailable)
+        #expect(TileRouter.fallback(tile(z: 5, lon: 2.35, lat: 48.85), in: table).isEmpty)
+        #expect(TileRouter.fallback(tile(.terrain, z: 5, lon: inside.lon, lat: inside.lat), in: table).isEmpty)
     }
 
     @Test func theFallbackPrefersTheHigherMaxZoomThenTheNewerBasePack() {
         let a = archive(.base("a"), name: "a", zooms: 0...5)
         let b = archive(.base("b"), name: "b", zooms: 0...7)
         let table = RoutingTable(regions: [], basePacks: [a, b])
-        #expect(TileRouter.fallback(tile(z: 5, lon: inside.lon, lat: inside.lat), in: table) == .local(b.url))
+        #expect(TileRouter.fallback(tile(z: 5, lon: inside.lon, lat: inside.lat), in: table).first == b)
     }
 
     @Test func anInvertedZoomRangeNeverMatchesAndNeverTraps() {
@@ -166,6 +166,74 @@ import Testing
         let regions = RoutingTable(regions: [region("veneto", [broken])], basePacks: [])
         #expect(TileRouter.route(request, in: regions) == .empty)
         let base = RoutingTable(regions: [], basePacks: [broken])
-        #expect(TileRouter.fallback(request, in: base) == .unavailable)
+        #expect(TileRouter.fallback(request, in: base).isEmpty)
+        #expect(TileRouter.fallback(request, in: regions).isEmpty)
+    }
+
+    // MARK: The ring round a region
+
+    /// The tile `columns` east and `rows` south of the one that holds the region's south-east corner.
+    private func offCorner(_ layer: TileLayer = .basemap, z: Int = 14, columns: Int = 0, rows: Int = 0) -> TileRequest {
+        let corner = tile(layer, z: z, lon: Self.box.maxLon, lat: Self.box.minLat)
+        return TileRequest(layer: layer, z: z, x: corner.x + columns, y: corner.y + rows)
+    }
+
+    @Test(arguments: [(1, 0), (0, 1), (1, 1)])
+    func aTileNextToTheRegionIsOnlineAndFallsBackToItsRing(_ columns: Int, _ rows: Int) {
+        let basemap = archive(.region("veneto"), name: "veneto")
+        let table = RoutingTable(regions: [region("veneto", [basemap])], basePacks: [])
+        for z in [8, 11, 14] {
+            let next = offCorner(z: z, columns: columns, rows: rows)
+            #expect(TileRouter.route(next, in: table) == .online)
+            #expect(TileRouter.fallback(next, in: table) == [basemap])
+        }
+    }
+
+    @Test(arguments: [(2, 0), (0, 2), (2, 2)])
+    func aTileTwoAwayDoesNotAskTheRegion(_ columns: Int, _ rows: Int) {
+        let table = RoutingTable(regions: [region("veneto", [archive(.region("veneto"), name: "veneto")])], basePacks: [])
+        for z in [8, 11, 14] {
+            #expect(TileRouter.fallback(offCorner(z: z, columns: columns, rows: rows), in: table).isEmpty)
+        }
+    }
+
+    @Test func theRingIsAskedOnlyForItsLayerAndZooms() {
+        let table = RoutingTable(
+            regions: [region("veneto", [archive(.region("veneto"), name: "veneto", zooms: 9...12)])], basePacks: [])
+        #expect(TileRouter.fallback(offCorner(z: 8, columns: 1), in: table).isEmpty)
+        #expect(TileRouter.fallback(offCorner(z: 13, columns: 1), in: table).isEmpty)
+        #expect(TileRouter.fallback(offCorner(.terrain, z: 12, columns: 1), in: table).isEmpty)
+    }
+
+    /// The regions' rings in the ranking they have inside their boxes, then the base packs in theirs.
+    @Test func theRingsComeBeforeTheBasePacksEachInTheirRanking() {
+        let coarse = archive(.region("aaa"), name: "coarse", zooms: 0...12)
+        let old = archive(.region("bbb"), name: "old", date: Date(timeIntervalSince1970: 1_000_000))
+        let new = archive(.region("ccc"), name: "new", date: Date(timeIntervalSince1970: 2_000_000))
+        let baseA = archive(.base("a"), name: "base-a", zooms: 0...10)
+        let baseB = archive(.base("b"), name: "base-b", zooms: 0...11)
+        // The base packs cover the ring too.
+        let wide = BoundingBox(minLon: 5, minLat: 40, maxLon: 20, maxLat: 50)
+        let bases = [baseA, baseB].map { pack in
+            var pack = pack
+            pack.bounds = wide
+            return pack
+        }
+        let table = RoutingTable(
+            regions: [region("aaa", [coarse]), region("bbb", [old]), region("ccc", [new])], basePacks: bases)
+        #expect(TileRouter.fallback(offCorner(z: 10, columns: 1), in: table) == [new, old, coarse, bases[1], bases[0]])
+    }
+
+    /// The ring runs past the edge of the world there, without a crash and without wrapping to the other side.
+    @Test func theRingStopsAtTheEdgeOfTheWorld() {
+        let west = BoundingBox(minLon: -180, minLat: -85, maxLon: -179, maxLat: 85)
+        let basemap = archive(.region("west"), name: "west", bounds: west)
+        let table = RoutingTable(regions: [region("west", bbox: west, [basemap])], basePacks: [])
+        let last = (1 << 8) - 1
+        #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 8, x: 1, y: 0), in: table) == [basemap])
+        #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 8, x: 1, y: last), in: table) == [basemap])
+        #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 8, x: last, y: 0), in: table).isEmpty)
+        #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 8, x: last, y: last), in: table).isEmpty)
+        #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 0, x: 0, y: 0), in: table) == [basemap])
     }
 }

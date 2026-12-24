@@ -26,7 +26,7 @@ struct GatewayConfiguration: Sendable {
 
 /// How the gateway answered since the state was last reset; in memory only.
 struct GatewayCounters: Sendable, Equatable {
-    /// Tiles served from an installed region's archive.
+    /// Tiles served from an installed region's archive, those of the ring round it included.
     var local = 0
     /// 204s: an installed region or a base pack covers the tile and has nothing for it.
     var empty = 0
@@ -35,8 +35,8 @@ struct GatewayCounters: Sendable, Equatable {
     /// Tiles served from a base pack because the network could not answer.
     var base = 0
     /// Requests that got no tile because something failed: an archive that cannot be read (answered 204), a network
-    /// error that is not a connection failure (a body over the cap among them), or no network answer and no base pack
-    /// (answered as not connected).
+    /// error that is not a connection failure (a body over the cap among them), or no network answer and nothing
+    /// installed that answers instead (answered as not connected).
     var failed = 0
     /// Requests the gateway claims but cannot serve because their template is stale: a tile of a retired template whose
     /// layer the current templates lack, outside every installed pack, or a request that matches no template any more
@@ -99,13 +99,13 @@ enum TileSend: Sendable {
 /// - Inside an installed region, the region's archive answers: 200 with the tile's inflated bytes, or 204.
 /// - Outside every region, the network answers through the gateway's own session, unless the device is offline, a pause
 ///   runs or online tiles are off.
-/// - When the network cannot answer (one of those three, a 429, a connection failure or a timeout), a base pack that
-///   covers the tile answers; with none, the request fails as not connected, which MapLibre retries with backoff while
-///   it shows what it has cached.
+/// - When the network cannot answer (one of those three, a 429, a connection failure or a timeout), an installed region
+///   whose archive holds the tile in the ring round its box answers, then a base pack that covers the tile; with
+///   neither, the request fails as not connected, which MapLibre retries with backoff while it shows what it has cached.
 final class GatewayState: Sendable {
     static let shared = GatewayState()
 
-    /// URLError codes that mean the network could not be reached: the base-pack step answers instead. The TLS failures
+    /// URLError codes that mean the network could not be reached: the fallback answers instead. The TLS failures
     /// count too, because a captive portal, such as a hotel's, answers HTTPS with its own certificate or breaks the
     /// handshake; without them such a network would draw blank tiles.
     private static let connectionFailures: Set<URLError.Code> = [
@@ -237,7 +237,7 @@ final class GatewayState: Sendable {
         }
     }
 
-    /// While offline, tiles outside the installed regions skip the network and go to the base-pack step at once.
+    /// While offline, tiles outside the installed regions skip the network and go to the fallback at once.
     func setOffline(_ offline: Bool) {
         state.withLock { $0.offline = offline }
     }
@@ -279,7 +279,7 @@ final class GatewayState: Sendable {
         }
         switch decision {
         case .local(let archive):
-            return .answer(read(tile, from: archive, for: url, counting: \.local))
+            return .answer(read(tile, from: archive, for: url))
         case .empty:
             count(\.empty)
             return .answer(Self.localAnswer(nil, for: url))
@@ -357,7 +357,7 @@ final class GatewayState: Sendable {
     /// Settles what the network answered: the pause, the counters and what MapLibre gets. A cancelled request is
     /// answered with its error and not counted: `stopLoading` cancelled it, and the gateway drops the answer. A body
     /// over the cap arrives as `dataLengthExceedsMaximum`, not as cancelled: it is counted as a failure and answered
-    /// with that error, and no base pack answers it, because the network did answer.
+    /// with that error, and nothing installed answers it, because the network did answer.
     private func finish(_ online: OnlineTile, data: Data?, response: URLResponse?, error: (any Error)?) -> TileAnswer {
         if let error {
             let code = (error as? URLError)?.code
@@ -384,34 +384,67 @@ final class GatewayState: Sendable {
 
     // MARK: Routing
 
-    /// The answer when the network cannot give one: a base pack's tile, or a connection error.
-    /// `stale`: the tile is a retired template's whose layer no current template serves, so a missing base pack is a
+    /// The answer when the network cannot give one: the tile from the first archive of the fallback that holds it. When
+    /// none does, a base pack that covers the tile answers 204; a region answers for no tile outside its box, so with
+    /// no base pack it is a connection error.
+    /// `stale`: the tile is a retired template's whose layer no current template serves, so finding nothing is a
     /// stale-template failure rather than a network one.
     private func fallback(_ tile: TileRequest, for url: URL, stale: Bool = false) -> TileAnswer {
-        switch state.withLock({ TileRouter.fallback(tile, in: $0.table) }) {
-        case .local(let archive):
-            return read(tile, from: archive, for: url, counting: \.base)
-        case .unavailable:
+        var covered = false
+        var unreadable = false
+        for archive in state.withLock({ TileRouter.fallback(tile, in: $0.table) }) {
+            var counter = \GatewayCounters.local
+            if case .base = archive.pack {
+                covered = true
+                counter = \.base
+            }
+            switch stored(tile, in: archive.url) {
+            case .tile(let data):
+                count(counter)
+                return Self.localAnswer(data, for: url)
+            case .absent: continue
+            case .unreadable: unreadable = true
+            }
+        }
+        guard covered else {
             count(stale ? \.passedThrough : \.failed)
             return .failure(URLError(.notConnectedToInternet))
         }
+        count(unreadable ? \.failed : \.empty)
+        return Self.localAnswer(nil, for: url)
     }
 
     // MARK: Archives
 
-    /// The tile from `archive`: 200 with its bytes, or 204 when the archive lacks it or cannot be read.
-    private func read(_ tile: TileRequest, from archive: URL, for url: URL,
-                      counting counter: WritableKeyPath<GatewayCounters, Int>) -> TileAnswer {
-        let data: Data?
+    /// What an archive has for a tile.
+    private enum Stored {
+        case tile(Data)
+        case absent
+        case unreadable
+    }
+
+    /// The tile from the archive of the region that covers it: 200 with its bytes, or 204 when the archive lacks it or
+    /// cannot be read.
+    private func read(_ tile: TileRequest, from archive: URL, for url: URL) -> TileAnswer {
+        switch stored(tile, in: archive) {
+        case .tile(let data):
+            count(\.local)
+            return Self.localAnswer(data, for: url)
+        case .absent: count(\.empty)
+        case .unreadable: count(\.failed)
+        }
+        return Self.localAnswer(nil, for: url)
+    }
+
+    /// Looks a tile up in an archive; a read error is logged once per archive.
+    private func stored(_ tile: TileRequest, in archive: URL) -> Stored {
         do {
-            data = try opened(archive).tile(z: tile.z, x: tile.x, y: tile.y)
+            guard let data = try opened(archive).tile(z: tile.z, x: tile.x, y: tile.y) else { return .absent }
+            return .tile(data)
         } catch {
             reportOnce(error, archive: archive)
-            count(\.failed)
-            return Self.localAnswer(nil, for: url)
+            return .unreadable
         }
-        count(data == nil ? \.empty : counter)
-        return Self.localAnswer(data, for: url)
     }
 
     /// The archive at `url`, opened on first use and kept while the table lists it. An open archive keeps answering
@@ -437,7 +470,7 @@ final class GatewayState: Sendable {
             return first
         }
         guard first else { return }
-        logger.error("map archive \(archive.lastPathComponent, privacy: .public) cannot be read (\(String(describing: error), privacy: .public)): its tiles are answered empty")
+        logger.error("map archive \(archive.lastPathComponent, privacy: .public) cannot be read (\(String(describing: error), privacy: .public)): its tiles are left out")
     }
 
     // MARK: The pause

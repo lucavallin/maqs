@@ -35,14 +35,9 @@ enum Route: Sendable, Equatable {
     case online
 }
 
-/// The answer when online cannot be asked or has failed.
-enum Fallback: Sendable, Equatable {
-    case local(URL)
-    case unavailable
-}
-
 /// Decides where a tile comes from. Inside an installed region the region is the authority, even for a layer it lacks;
-/// base packs sit below online and answer only through ``fallback(_:in:)``; outside every region it is online.
+/// outside every region it is online. Below online, through ``fallback(_:in:)``, sit the ring of tiles a region's
+/// archives may hold round its box, and then the base packs.
 enum TileRouter {
     static func route(_ request: TileRequest, in table: RoutingTable) -> Route {
         let covering = table.regions.filter { covers($0, request) }
@@ -52,9 +47,13 @@ enum TileRouter {
         return .local(best.url)
     }
 
-    static func fallback(_ request: TileRequest, in table: RoutingTable) -> Fallback {
-        guard let best = table.basePacks.filter({ holds($0, request) }).min(by: ranksBefore) else { return .unavailable }
-        return .local(best.url)
+    /// The archives to try, in order, when online cannot be asked or has failed: the regions whose box is at most one
+    /// tile away, then the base packs that cover the tile. Only reading an archive tells whether it holds the tile:
+    /// regions are cut with a ring of one tile at every zoom, or with none, and the header does not say which.
+    static func fallback(_ request: TileRequest, in table: RoutingTable) -> [LocalArchive] {
+        let ring = table.regions.flatMap(\.archives).filter { holds($0, request, ring: 1) }
+        let basePacks = table.basePacks.filter { holds($0, request) }
+        return ring.sorted(by: ranksBefore) + basePacks.sorted(by: ranksBefore)
     }
 
     /// A region covers a tile by the bounds of its archives of that layer, or by its own box when it has none.
@@ -65,9 +64,10 @@ enum TileRouter {
         return ofLayer.contains { intersects(box, $0.bounds) }
     }
 
-    private static func holds(_ archive: LocalArchive, _ request: TileRequest) -> Bool {
+    /// Whether the archive has the tile's layer and zoom, and its box touches the tile or one at most `ring` tiles away.
+    private static func holds(_ archive: LocalArchive, _ request: TileRequest, ring: Int = 0) -> Bool {
         archive.layer == request.layer && archive.minZoom <= request.z && request.z <= archive.maxZoom
-            && intersects(tileBox(request), archive.bounds)
+            && intersects(tileBox(request, ring: ring), archive.bounds)
     }
 
     /// Highest `maxZoom`, then newest `dataDate` (none is oldest), then the pack id.
@@ -83,14 +83,15 @@ enum TileRouter {
         }
     }
 
-    /// The tile's Web Mercator extent in degrees.
-    private static func tileBox(_ request: TileRequest) -> BoundingBox {
+    /// The Web Mercator extent in degrees of the tile and `ring` tiles on each side of it. At the edge of the world it
+    /// runs past the edge and does not wrap, as the archives' rings stop there.
+    private static func tileBox(_ request: TileRequest, ring: Int = 0) -> BoundingBox {
         let n = Double(1 << request.z)
         func longitude(_ x: Int) -> Double { Double(x) / n * 360 - 180 }
         func latitude(_ y: Int) -> Double { atan(sinh(Double.pi * (1 - 2 * Double(y) / n))) * 180 / .pi }
         return BoundingBox(
-            minLon: longitude(request.x), minLat: latitude(request.y + 1),
-            maxLon: longitude(request.x + 1), maxLat: latitude(request.y))
+            minLon: longitude(request.x - ring), minLat: latitude(request.y + 1 + ring),
+            maxLon: longitude(request.x + 1 + ring), maxLat: latitude(request.y - ring))
     }
 
     /// Touching edges count as intersecting.

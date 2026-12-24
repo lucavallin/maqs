@@ -2,8 +2,8 @@ import Foundation
 internal import Synchronization
 
 /// Answers MapLibre's tile requests: from an installed region's archive, from the network through the gateway's own
-/// session, or from a base pack when the network cannot answer. ``GatewayState`` makes every decision; this class is
-/// the URL loading system's side of it.
+/// session, or, when the network cannot answer, from the ring round an installed region or from a base pack.
+/// ``GatewayState`` makes every decision; this class is the URL loading system's side of it.
 ///
 /// It goes first in MapLibre's own session configuration, before the first map view exists, and is never registered
 /// globally with `URLProtocol.registerClass`. It accepts only requests that parse as tiles of the current templates;

@@ -52,11 +52,11 @@ extension SharedGatewaySuite {
             basemap: "https://\(host)/osm/{z}/{x}/{y}", terrain: "https://\(host)/elevation/{z}/{x}/{y}")
         static let userAgent = "Test/1 Maqs/0.1.0"
         /// Around Nevegal, the installed region of these tests.
-        private static let regionBox = BoundingBox(minLon: 12.0, minLat: 45.9, maxLon: 12.4, maxLat: 46.2)
+        static let regionBox = BoundingBox(minLon: 12.0, minLat: 45.9, maxLon: 12.4, maxLat: 46.2)
         /// Around Paris, far from the region: a base pack's box.
         private static let baseBox = BoundingBox(minLon: 2.0, minLat: 48.5, maxLon: 2.8, maxLat: 49.0)
-        private static let inside = tile(lon: 12.20, lat: 46.07)
-        private static let insideOther = tile(lon: 12.25, lat: 46.10)
+        static let inside = tile(lon: 12.20, lat: 46.07)
+        static let insideOther = tile(lon: 12.25, lat: 46.10)
         static let outside = tile(lon: 2.35, lat: 48.85)
         static let outsideOther = tile(lon: 2.40, lat: 48.85)
 
@@ -79,7 +79,7 @@ extension SharedGatewaySuite {
         // MARK: Helpers
 
         /// The z14 tile (by default) that holds a point.
-        private static func tile(_ layer: TileLayer = .basemap, z: Int = 14, lon: Double, lat: Double) -> TileRequest {
+        static func tile(_ layer: TileLayer = .basemap, z: Int = 14, lon: Double, lat: Double) -> TileRequest {
             let n = Double(1 << z)
             let latitude = lat * .pi / 180
             let x = Int((lon + 180) / 360 * n)
@@ -92,13 +92,13 @@ extension SharedGatewaySuite {
             return try #require(URL(string: "https://\(host)/\(path)/\(tile.z)/\(tile.x)/\(tile.y)"))
         }
 
-        private static func archive(_ pack: PackID, _ url: URL, layer: TileLayer = .basemap,
-                                    bounds: BoundingBox) -> LocalArchive {
+        static func archive(_ pack: PackID, _ url: URL, layer: TileLayer = .basemap,
+                            bounds: BoundingBox) -> LocalArchive {
             LocalArchive(pack: pack, layer: layer, url: url, minZoom: 0, maxZoom: 14, bounds: bounds, dataDate: nil)
         }
 
         /// A table with one installed region, `test`, whose basemap is the archive at `url`.
-        private static func region(_ url: URL) -> RoutingTable {
+        static func region(_ url: URL) -> RoutingTable {
             RoutingTable(
                 regions: [InstalledRegion(id: "test", bbox: regionBox,
                                           archives: [archive(.region("test"), url, bounds: regionBox)])],

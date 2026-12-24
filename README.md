@@ -617,10 +617,10 @@ MaqsUI/
 │   ├── ProvidedLocationManager.swift # the location the app passes itself (.provided); never asks permission
 │   └── Connectivity+Monitor.swift # connectivity from NWPathMonitor
 ├── Gateway/
-│   ├── TileGateway.swift          # answers MapLibre's tile requests: an installed archive, the network, or a
-│   │                              #   base pack when the network cannot answer
+│   ├── TileGateway.swift          # answers MapLibre's tile requests: an installed archive, the network, or,
+│   │                              #   when that cannot answer, a region's border or a base pack
 │   ├── GatewayState.swift         # the decisions: templates, whether online is allowed, the pause
-│   ├── TileRouter.swift           # which installed file serves a tile
+│   ├── TileRouter.swift           # which installed file serves a tile, and which to try without a network
 │   ├── TileTemplates.swift        # which requests are tiles, of which layer, by exact template match; each
 │   │                              #   tile's URL
 │   └── RateLimitPause.swift       # the pause after a 429
