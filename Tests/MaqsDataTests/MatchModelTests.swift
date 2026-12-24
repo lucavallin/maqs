@@ -64,8 +64,20 @@ import Testing
         }
     }
 
-    @Test func aVagueFixSpeaksForNothing() {
-        let vague = fix(accuracy: 60)
+    @Test("a fix is too coarse where twice its accuracy goes beyond the furthest reach")
+    func tooCoarse() {
+        for accuracy in [0.0, 5, 50] {
+            #expect(!MatchModel.isTooCoarse(fix(accuracy: accuracy)))
+            #expect(MatchModel.reach(accuracy: accuracy) >= 2 * accuracy)
+        }
+        for accuracy in [50.1, 1_000, .infinity] {
+            #expect(MatchModel.isTooCoarse(fix(accuracy: accuracy)))
+            #expect(MatchModel.reach(accuracy: accuracy) < 2 * accuracy)
+        }
+    }
+
+    @Test func theVaguestUsableFixSpeaksForNoRoad() {
+        let vague = fix(accuracy: MatchModel.coarsestAccuracy)
         #expect(MatchModel.roadCost(distance: 0, heading: 0, fix: vague) >= MatchModel.offRoadCost(vague))
     }
 

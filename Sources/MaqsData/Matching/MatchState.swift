@@ -20,7 +20,10 @@ struct MatchState: Sendable {
     /// The cost of being on no known road.
     let offRoad: Double
 
-    /// The state after `fix`, continuing from `previous` unless the fix is too far from it in time or space.
+    /// The state after `fix`, continuing from `previous` unless the fix is too far from it in time or space, or dated
+    /// before it.
+    ///
+    /// - Precondition: `fix` is a real position and not too coarse (``MatchModel/isTooCoarse(_:)``).
     init(_ fix: PositionFix, after previous: MatchState?, in graph: inout RoadGraph) throws(QueryError) {
         let previous = previous.flatMap { $0.leads(to: fix) ? $0 : nil }
         var places = try graph.places(near: fix, holding: Set((previous?.places ?? []).map(\.road)))
@@ -63,12 +66,12 @@ struct MatchState: Sendable {
         return state
     }
 
-    /// Whether `next` can continue this state: at most ``MatchModel/maximumGap`` later, and no further away than
+    /// Whether `next` can continue this state: later, by at most ``MatchModel/maximumGap``, and no further away than
     /// ``MatchModel/maximumSpeed`` allows once both fixes' accuracies are taken off.
     private func leads(to next: PositionFix) -> Bool {
         let seconds = next.time.timeIntervalSince(fix.time)
         let distance = Geodesy.distance(fix.coordinate, next.coordinate) - fix.accuracy - next.accuracy
-        return seconds <= MatchModel.maximumGap && distance <= MatchModel.maximumSpeed * seconds
+        return seconds > 0 && seconds <= MatchModel.maximumGap && distance <= MatchModel.maximumSpeed * seconds
     }
 
     /// The answer: the likeliest place when it beats every other place, and being on no known road, by

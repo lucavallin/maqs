@@ -244,6 +244,11 @@ import Testing
             fix.accuracy = accuracy
             bad.append(fix)
         }
+        for seconds in [.nan, .infinity, -.infinity] as [Double] {
+            var fix = good
+            fix.time = Date(timeIntervalSinceReferenceDate: seconds)
+            bad.append(fix)
+        }
         // The time of the fix before, and an earlier one, somewhere else on the network.
         for index in [19, 5] {
             var fix = fixes[150]
@@ -254,7 +259,7 @@ import Testing
         let clean = try await answers(RoadMatcher(roads: roads), fixes)
         let matcher = RoadMatcher(roads: roads)
         // Before the first good fix there is nothing to repeat.
-        #expect(try await answers(matcher, Array(bad.prefix(5))).allSatisfy { $0 == .unsure })
+        #expect(try await answers(matcher, Array(bad.prefix(8))).allSatisfy { $0 == .unsure })
         var disturbed: [Answer] = []
         for (index, fix) in fixes.enumerated() {
             if index == 20 {
@@ -264,6 +269,91 @@ import Testing
             disturbed.append(Answer(try await matcher.update(fix)))
         }
         #expect(disturbed == clean)
+    }
+
+    /// The position on road 100 or 200 of ``long`` as metres from the start of the line; nil when not on either.
+    private func travelled(_ match: RoadMatch) -> Double? {
+        guard case .road(let position) = match, position.direction == .forward else { return nil }
+        return switch position.segment.id {
+        case 100: position.along
+        case 200: position.along + 1_502
+        default: nil
+        }
+    }
+
+    @Test("a fix dated in the future does not freeze the matcher", arguments: [
+        (.distantFuture, 25), (Date(timeIntervalSinceReferenceDate: 3_600), 25),
+        // Less than the gap ahead: the fixes until then count as late ones.
+        (Date(timeIntervalSinceReferenceDate: 45), 50),
+    ] as [(Date, Int)])
+    func aFixDatedInTheFuture(time: Date, settled: Int) async throws {
+        let matcher = RoadMatcher(roads: try roads(Self.long))
+        let trace = SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8)
+        let fixes = trace.fixes()
+        _ = try await answers(matcher, Array(fixes.prefix(20)))
+        var future = fixes[20]
+        future.time = time
+        _ = try await matcher.update(future)
+        for (second, fix) in fixes.enumerated().dropFirst(21).prefix(60) {
+            let match = try await matcher.update(fix)
+            guard second > settled else { continue }
+            let place = try #require(travelled(match), "second \(second)")
+            #expect(abs(place - Double(second) * trace.speed) < 25)
+        }
+    }
+
+    @Test func aClockSetBackDoesNotFreezeTheMatcher() async throws {
+        let matcher = RoadMatcher(roads: try roads(Self.long))
+        let trace = SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8)
+        for (second, fix) in trace.fixes().enumerated().prefix(60) {
+            var fix = fix
+            if second >= 20 { fix.time -= 3_600 }
+            let match = try await matcher.update(fix)
+            guard second > 25 else { continue }
+            let place = try #require(travelled(match), "second \(second)")
+            #expect(abs(place - Double(second) * trace.speed) < 25)
+        }
+    }
+
+    // MARK: Coarse fixes
+
+    /// `fix` moved 600 m north, with an accuracy of a kilometre.
+    private func coarse(_ fix: PositionFix) -> PositionFix {
+        var fix = fix
+        fix.coordinate.latitude += 600 / Geodesy.metresPerDegreeLatitude
+        fix.accuracy = 1_000
+        return fix
+    }
+
+    @Test func aCoarseFirstFixSaysNothing() async throws {
+        let matcher = RoadMatcher(roads: try roads(Self.long))
+        let fixes = SyntheticTrace(line: Self.longLine).fixes()
+        #expect(try await answers(matcher, fixes.prefix(3).map(coarse)).allSatisfy { $0 == .unsure })
+        // The good ones then settle as fast as at the start of a ride.
+        #expect(try await answers(matcher, Array(fixes[3..<7])).last == .road(100, .forward))
+    }
+
+    @Test func aCoarseFixOnTheWayKeepsTheRoad() async throws {
+        let matcher = RoadMatcher(roads: try roads(Self.long))
+        var fixes = Array(SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8).fixes().prefix(60))
+        for second in [20, 21, 40] { fixes[second] = coarse(fixes[second]) }
+        let answers = try await answers(matcher, fixes)
+        #expect(answers.dropFirst(5).allSatisfy { $0 == .road(100, .forward) })
+    }
+
+    @Test("without a usable fix for longer than the gap the road is no longer sure", arguments: [1_000.0, -1])
+    func noUsableFixForLongerThanTheGap(accuracy: Double) async throws {
+        let matcher = RoadMatcher(roads: try roads(Self.long))
+        var fixes = Array(SyntheticTrace(line: Self.longLine).fixes().prefix(100))
+        for second in 20..<70 {
+            fixes[second] = coarse(fixes[second])
+            fixes[second].accuracy = accuracy
+        }
+        let answers = try await answers(matcher, fixes)
+        // The last usable fix is the one at the 19th second.
+        #expect(answers[5...49].allSatisfy { $0 == .road(100, .forward) })
+        #expect(answers[50..<70].allSatisfy { $0 == .unsure })
+        #expect(answers[74..<95].allSatisfy { $0 == .road(100, .forward) })
     }
 
     @Test func resetForgetsTheFixes() async throws {

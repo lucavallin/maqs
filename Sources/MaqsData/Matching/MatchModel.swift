@@ -12,6 +12,10 @@ enum MatchModel {
 
     /// The most places on roads one fix is compared with, before each is split into its directions.
     static let maximumPlaces = 8
+    /// The worst accuracy a fix can have and still count, in metres. Roads are looked for within 100 m at most, which
+    /// is twice this: of a fix vaguer than that, the road it was taken on is too often not even looked at, and finding
+    /// none would then pass for being on none.
+    static let coarsestAccuracy = 50.0
     /// Seconds after which the earlier fixes no longer count.
     static let maximumGap = 30.0
     /// Metres per second above which the earlier fixes no longer count.
@@ -20,6 +24,12 @@ enum MatchModel {
     static let maximumRoute = 1_500.0
     /// A place that costs this much more than the best one is dropped: its likelihood is one in 160,000.
     static let negligible = 12.0
+
+    /// Whether `fix` is too vague to say anything: it must not change what the other fixes say
+    /// (``coarsestAccuracy``).
+    static func isTooCoarse(_ fix: PositionFix) -> Bool {
+        fix.accuracy > coarsestAccuracy
+    }
 
     /// How far around a fix roads are looked for, in metres.
     static func reach(accuracy: Double) -> Double {

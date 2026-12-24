@@ -32,10 +32,16 @@ public actor RoadMatcher {
     /// Give it every fix, about one a second. After a gap of more than 30 seconds, or a jump faster than 100 metres a
     /// second, it starts afresh with this fix.
     ///
-    /// A fix that is not usable is ignored and the last answer repeated: a coordinate that is not real, an accuracy
-    /// that is negative or not a number, or a time that is not after the last one used. A fix that is very inaccurate
-    /// is used, but can't settle on a road by itself. While the rider stands still (a speed below 1 m/s) the answer
-    /// stays as it was; without a speed the matcher can't tell, and after a long stop it may lose the road.
+    /// A fix that is not usable changes nothing: a coordinate that is not real, an accuracy that is negative, not a
+    /// number or worse than 50 m, or a date that is not a real one. The last answer is then repeated for up to 30
+    /// seconds after the last usable fix; after that, and before the first one, the answer is ``RoadMatch/unsure``.
+    ///
+    /// A fix that is not after the last one used came late and is ignored too. When it is more than 30 seconds before
+    /// it, the clock was set back or that fix had a wrong date, and the matcher starts afresh. A wrong date in the
+    /// future so holds the answer for 30 seconds at most.
+    ///
+    /// While the rider stands still (a speed below 1 m/s) the answer stays as it was; without a speed the matcher
+    /// can't tell, and after a long stop it may lose the road.
     ///
     /// - Returns: The road and the position on it, ``RoadMatch/offKnownRoads`` when the rider is on none of them, or
     ///   ``RoadMatch/unsure``. The position's segment is the one the files hold now.
@@ -43,8 +49,13 @@ public actor RoadMatcher {
     ///   16 MiB, or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file. The
     ///   fix is then not counted, and the next one continues from the state before it.
     public func update(_ fix: PositionFix) async throws(QueryError) -> RoadMatch {
-        guard Geodesy.isValid(fix.coordinate), fix.accuracy.isFinite, fix.accuracy >= 0 else { return lastMatch }
-        if let state, fix.time <= state.fix.time { return lastMatch }
+        guard fix.time.timeIntervalSinceReferenceDate.isFinite else { return lastMatch }
+        let seconds = state.map { fix.time.timeIntervalSince($0.fix.time) }
+        guard Geodesy.isValid(fix.coordinate), fix.accuracy >= 0, !MatchModel.isTooCoarse(fix) else {
+            guard let seconds, abs(seconds) <= MatchModel.maximumGap else { return .unsure }
+            return lastMatch
+        }
+        if let seconds, seconds <= 0, seconds >= -MatchModel.maximumGap { return lastMatch }
         let (next, match) = try step(fix)
         state = next
         lastMatch = match
