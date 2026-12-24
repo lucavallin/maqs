@@ -32,7 +32,8 @@ public struct MapLine: Identifiable, Sendable, Equatable {
     /// The width of a solid line in points, kept within 1…20; nil for the map's own, 5 for the active line and 4 for the
     /// others. A width that is not finite counts as nil.
     public let width: Double?
-    /// Whether a solid line lies on a casing, which sets it off from the map and is 4 points wider than the line.
+    /// Whether a solid line lies on a casing, which sets it off from the map. The casing is 4 points wider than a line with
+    /// a ``width`` of its own, and 8 points wide under any other.
     public let hasCasing: Bool
 
     /// Creates a line.
