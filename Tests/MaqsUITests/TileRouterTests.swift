@@ -178,14 +178,15 @@ import Testing
         return TileRequest(layer: layer, z: z, x: corner.x + columns, y: corner.y + rows)
     }
 
-    @Test(arguments: [(1, 0), (0, 1), (1, 1)])
-    func aTileNextToTheRegionIsOnlineAndFallsBackToItsRing(_ columns: Int, _ rows: Int) {
-        let basemap = archive(.region("veneto"), name: "veneto")
-        let table = RoutingTable(regions: [region("veneto", [basemap])], basePacks: [])
+    /// Every layer has a ring, and answers from its own archive.
+    @Test(arguments: [TileLayer.basemap, .landcover, .terrain], [(1, 0), (0, 1), (1, 1)])
+    func aTileNextToTheRegionIsOnlineAndFallsBackToItsRing(_ layer: TileLayer, _ offset: (columns: Int, rows: Int)) {
+        let archives = [TileLayer.basemap, .landcover, .terrain].map { archive(.region("veneto"), $0, name: "\($0)") }
+        let table = RoutingTable(regions: [region("veneto", archives)], basePacks: [])
         for z in [8, 11, 14] {
-            let next = offCorner(z: z, columns: columns, rows: rows)
+            let next = offCorner(layer, z: z, columns: offset.columns, rows: offset.rows)
             #expect(TileRouter.route(next, in: table) == .online)
-            #expect(TileRouter.fallback(next, in: table) == [basemap])
+            #expect(TileRouter.fallback(next, in: table) == archives.filter { $0.layer == layer })
         }
     }
 
@@ -235,5 +236,32 @@ import Testing
         #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 8, x: last, y: 0), in: table).isEmpty)
         #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 8, x: last, y: last), in: table).isEmpty)
         #expect(TileRouter.fallback(TileRequest(layer: .basemap, z: 0, x: 0, y: 0), in: table) == [basemap])
+    }
+
+    /// A region one column in from the edge has the edge's own column in its ring, on either side of the world.
+    @Test(arguments: [(-178.5, 0), (177.5, (1 << 8) - 1)]) func theRingReachesTheLastColumn(_ minLon: Double, _ x: Int) {
+        let box = BoundingBox(minLon: minLon, minLat: -1, maxLon: minLon + 1, maxLat: 1)
+        let basemap = archive(.region("edge"), name: "edge", bounds: box)
+        let table = RoutingTable(regions: [region("edge", bbox: box, [basemap])], basePacks: [])
+        let tile = TileRequest(layer: .basemap, z: 8, x: x, y: 128)
+        #expect(TileRouter.route(tile, in: table) == .online)
+        #expect(TileRouter.fallback(tile, in: table) == [basemap])
+        let other = TileRequest(layer: .basemap, z: 8, x: (1 << 8) - 1 - x, y: 128)
+        #expect(TileRouter.fallback(other, in: table).isEmpty)
+    }
+
+    /// At the lowest zooms the ring of a tile covers most of the world: at z1 all of it, at z2 three columns of four,
+    /// and still not the one across the antimeridian.
+    @Test func theRingAtTheLowestZoomsDoesNotGoRoundTheWorld() {
+        let west = BoundingBox(minLon: -180, minLat: -85, maxLon: -179, maxLat: 85)
+        let basemap = archive(.region("west"), name: "west", bounds: west)
+        let table = RoutingTable(regions: [region("west", bbox: west, [basemap])], basePacks: [])
+        func fallback(z: Int, x: Int) -> [LocalArchive] {
+            TileRouter.fallback(TileRequest(layer: .basemap, z: z, x: x, y: 1), in: table)
+        }
+        #expect(fallback(z: 1, x: 1) == [basemap])
+        #expect(fallback(z: 2, x: 1) == [basemap])
+        #expect(fallback(z: 2, x: 2).isEmpty)
+        #expect(fallback(z: 2, x: 3).isEmpty)
     }
 }
