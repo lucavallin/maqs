@@ -76,17 +76,12 @@ public actor Roads {
         var found: [Candidate] = []
         var seen: Set<Int64> = []
         for (index, file) in files.enumerated() {
-            let statement = try file.connection.prepare("SELECT s.id, s.osm_way_id FROM segments s "
-                + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition) ORDER BY s.id")
-            defer { statement.reset() }
-            try box.bind(to: statement)
             var thisFile: [Int64] = []
-            while try statement.step() {
+            for (rowID, id) in try SegmentRows.rows(in: box, of: file) {
                 // The first file to hold a way answers for it, even when its copy is out of range.
-                let id = statement.int64(at: 1)
                 thisFile.append(id)
                 if seen.contains(id) { continue }
-                let row = try SegmentRows.row(statement.int64(at: 0), in: file)
+                let row = try SegmentRows.row(rowID, in: file)
                 let geometry = try SegmentRows.decode(row, in: file)
                 guard let hit = Geodesy.nearestPoint(on: geometry, to: Self.position(position, beside: geometry)),
                       hit.distance <= within else { continue }

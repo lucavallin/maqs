@@ -16,20 +16,21 @@ enum TrailRows {
         t.geometry
         """
 
-    /// Parameters 1...4 are the box (``QueryArea/rtreeCondition``), 5 and 6 the difficulty range (NULL for none), 7
-    /// the limit.
+    /// What ``Statement/highestRows(_:)`` reads. Parameters 1...4 are the box (``QueryArea/rtreeCondition``), 5 and 6
+    /// the difficulty range (NULL for none).
     static let areaSQL = """
-        SELECT \(summaryColumns) FROM trails t JOIN trails_rtree r ON r.id = t.id \
+        SELECT t.id, t.length_m FROM trails t JOIN trails_rtree r ON r.id = t.id \
         WHERE \(QueryArea.rtreeCondition) \
-        AND t.secondary_of IS NULL AND (?5 IS NULL OR t.difficulty BETWEEN ?5 AND ?6) \
-        ORDER BY t.length_m DESC, t.id LIMIT ?7
+        AND t.secondary_of IS NULL AND (?5 IS NULL OR t.difficulty BETWEEN ?5 AND ?6)
         """
 
     /// The one row selected by `clause` (over the alias `t`) with its path, or nil when there is none.
     static func trail(
         in file: LayerFile, where clause: String, bind: (Statement) throws(QueryError) -> Void
     ) throws(QueryError) -> Trail? {
-        let statement = try file.connection.prepare("SELECT \(summaryColumns), \(detailColumns) FROM trails t WHERE \(clause)")
+        let statement = try file.connection.prepare(
+            "SELECT \(summaryColumns), \(detailColumns) FROM trails t WHERE \(clause)",
+            longest: Connection.maximumValueBytes)
         defer { statement.reset() }
         try bind(statement)
         guard try statement.step() else { return nil }
@@ -46,6 +47,17 @@ enum TrailRows {
             osmType: statement.text(at: 27), osmID: statement.isNull(at: 28) ? nil : statement.int64(at: 28),
             secondaryOf: secondaryOf, path: try path(geometry, of: summary.featureID, in: file)
         )
+    }
+
+    /// The summary of row `rowID`, which another query found.
+    static func summary(ofRow rowID: Int64, in file: LayerFile) throws(QueryError) -> TrailSummary {
+        let statement = try file.connection.prepare("SELECT \(summaryColumns) FROM trails t WHERE t.id = ?1")
+        defer { statement.reset() }
+        try statement.bind(rowID, at: 1)
+        guard try statement.step() else {
+            throw .corruptData(file: file.fileName, detail: "trail \(rowID) vanished during a search")
+        }
+        return summary(statement, region: file.region)
     }
 
     /// The summary in the current row of a statement that selected ``summaryColumns`` first.

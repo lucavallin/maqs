@@ -21,16 +21,19 @@ extension LookaheadWalk {
                                 coordinate: segment.geometry.last ?? kCLLocationCoordinate2DInvalid, slack: 0)
         var inside: [JunctionPoint] = []
         if stored.file.hasJunctions {
+            var rows: [(node: Int64, along: Double)] = []
             let statement = try stored.file.connection.prepare(
-                "SELECT node, along_m FROM junctions WHERE segment_id = ?1 ORDER BY along_m, node")
+                "SELECT node, along_m FROM junctions WHERE segment_id = ?1")
             defer { statement.reset() }
             try statement.bind(stored.rowID, at: 1)
             while try statement.step() {
+                rows.append((statement.int64(at: 0), statement.double(at: 1)))
+            }
+            rows.sort { a, b in a.along != b.along ? a.along < b.along : a.node < b.node }
+            for (node, rowAlong) in rows {
                 // A point's nodes are looked through for each one added.
                 try stored.file.spend((inside.last ?? start).nodes.count + end.nodes.count)
-                let node = statement.int64(at: 0)
-                let along = try Self.rowAlong(
-                    statement.double(at: 1), length: segment.length, row: stored.rowID, in: stored.file)
+                let along = try Self.rowAlong(rowAlong, length: segment.length, row: stored.rowID, in: stored.file)
                 if along == 0 {
                     start.add(node)
                 } else if along == segment.length {
@@ -196,12 +199,13 @@ extension LookaheadWalk {
             for (index, file) in files.enumerated() {
                 let ends = try file.connection.prepare("SELECT \(SegmentRows.Ends.columns) FROM segments s "
                     + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition) "
-                    + "AND (s.start_node = ?5 OR s.end_node = ?5) ORDER BY s.id")
+                    + "AND (s.start_node = ?5 OR s.end_node = ?5)")
                 defer { ends.reset() }
                 try box.bind(to: ends)
                 try ends.bind(probe.node, at: 5)
-                while try ends.step() {
-                    let road = SegmentRows.Ends(ends)
+                var roads: [SegmentRows.Ends] = []
+                while try ends.step() { roads.append(SegmentRows.Ends(ends)) }
+                for road in roads.sorted(by: { $0.rowID < $1.rowID }) {
                     var ways: [(direction: TravelDirection, along: Double)] = []
                     if road.startNode == probe.node { ways.append((.forward, 0)) }
                     if road.endNode == probe.node { ways.append((.backward, road.length)) }
@@ -213,12 +217,14 @@ extension LookaheadWalk {
                 guard file.hasJunctions else { continue }
                 let through = try file.connection.prepare(
                     "SELECT \(SegmentRows.Ends.columns), j.along_m FROM segments s "
-                    + "JOIN junctions j ON j.segment_id = s.id WHERE j.node = ?1 ORDER BY s.id, j.along_m")
+                    + "JOIN junctions j ON j.segment_id = s.id WHERE j.node = ?1")
                 defer { through.reset() }
                 try through.bind(probe.node, at: 1)
-                while try through.step() {
-                    let road = SegmentRows.Ends(through)
-                    let along = try Self.rowAlong(through.double(at: 5), length: road.length, row: road.rowID, in: file)
+                var passing: [(road: SegmentRows.Ends, along: Double)] = []
+                while try through.step() { passing.append((SegmentRows.Ends(through), through.double(at: 5))) }
+                passing.sort { a, b in a.road.rowID != b.road.rowID ? a.road.rowID < b.road.rowID : a.along < b.along }
+                for (road, stored) in passing {
+                    let along = try Self.rowAlong(stored, length: road.length, row: road.rowID, in: file)
                     try search.add(road.wayID, [(.forward, along), (.backward, along)], file: index) {
                         () throws(QueryError) in try read(road.rowID, ofFile: index)
                     }

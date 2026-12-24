@@ -368,14 +368,19 @@ import Testing
         let foundPlaces = try await Places(files: [placesFile]).places(in: box)
         let foundTrails = try await Trails(files: [trailsFile]).trails(in: box)
         let (place, trail) = (try #require(foundPlaces.first), try #require(foundTrails.first))
-        let (otherPlace, otherTrail) = (try #require(foundPlaces.last), try #require(foundTrails.last))
-        #expect(place.id != otherPlace.id && trail.id != otherTrail.id)
-        // One name of half a megabyte is over the limit.
-        let name = "name = replace(hex(zeroblob(250000)), '0', 'n')"
-        try LayerFileWriter.execute("UPDATE places SET \(name) WHERE id = \(otherPlace.featureID)", in: placesFile)
-        try LayerFileWriter.execute("UPDATE trails SET \(name) WHERE id = \(otherTrail.featureID)", in: trailsFile)
+        #expect(foundPlaces.count > 20 && foundTrails.count > 7)
+        // Texts of 4,000 bytes in several columns of all the others are over the limit together.
+        func texts(_ columns: [String]) -> String {
+            columns.map { "\($0) = replace(hex(zeroblob(2000)), '0', 'n')" }.joined(separator: ", ")
+        }
+        let placeTexts = texts(["name", "name_it", "name_de", "name_fur", "name_sl"])
+        let trailTexts = texts([
+            "name", "ref", "ref_rei", "difficulty_value", "operator", "network", "osmc_symbol", "from_name", "to_name",
+        ])
+        try LayerFileWriter.execute("UPDATE places SET \(placeTexts) WHERE id <> \(place.featureID)", in: placesFile)
+        try LayerFileWriter.execute("UPDATE trails SET \(trailTexts) WHERE id <> \(trail.featureID)", in: trailsFile)
         let places = try Places(files: [placesFile], limit: 1_000_000)
-        let trails = try Trails(files: [trailsFile], limit: 1_000_000)
+        let trails = try Trails(files: [trailsFile], limit: 700_000)
         await expectAnswers(after: { _ = try await places.places(in: box) }, [
             ("place", { _ = try await places.place(place.id) }),
             ("place by row", { _ = try await places.place(region: place.region, featureID: place.featureID) }),

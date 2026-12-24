@@ -15,11 +15,11 @@ enum TrailSearch {
     }
 
     private static let scanColumns = "t.id, t.source, t.source_id, t.ref, t.ref_rei, t.name, t.difficulty, t.min_lon, t.min_lat, t.max_lon, t.max_lat"
-    private static let plainSQL = "SELECT \(scanColumns) FROM trails t WHERE t.secondary_of IS NULL ORDER BY t.id"
+    private static let plainSQL = "SELECT \(scanColumns) FROM trails t WHERE t.secondary_of IS NULL"
     /// Parameter 1 is the `MATCH` expression.
     private static let fullTextSQL = """
         SELECT \(scanColumns) FROM trails_fts JOIN trails t ON t.id = trails_fts.rowid \
-        WHERE trails_fts MATCH ?1 AND t.secondary_of IS NULL ORDER BY t.id
+        WHERE trails_fts MATCH ?1 AND t.secondary_of IS NULL
         """
 
     /// `near` and the arguments are checked by the caller.
@@ -53,7 +53,7 @@ enum TrailSearch {
 
         var summaries: [TrailSummary] = []
         for candidate in tiers.chosen.prefix(limit) {
-            summaries.append(try summary(of: candidate, in: files[candidate.fileIndex]))
+            summaries.append(try TrailRows.summary(ofRow: candidate.rowID, in: files[candidate.fileIndex]))
         }
         return summaries
     }
@@ -121,6 +121,8 @@ enum TrailSearch {
                 ref: statement.text(at: 3), refREI: statement.text(at: 4), name: statement.text(at: 5),
                 area: TrailRows.area(in: statement, from: 7)))
         }
+        // Of two rows with one key the first counts. SQLite reads the rows in this order but doesn't promise to.
+        candidates.sort { $0.rowID < $1.rowID }
         return candidates
     }
 
@@ -145,15 +147,5 @@ enum TrailSearch {
             latitude: min(max(point.latitude, area.minLatitude), area.maxLatitude),
             longitude: min(max(point.longitude, area.minLongitude), area.maxLongitude))
         return Geodesy.distance(point, nearest)
-    }
-
-    private static func summary(of candidate: Candidate, in file: LayerFile) throws(QueryError) -> TrailSummary {
-        let statement = try file.connection.prepare("SELECT \(TrailRows.summaryColumns) FROM trails t WHERE t.id = ?1")
-        defer { statement.reset() }
-        try statement.bind(candidate.rowID, at: 1)
-        guard try statement.step() else {
-            throw .corruptData(file: file.fileName, detail: "trail \(candidate.rowID) vanished during a search")
-        }
-        return TrailRows.summary(statement, region: file.region)
     }
 }

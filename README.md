@@ -608,6 +608,7 @@ MaqsData/
 │   └── Polyline6.swift            # decoding the files' encoded polylines
 ├── Store/
 │   ├── SQLite.swift               # read-only immutable connections: no locks, no journal, no -wal or -shm
+│   ├── Statement+Ranking.swift    # the rows with the highest values, sorted here and not by SQLite
 │   ├── ReadBudget.swift           # the most one call may read, keep and do, whatever a file holds
 │   ├── LayerFile.swift            # opening a layer file and checking its metadata, tables and schema version
 │   └── FullText.swift             # the FTS5 rule every search shares: quoted words, the last a prefix, ss and ß
@@ -748,9 +749,9 @@ Tests/
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
 │   │                               #   kinds, roads, the lookahead and both matchers, areas, the
 │   │                               #   point-in-outline test, covered roads, curvature, polylines, geodesy, files
-│   │                               #   removed under an open reader, the limit of a call on crafted files,
-│   │                               #   errors, the synthetic files' schema
-│   │                               #   against the fixtures; QueryMeasurement prints timings
+│   │                               #   removed under an open reader, the limit of a call on crafted files and
+│   │                               #   files with long texts, the order of rows, errors, the synthetic files'
+│   │                               #   schema against the fixtures; QueryMeasurement prints timings
 │   └── Support/                    # LayerFileWriter (+Database, +RTree) and LayerFileRows, RoadNetwork,
 │                                   #   SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;

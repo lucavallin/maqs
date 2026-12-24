@@ -2,7 +2,8 @@ import Foundation
 internal import SQLite3
 
 /// A read-only SQLite connection to one layer file, opened as an immutable URI: no locks, no journal, no `-wal` or
-/// `-shm` file. No value it reads or binds is longer than ``maximumValueBytes``.
+/// `-shm` file. No value it reads or binds is longer than ``maximumValueBytes``, and most queries read none longer than
+/// ``shortValueBytes``.
 ///
 /// Apple's libsqlite3 invalidates the connection's descriptor when the file is unlinked or renamed while open: reads
 /// that miss SQLite's page cache then fail with `SQLITE_IOERR_VNODE`, which is ``QueryError/unreadable(file:)``.
@@ -10,7 +11,8 @@ internal import SQLite3
 /// Not `Sendable`: one reader actor owns each connection and runs every call to completion, so a connection and its
 /// statements are never used from two threads.
 final class Connection {
-    /// The longest string or blob a connection reads or binds (`SQLITE_LIMIT_LENGTH`; Apple's SQLite allows 2 GB).
+    /// The longest string or blob a query for an outline or the row of a trail or segment reads, and the longest that is
+    /// bound (`SQLITE_LIMIT_LENGTH`; Apple's SQLite allows 2 GB).
     ///
     /// A layer file is untrusted, and a value is copied into a `String` and a geometry decoded into coordinates, so the
     /// cap bounds what one value can make the reader allocate, as the PMTiles reader caps its lengths. 16 MiB is over
@@ -18,6 +20,14 @@ final class Connection {
     /// step that meets a longer value fails with `SQLITE_TOOBIG`, which is ``QueryError/corruptData(file:detail:)``;
     /// the row's other columns and the file's other rows still read.
     static let maximumValueBytes: Int32 = 16 << 20
+
+    /// The longest string or blob every other query reads: names, tags, numbers. OpenStreetMap's tags have at most 255
+    /// characters, 1,020 bytes.
+    ///
+    /// SQLite can load a value many times before the reader gets a row, for a condition or a join that names one row
+    /// again and again, and nothing counts its length then. So a longer value there fails like one over
+    /// ``maximumValueBytes``, also when it stands where a number belongs.
+    static let shortValueBytes: Int32 = 4_096
 
     /// The file's last path component, the only name an error or a log line carries.
     let fileName: String
@@ -48,12 +58,15 @@ final class Connection {
         // Extended codes tell a short read (a truncated file) from other I/O failures.
         sqlite3_extended_result_codes(handle, 1)
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Self.maximumValueBytes)
+        // Pages of a mapped file are read past the counters ``WorkLimit`` looks at. This is Apple's default.
+        sqlite3_exec(handle, "PRAGMA mmap_size = 0", nil, nil, nil)
         // A query that filters rows out gives none to count, so SQLite counts its own work, and ends it over the limit.
         let work = WorkLimit(handle: handle, budget: budget)
         sqlite3_progress_handler(handle, Int32(Self.instructionsPerCheck), { context in
             guard let context else { return 0 }
             let work = Unmanaged<WorkLimit>.fromOpaque(context).takeUnretainedValue()
             work.budget.count(Connection.instructionsPerCheck * ReadBudget.instruction)
+            work.countPages()
             guard work.budget.isExceeded else { return 0 }
             // An R*Tree reads its nodes through small statements of its own. The result below ends only the one that
             // runs now, and the R*Tree tries again. The interrupt holds for every statement of the connection until none
@@ -77,20 +90,23 @@ final class Connection {
     ///
     /// When the cached statement is still mid-read (a nested query of the same text while its rows are being
     /// stepped), the call returns a fresh statement that is not cached, so the outer read is never reset under it.
-    func prepare(_ sql: String) throws(QueryError) -> Statement {
+    ///
+    /// - Parameter longest: The longest value the query may read, in bytes. A query that reads longer ones than
+    ///   ``shortValueBytes`` must not join tables or ask for one row twice.
+    func prepare(_ sql: String, longest: Int32 = Connection.shortValueBytes) throws(QueryError) -> Statement {
         if let cached = statements[sql] {
             if !cached.isBusy {
                 cached.reset()
                 return cached
             }
-            return try compile(sql, persistent: false)
+            return try compile(sql, longest: longest, persistent: false)
         }
-        let statement = try compile(sql, persistent: true)
+        let statement = try compile(sql, longest: longest, persistent: true)
         statements[sql] = statement
         return statement
     }
 
-    private func compile(_ sql: String, persistent: Bool) throws(QueryError) -> Statement {
+    private func compile(_ sql: String, longest: Int32, persistent: Bool) throws(QueryError) -> Statement {
         var pointer: OpaquePointer?
         let flags = persistent ? UInt32(SQLITE_PREPARE_PERSISTENT) : 0
         let code = sqlite3_prepare_v3(handle, sql, -1, flags, &pointer, nil)
@@ -99,7 +115,7 @@ final class Connection {
             // SQL with no statement in it prepares to nothing with SQLITE_OK; that is a misuse, not a damaged file.
             throw .sqlite(code == SQLITE_OK ? SQLITE_MISUSE : code, file: fileName)
         }
-        return Statement(handle: pointer, fileName: fileName, work: work)
+        return Statement(handle: pointer, fileName: fileName, longest: longest, work: work)
     }
 
     /// The column names of `table` (`PRAGMA table_info`); empty when the file has no such table.
@@ -112,6 +128,15 @@ final class Connection {
             if let name = statement.text(at: 0) { names.insert(name) }
         }
         return names
+    }
+
+    /// Whether column `id` is the integer primary key of `table`, so that a row is found by it without a search.
+    func hasIDKey(_ table: String) throws(QueryError) -> Bool {
+        let statement = try prepare(
+            "SELECT 1 FROM pragma_table_info(?1) WHERE name = 'id' AND pk = 1 AND type = 'INTEGER'")
+        defer { statement.reset() }
+        try statement.bind(table, at: 1)
+        return try statement.step()
     }
 
     /// `file:` with the path percent-encoded by `URLComponents`, so a space, `#`, `?` or `%` in a directory or
@@ -131,10 +156,27 @@ final class Connection {
 private final class WorkLimit {
     let handle: OpaquePointer
     let budget: ReadBudget
+    /// SQLite's own count of pages when ``countPages()`` last looked.
+    private var pagesSeen: Int32 = 0
 
     init(handle: OpaquePointer, budget: ReadBudget) {
         self.handle = handle
         self.budget = budget
+    }
+
+    /// Counts the pages SQLite has gone through since the last look, in its cache or in the file. A text of 16 MiB lies
+    /// on 4,000 of them, and to reach a column behind it SQLite passes them all in one instruction.
+    ///
+    /// How many there are doesn't depend on how fast the device is. Reading the counters changes nothing on the
+    /// connection, which a progress handler may not do.
+    func countPages() {
+        var (hits, misses, highest): (Int32, Int32, Int32) = (0, 0, 0)
+        sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_HIT, &hits, &highest, 0)
+        sqlite3_db_status(handle, SQLITE_DBSTATUS_CACHE_MISS, &misses, &highest, 0)
+        // Both start again at 0 after 2^31 pages.
+        let pages = hits &+ misses
+        budget.count(Int((pages &- pagesSeen) & Int32.max) * ReadBudget.page)
+        pagesSeen = pages
     }
 }
 
@@ -144,13 +186,18 @@ final class Statement {
     private let fileName: String
     private let work: WorkLimit
     private var budget: ReadBudget { work.budget }
+    /// The longest value the query may read, in bytes.
+    private let longest: Int32
+    /// The longest text bound, in bytes. SQLite holds parameters to the same limit as what it reads.
+    private var longestBound: Int32 = 0
     /// The result code (extended codes are on) of the last `step` that failed; `SQLITE_OK` after ``reset()``.
     /// Its low byte is the primary code: `SQLITE_ERROR` for an FTS5 syntax error, never for a damaged file.
     private(set) var failureCode: Int32 = SQLITE_OK
 
-    fileprivate init(handle: OpaquePointer, fileName: String, work: WorkLimit) {
+    fileprivate init(handle: OpaquePointer, fileName: String, longest: Int32, work: WorkLimit) {
         self.handle = handle
         self.fileName = fileName
+        self.longest = longest
         self.work = work
     }
 
@@ -174,6 +221,8 @@ final class Statement {
     func bind(_ value: String?, at index: Int32) throws(QueryError) {
         guard let value else { return try check(sqlite3_bind_null(handle, index)) }
         guard value.utf8.count <= Int(Connection.maximumValueBytes) else { throw .invalidInput("text must be at most 16 MiB") }
+        longestBound = max(longestBound, Int32(value.utf8.count))
+        limitValues()
         let code = value.utf8CString.withUnsafeBufferPointer { buffer in
             // The count includes the terminating NUL, which SQLite must not store.
             sqlite3_bind_text64(handle, index, buffer.baseAddress, UInt64(buffer.count - 1), Self.transient, UInt8(SQLITE_UTF8))
@@ -187,16 +236,25 @@ final class Statement {
     func step() throws(QueryError) -> Bool {
         budget.count(ReadBudget.row)
         guard !budget.isExceeded else { throw .overBudget(file: fileName) }
-        switch sqlite3_step(handle) {
+        limitValues()
+        let code = sqlite3_step(handle)
+        work.countPages()
+        switch code {
         case SQLITE_ROW: return true
         case SQLITE_DONE: return false
-        case let code where code & 0xFF == SQLITE_INTERRUPT:
+        case _ where code & 0xFF == SQLITE_INTERRUPT:
             failureCode = code
             throw .overBudget(file: fileName)
-        case let code:
+        default:
             failureCode = code
             throw .sqlite(code, file: fileName)
         }
+    }
+
+    /// Limits what the connection reads to what this statement may read. Statements with other limits can be open too, so
+    /// this is done for every step.
+    private func limitValues() {
+        sqlite3_limit(work.handle, SQLITE_LIMIT_LENGTH, max(longest, longestBound))
     }
 
     /// Whether the statement has stepped to a row but not finished or been reset.
@@ -231,6 +289,7 @@ final class Statement {
         sqlite3_reset(handle)
         sqlite3_clear_bindings(handle)
         failureCode = SQLITE_OK
+        longestBound = 0
     }
 
     private func check(_ code: Int32) throws(QueryError) {

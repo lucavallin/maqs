@@ -85,7 +85,7 @@ Rules shared by all four:
 - **Text search.** FTS5 with `tokenize='unicode61 remove_diacritics 2'`, as external-content tables over the main table (`content='…', content_rowid='id'`). The index keeps no copy of the text: match in the FTS table, then read the row from the main table by `rowid`.
 - **Spatial search.** R\*Tree tables with columns `(id, min_lon, max_lon, min_lat, max_lat)` in WGS 84 degrees; a point is a box whose minimum equals its maximum.
 - **Units.** Lengths and distances are metres along the Earth's surface, summed haversine distances with a radius of 6,371,008.8 m; elevation is ignored.
-- **Readers** open the files read-only and never write to them.
+- **Readers** open the files read-only and never write to them. `MaqsData` refuses a value over 16 MiB in an outline and in the row of a trail or segment, and one over 4,096 bytes everywhere else. Only lines and outlines are long in a real build; the pipeline doesn't check either limit.
 
 Compatibility rule, the same for every layer: adding a column or a table keeps the `layer_schema_version`, so readers select columns by name and ignore the ones they do not know. Renaming or removing a column or table, or changing what a column means, bumps it.
 

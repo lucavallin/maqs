@@ -20,8 +20,7 @@ enum SegmentRows {
         var encodedGeometry: String
     }
 
-    /// What a junction asks of a `segments` row. Its texts stay in the file: SQLite sorts the rows, and would copy
-    /// those of every road there before the first one is counted.
+    /// What a junction asks of a `segments` row.
     struct Ends {
         static let columns = "s.id, s.osm_way_id, s.length_m, s.start_node, s.end_node"
 
@@ -96,17 +95,22 @@ enum SegmentRows {
             let margin = QueryArea.rtreeMargin
             let box = QueryArea(stored: minLon - margin, minLat - margin, maxLon + margin, maxLat + margin)
             for (index, file) in files.enumerated() {
-                let statement = try file.connection.prepare(
-                    "SELECT s.id FROM segments s JOIN segments_rtree r ON r.id = s.id "
-                    + "WHERE \(QueryArea.rtreeCondition) AND s.osm_way_id = ?5 ORDER BY s.id LIMIT 1")
-                defer { statement.reset() }
-                try box.bind(to: statement)
-                try statement.bind(segment.id, at: 5)
-                guard try statement.step() else { continue }
-                return try stored(statement.int64(at: 0), ofFile: index, in: files)
+                guard let found = try rows(in: box, of: file).first(where: { $0.way == segment.id }) else { continue }
+                return try stored(found.row, ofFile: index, in: files)
             }
         }
         return try lookUp(segment.id, in: files)
+    }
+
+    /// The rows whose box meets `box`, in the order of their ids, each with its way id.
+    static func rows(in box: QueryArea, of file: LayerFile) throws(QueryError) -> [(row: Int64, way: Int64)] {
+        let statement = try file.connection.prepare("SELECT s.id, s.osm_way_id FROM segments s "
+            + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition)")
+        defer { statement.reset() }
+        try box.bind(to: statement)
+        var rows: [(row: Int64, way: Int64)] = []
+        while try statement.step() { rows.append((statement.int64(at: 0), statement.int64(at: 1))) }
+        return rows.sorted { $0.row < $1.row }
     }
 
     /// Row `rowID` of file `index`, with its geometry decoded and its corners read.
@@ -126,7 +130,8 @@ enum SegmentRows {
         // `junction` is NULL in a file without the column.
         let statement = try file.connection.prepare(
             "SELECT id, osm_way_id, name, ref, highway, surface, \(file.hasJunctionColumn ? "junction" : "NULL"), "
-                + "maxspeed, oneway, length_m, score, start_node, end_node, geometry FROM segments WHERE id = ?1")
+                + "maxspeed, oneway, length_m, score, start_node, end_node, geometry FROM segments WHERE id = ?1",
+            longest: Connection.maximumValueBytes)
         defer { statement.reset() }
         try statement.bind(rowID, at: 1)
         guard try statement.step() else {
@@ -174,7 +179,7 @@ enum SegmentRows {
     private static func corners(ofRow rowID: Int64, in file: LayerFile) throws(QueryError) -> [Corner] {
         let statement = try file.connection.prepare(
             "SELECT ordinal, apex_lon, apex_lat, min_radius_m, direction, entry_m, apex_m, exit_m "
-                + "FROM corners WHERE segment_id = ?1 ORDER BY ordinal")
+                + "FROM corners WHERE segment_id = ?1")
         defer { statement.reset() }
         try statement.bind(rowID, at: 1)
         var corners: [Corner] = []
@@ -188,6 +193,6 @@ enum SegmentRows {
                 minRadius: statement.double(at: 3), turn: turn,
                 entry: statement.double(at: 5), apexDistance: statement.double(at: 6), exit: statement.double(at: 7)))
         }
-        return corners
+        return corners.sorted { $0.ordinal < $1.ordinal }
     }
 }

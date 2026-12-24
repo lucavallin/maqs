@@ -5,9 +5,10 @@ import os
 enum Layer: String, Sendable {
     case trails, places, curvature, boundaries
 
-    /// Every table this module reads, in check order, with the columns it selects by name. A virtual table lists no
-    /// columns: it only has to exist. The curvature `junctions` table and `segments.junction` column and the
-    /// `places.name_fr` column are optional (files built before them are valid v1 files) and checked apart.
+    /// Every table this module reads, the layer's main table first, in check order, with the columns it selects by
+    /// name. A virtual table lists no columns: it only has to exist. The curvature `junctions` table and
+    /// `segments.junction` column and the `places.name_fr` column are optional (files built before them are valid v1
+    /// files) and checked apart.
     var requiredTables: [(table: String, columns: [String])] {
         switch self {
         case .trails:
@@ -76,7 +77,8 @@ struct LayerFile {
     let hasFrenchNames: Bool
 
     /// Opens `url` and checks, in order: the file defines no view, the `metadata` table exists, it has exactly one
-    /// row, its `layer` is `layer`, its `schema_version` is 1, and every table and column this module reads exists.
+    /// row, its `layer` is `layer`, its `schema_version` is 1, every table and column this module reads exists, and the
+    /// rows of the layer's main table have their `id` as key: they are read by it one at a time.
     /// Unknown tables and columns are ignored. The layer's rows are not read: a damaged table fails at the first
     /// query that reaches it, and counting them would read every page of the table.
     ///
@@ -118,6 +120,9 @@ struct LayerFile {
         }
         for (table, columns) in layer.requiredTables {
             try require(table, columns: columns, in: connection)
+        }
+        if let table = layer.requiredTables.first?.table, try !connection.hasIDKey(table) {
+            throw .corruptData(file: file, detail: "\(table).id is not the table's integer key")
         }
         var hasJunctions = false
         var hasJunctionColumn = false

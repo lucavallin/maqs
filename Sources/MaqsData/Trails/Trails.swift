@@ -86,9 +86,8 @@ public actor Trails {
             try area.bind(to: statement)
             try statement.bind(difficulty.map { Int64($0.lowerBound) }, at: 5)
             try statement.bind(difficulty.map { Int64($0.upperBound) }, at: 6)
-            try statement.bind(Int64(limit), at: 7)
-            while try statement.step() {
-                let summary = TrailRows.summary(statement, region: file.region)
+            for row in try statement.highestRows(limit) {
+                let summary = try TrailRows.summary(ofRow: row, in: file)
                 if seen.insert(summary.id).inserted { found.append((summary, index)) }
             }
         }

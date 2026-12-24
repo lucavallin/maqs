@@ -101,14 +101,9 @@ struct RoadGraph {
         var found: [(road: Road, spot: Spot)] = []
         var seen: Set<RoadSegment.ID> = []
         for (index, file) in files.enumerated() {
-            let statement = try file.connection.prepare("SELECT s.id, s.osm_way_id FROM segments s "
-                + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition) ORDER BY s.id")
-            defer { statement.reset() }
-            try box.bind(to: statement)
-            while try statement.step() {
-                let id = statement.int64(at: 1)
+            for (rowID, id) in try SegmentRows.rows(in: box, of: file) {
                 guard seen.insert(id).inserted,
-                      let near = try road(id, atRow: statement.int64(at: 0), ofFile: index, near: fix.coordinate,
+                      let near = try road(id, atRow: rowID, ofFile: index, near: fix.coordinate,
                                           within: held.contains(id) ? heldReach : reach) else { continue }
                 filesUsed.insert(index)
                 found += near.spots.map { (near.road, $0) }

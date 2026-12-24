@@ -77,7 +77,7 @@ public actor Areas {
             while try statement.step() {
                 let area = try AreaRows.area(statement, in: file)
                 guard try isFirst(index, toHold: area.id) else { continue }
-                let polygons = try AreaRows.polygons(statement.text(at: 10) ?? "", of: area.id, in: file)
+                let polygons = try AreaRows.polygons(ofRow: statement.int64(at: 10), of: area.id, in: file)
                 if PolygonContains.contains(position, in: polygons) { found.append(area) }
             }
         }
@@ -186,7 +186,8 @@ public actor Areas {
     public func outline(of id: Area.ID, simplified: Bool = true) throws(QueryError) -> AreaOutline? {
         for file in files {
             file.connection.budget.restart()
-            let statement = try file.connection.prepare(AreaRows.outlineSQL(simplified: simplified))
+            let statement = try file.connection.prepare(
+                AreaRows.outlineSQL(simplified: simplified), longest: Connection.maximumValueBytes)
             defer { statement.reset() }
             try statement.bind(id, at: 1)
             guard try statement.step() else { continue }

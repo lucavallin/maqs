@@ -17,9 +17,9 @@ enum AreaRows {
         SELECT \(columns) FROM areas a JOIN areas_rtree r ON r.id = a.id \
         WHERE \(QueryArea.rtreeCondition) AND a.level = ?5
         """
-    /// Parameters 1...4 are the box (``QueryArea/rtreeCondition``); column 10 is the full outline.
+    /// Parameters 1...4 are the box (``QueryArea/rtreeCondition``); column 10 is the row id.
     static let boxSQL = """
-        SELECT \(columns), a.outline FROM areas a JOIN areas_rtree r ON r.id = a.id WHERE \(QueryArea.rtreeCondition)
+        SELECT \(columns), a.id FROM areas a JOIN areas_rtree r ON r.id = a.id WHERE \(QueryArea.rtreeCondition)
         """
     /// Parameter 1 is the `MATCH` expression.
     static let searchSQL = """
@@ -29,14 +29,23 @@ enum AreaRows {
     static let roadLengthsSQL = "SELECT highway, length_m FROM area_roads WHERE area_relation_id = ?1"
     /// Parameter 1 is the relation id.
     static let parentSQL = "SELECT level, parent_relation_id FROM areas WHERE osm_relation_id = ?1"
-    /// Parameter 1 is the way id. Pieces of one way don't overlap.
-    static let piecesSQL = """
-        SELECT from_m, to_m, area_relation_id, highway FROM road_pieces WHERE osm_way_id = ?1 ORDER BY from_m
-        """
+    /// Parameter 1 is the way id. Pieces of one way don't overlap, and come in any order.
+    static let piecesSQL = "SELECT from_m, to_m, area_relation_id, highway FROM road_pieces WHERE osm_way_id = ?1"
 
     /// Parameter 1 is the relation id; column 0 is the outline.
     static func outlineSQL(simplified: Bool) -> String {
         "SELECT \(simplified ? "outline_simple" : "outline") FROM areas WHERE osm_relation_id = ?1"
+    }
+
+    /// The polygons of the full outline of area `id`, which is row `rowID` of `file`.
+    static func polygons(
+        ofRow rowID: Int64, of id: Area.ID, in file: LayerFile
+    ) throws(QueryError) -> [[[CLLocationCoordinate2D]]] {
+        let statement = try file.connection.prepare(
+            "SELECT outline FROM areas WHERE id = ?1", longest: Connection.maximumValueBytes)
+        defer { statement.reset() }
+        try statement.bind(rowID, at: 1)
+        return try polygons(try statement.step() ? statement.text(at: 0) ?? "" : "", of: id, in: file)
     }
 
     /// Whether `file` holds area `id`.
