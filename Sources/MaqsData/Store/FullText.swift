@@ -12,16 +12,28 @@ enum FullText {
     /// syntax. A word with `ss` or `ß` is an OR of both spellings (``spellings(of:)``).
     ///
     /// The AND is written out because FTS5 joins only strings by juxtaposition: beside a parenthesis it is a syntax
-    /// error. A written AND with a string that has no token, such as a dash, matches nothing, so words without a letter
-    /// or digit are left out unless there are no others.
+    /// error. A written AND with a string that has no token, such as a dash, matches nothing, so words without one are
+    /// left out unless there are no others.
     static func matchExpression(_ words: [String]) -> String {
         let numbered = Array(words.enumerated())
-        let searchable = numbered.filter { $0.element.contains { $0.isLetter || $0.isNumber } }
+        let searchable = numbered.filter { hasToken($0.element) }
         return (searchable.isEmpty ? numbered : searchable).map { index, word in
             let star = index == words.count - 1 ? "*" : ""
             let terms = spellings(of: word).map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" + star }
             return terms.count == 1 ? terms[0] : "(" + terms.joined(separator: " OR ") + ")"
         }.joined(separator: " AND ")
+    }
+
+    /// Whether the index's `unicode61` tokenizer finds a token in `word`: a letter, a number or a private-use character,
+    /// by Unicode's general category. `Character.isLetter` would also take symbols such as 🅿, which are none.
+    private static func hasToken(_ word: String) -> Bool {
+        word.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber, .privateUse: true
+            default: false
+            }
+        }
     }
 
     /// The word as typed and, when it holds `ß` or `ss`, with every one swapped for the other. The tokenizer folds case

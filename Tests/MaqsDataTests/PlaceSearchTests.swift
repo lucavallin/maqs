@@ -101,15 +101,16 @@ import Testing
         #expect(FullText.matchExpression(["col"]) == #""col"*"#)
     }
 
-    @Test("a word with ss or ß is found beside other words", arguments: [
+    @Test("a word is found beside one with ss or ß and beside a symbol", arguments: [
         ("passo rolle", 1), ("rolle passo", 1), ("PASSO — rol", 1), ("passo -", 1), ("paßo rolle", 1),
-        ("monte grossglockner", 2), ("großglockner monte", 2),
+        ("monte grossglockner", 2), ("großglockner monte", 2), ("parking 🅿️", 3), ("🅰 park", 3), ("Ⓐ parking", 3),
     ])
     func sharpSAmongOtherWords(text: String, id: Int64) async throws {
         let directory = try TemporaryDirectory()
         let places = try reader([
             PlaceRow(id: 1, name: "Passo Rolle", coordinate: Self.point),
             PlaceRow(id: 2, name: "Monte Großglockner", coordinate: Self.point),
+            PlaceRow(id: 3, name: "Parking Nord", coordinate: Self.point),
         ], in: directory)
         #expect(try await places.search(text).map(\.featureID) == [id])
     }
