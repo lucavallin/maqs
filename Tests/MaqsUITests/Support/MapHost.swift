@@ -12,8 +12,9 @@ import UIKit
     let map: MaqsMap
     let coordinator: MaqsMapView.Coordinator
     private let window: UIWindow
-    /// Sets the hosting controller's root view to a `MaqsMapView` of the given map, keeping the root view's type.
-    private let setRootMap: @MainActor (MaqsMap) -> Void
+    /// Sets the hosting controller's root view to a `MaqsMapView` of the given map, or to nothing, keeping the root
+    /// view's type.
+    private let setRootMap: @MainActor (MaqsMap?) -> Void
 
     var mapView: MLNMapView { coordinator.mapView }
 
@@ -39,8 +40,8 @@ import UIKit
         // Whatever appearance the simulator has: the view picks its style from the colour scheme.
         window.overrideUserInterfaceStyle = .light
         let controller = UIHostingController(
-            rootView: MaqsMapView(map: map).environment(\.layoutDirection, layoutDirection))
-        setRootMap = { controller.rootView = MaqsMapView(map: $0).environment(\.layoutDirection, layoutDirection) }
+            rootView: HostedMap(map: map).environment(\.layoutDirection, layoutDirection))
+        setRootMap = { controller.rootView = HostedMap(map: $0).environment(\.layoutDirection, layoutDirection) }
         window.rootViewController = controller
         window.makeKeyAndVisible()
         controller.view.layoutIfNeeded()
@@ -56,6 +57,12 @@ import UIKit
     /// it out at once. ``map``, ``coordinator`` and ``mapView`` stay those of the first map.
     func replaceMap(with other: MaqsMap) {
         setRootMap(other)
+        window.rootViewController?.view.layoutIfNeeded()
+    }
+
+    /// Takes the shown `MaqsMapView` off the screen, as SwiftUI does with a view its parent no longer has.
+    func removeMap() {
+        setRootMap(nil)
         window.rootViewController?.view.layoutIfNeeded()
     }
 
@@ -84,6 +91,15 @@ import UIKit
     func waitUntilDrawn() async throws {
         let coordinator = coordinator
         try await waitUntil { coordinator.styleLoads > 0 && coordinator.idlesSinceStyleLoad > 0 }
+    }
+}
+
+/// What the host's window shows: a map, or nothing once the map has left the screen.
+private struct HostedMap: View {
+    let map: MaqsMap?
+
+    var body: some View {
+        if let map { MaqsMapView(map: map) }
     }
 }
 #endif

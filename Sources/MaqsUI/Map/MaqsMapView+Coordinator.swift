@@ -64,7 +64,12 @@ extension MaqsMapView {
         /// Where the camera call being made now goes; ``cameraStep`` once its move starts.
         @ObservationIgnored var nextStep: CameraTarget?
         /// The mode MapLibre has flown to the location in. It flies once in a mode, and glides to the fixes after that.
-        @ObservationIgnored var flownMode = MLNUserTrackingMode.none
+        @ObservationIgnored var flownMode = MLNUserTrackingMode.none {
+            didSet { map?.hasFlownToLocation = flownMode != .none }
+        }
+        /// Whether the view has been laid out with a size. Until then MapLibre counts 64 points a side, so the camera
+        /// is neither set nor reported, and no location is handed over; ``didLayOut()`` does all three.
+        @ObservationIgnored private var isLaidOut = false
         /// SwiftUI's layout direction, which says which side the leading and trailing insets are on.
         @ObservationIgnored private var layoutDirection = LayoutDirection.leftToRight
 
@@ -90,6 +95,7 @@ extension MaqsMapView {
             longPressRecognizer.minimumPressDuration = 0.5
             longPressRecognizer.addTarget(self, action: #selector(handleLongPress(_:)))
             mapView.addGestureRecognizer(longPressRecognizer)
+            mapView.onLayout = { [weak self] in self?.didLayOut() }
             mapView.markerElements = { [weak self] in self?.markerAccessibilityElements() ?? [] }
             mapView.showsCompassView = false
             mapView.showsLogoView = false
@@ -134,6 +140,46 @@ extension MaqsMapView {
         }
 
         // MARK: Camera and location
+
+        /// At the first layout with a size the view takes up where the map's last one stopped, because SwiftUI makes a
+        /// new view whenever a map comes back on screen. A camera the app asked for meanwhile goes on top, so that a
+        /// `show` without a zoom keeps the old one. All of it comes before the first report of the camera, which would
+        /// otherwise be of the whole world, where every view of MapLibre's starts.
+        ///
+        /// A camera asked for while a laid-out view had lost its size is applied when it gets one again.
+        private func didLayOut() {
+            guard let map, !mapView.bounds.isEmpty else { return }
+            let isFirst = !isLaidOut
+            isLaidOut = true
+            if isFirst, let last = map.lastCamera {
+                let altitude = MLNAltitudeForZoomLevel(last.zoom, last.pitch, last.center.latitude, mapView.frame.size)
+                // `setCamera` keeps following; `setCenter` would stop it.
+                mapView.setCamera(MLNMapCamera(lookingAtCenter: last.center, altitude: altitude, pitch: last.pitch,
+                                               heading: last.heading), animated: false)
+            }
+            switch map.takePendingCamera() {
+            case .bounds(let bounds)?:
+                show(bounds, animated: false)
+            case .center(let coordinate, let zoom)?:
+                mapView.setCenter(coordinate, zoomLevel: zoom ?? mapView.zoomLevel, animated: false)
+            case nil:
+                break
+            }
+            guard isFirst else { return }
+            reportCamera()
+            if let location = map.providedLocation { provide(location) }
+        }
+
+        /// Tells the map where it looks now. A view without a size looks nowhere, and would overwrite the last camera.
+        private func reportCamera() {
+            guard canFitBounds else { return }
+            let bounds = mapView.visibleCoordinateBounds
+            map?.cameraDidSettle(MapCamera(
+                center: mapView.centerCoordinate, zoom: mapView.zoomLevel, heading: mapView.direction,
+                pitch: mapView.camera.pitch,
+                visibleBounds: BoundingBox(minLon: bounds.sw.longitude, minLat: bounds.sw.latitude,
+                                           maxLon: bounds.ne.longitude, maxLat: bounds.ne.latitude)))
+        }
 
         func setLayoutDirection(_ direction: LayoutDirection) {
             guard direction != layoutDirection else { return }
@@ -180,8 +226,12 @@ extension MaqsMapView {
         }
 
         /// MapLibre reports the mode back through the delegate, which updates the map's ``MaqsMap/followMode``.
+        ///
+        /// A new view of a map whose last one had flown to the location does not fly again, which `animated: false`
+        /// means here: a flight would zoom a map below 10.5 in to 14.
         func follow(_ mode: FollowMode) {
-            mapView.setUserTrackingMode(MLNUserTrackingMode(mode), animated: true, completionHandler: nil)
+            let goesOn = !isLaidOut && map?.hasFlownToLocation == true
+            mapView.setUserTrackingMode(MLNUserTrackingMode(mode), animated: !goesOn, completionHandler: nil)
         }
 
         /// Whether the app's camera calls glide: not while the user has Reduce Motion on, which MapLibre does not look at.
@@ -217,7 +267,7 @@ extension MaqsMapView {
         /// Whether the view has a size to fit a box to. MapLibre fits one to the size at the call, and below 64 points it
         /// counts 64, so a box fitted before the first layout comes out far too small.
         var canFitBounds: Bool {
-            !mapView.bounds.isEmpty
+            isLaidOut && !mapView.bounds.isEmpty
         }
 
         /// MapLibre adds the content inset to the edge padding, so the box fits inside the app's insets.
@@ -227,7 +277,9 @@ extension MaqsMapView {
             mapView.setVisibleCoordinateBounds(box, edgePadding: .zero, animated: animated && glides, completionHandler: nil)
         }
 
+        /// Before the first layout it is left to ``didLayOut()``: a view without a size cannot fly to it.
         func provide(_ location: CLLocation) {
+            guard isLaidOut else { return }
             providedLocationManager.provide(location)
         }
 
@@ -373,31 +425,17 @@ extension MaqsMapView {
             cameraStep = animated ? endOfStartingMove(reason) : nil
         }
 
-        /// The first layout with a size changes the region too: a box or a centre the map was asked to show before is
-        /// applied then, at once.
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             cameraStep = nil
             self.mapView.invalidateMarkerElements()
-            if canFitBounds, let pending = map?.takePendingCamera() {
-                switch pending {
-                case .bounds(let bounds):
-                    show(bounds, animated: false)
-                case .center(let coordinate, let zoom):
-                    mapView.setCenter(coordinate, zoomLevel: zoom ?? mapView.zoomLevel, animated: false)
-                }
-            }
-            let bounds = mapView.visibleCoordinateBounds
-            map?.cameraDidSettle(MapCamera(
-                center: mapView.centerCoordinate, zoom: mapView.zoomLevel, heading: mapView.direction,
-                pitch: mapView.camera.pitch,
-                visibleBounds: BoundingBox(minLon: bounds.sw.longitude, minLat: bounds.sw.latitude,
-                                           maxLon: bounds.ne.longitude, maxLat: bounds.ne.latitude)))
+            reportCamera()
         }
 
         /// Every change of MapLibre's tracking comes here: the map's own, a pan (none), a rotation or north-up
-        /// (heading and course become follow), a hidden or denied location (none).
+        /// (heading and course become follow), a hidden or denied location (none). Without an animation MapLibre leaves
+        /// the flight out.
         func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
-            if startsWithAFlight(mode) { flownMode = .none } else { flownMode = mode }
+            if animated, startsWithAFlight(mode) { flownMode = .none } else { flownMode = mode }
             map?.followModeDidChange(FollowMode(mode))
         }
 

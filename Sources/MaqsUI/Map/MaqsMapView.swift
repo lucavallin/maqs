@@ -7,6 +7,9 @@ import UIKit
 /// one in dark mode. It draws no controls, no compass, logo or scale; the app places its own chrome, and
 /// ``MaqsMap`` reports what it needs. Handed another map in the same place, the view replaces its map view, so
 /// everything from then on goes to the new map.
+///
+/// Show one ``MaqsMap`` in one view at a time: with two, only the last one gets the app's changes and calls. For a
+/// second view of the same place make a second map, or a still picture with ``MapSnapshotter``.
 public struct MaqsMapView: View {
     private let map: MaqsMap
     @Environment(\.colorScheme) private var colorScheme

@@ -38,6 +38,14 @@ final class OrnamentlessMapView: MLNMapView {
         set { super.isUserInteractionEnabled = newValue && takesTouches }
     }
 
+    /// Called after every layout, once MapLibre has the view's new size.
+    var onLayout: () -> Void = {}
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout()
+    }
+
     /// Makes the accessibility elements of the markers drawn now.
     var markerElements: () -> [Any] = { [] }
     private var cachedMarkerElements: [Any]?

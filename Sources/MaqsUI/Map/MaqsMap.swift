@@ -45,6 +45,11 @@ struct MapStyles: Sendable, Equatable {
 /// The camera actions, such as ``show(_:zoom:)`` and ``resetNorth()``, animate the view that shows the map and do
 /// nothing before one does, with two exceptions: the mode of ``follow(_:)``, and the latest ``show(_:)`` or
 /// ``show(_:zoom:)`` made before a view with a size shows the map, which is applied at that view's first layout.
+///
+/// Keep the map for as long as its screen lives. SwiftUI makes a new view each time the map comes back on screen, in a
+/// list row that scrolls away and back for example, and that view starts where the last one looked: the same centre,
+/// zoom, heading and pitch, still following if the map followed. Show one map in one view at a time. With two, only the
+/// last one gets the app's changes and calls.
 @MainActor @Observable public final class MaqsMap {
     /// The style, accent, hillshade, label language and points of interest. A change rebuilds the style off the main
     /// actor, so the drawn style and ``lastError`` follow a moment later; a later change supersedes a rebuild still
@@ -161,6 +166,7 @@ struct MapStyles: Sendable, Equatable {
         // the view in the same turn and need its location manager in place.
         didSet {
             guard userLocation != oldValue else { return }
+            if oldValue == .provided { providedLocation = nil }
             coordinator?.showUserLocation()
             if userLocation == .hidden && followMode != .none { followMode = .none }
         }
@@ -171,7 +177,8 @@ struct MapStyles: Sendable, Equatable {
     /// the map turns north or the user rotates it.
     public private(set) var followMode: FollowMode = .none
 
-    /// Where the map looks, updated when the camera settles, not while it moves.
+    /// Where the map looks, updated when the camera settles, not while it moves. While no view shows the map this stays
+    /// as it was, and the next view starts there.
     public private(set) var camera = MapCamera(
         center: CLLocationCoordinate2D(latitude: 0, longitude: 0), zoom: 0, heading: 0, pitch: 0,
         visibleBounds: BoundingBox(minLon: -180, minLat: -85.051_128_78, maxLon: 180, maxLat: 85.051_128_78))
@@ -244,6 +251,12 @@ struct MapStyles: Sendable, Equatable {
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// A camera request made before a view could apply it: none showed the map yet, or it had no size.
     @ObservationIgnored private var pendingCamera: CameraRequest?
+    /// Whether a view has reported ``camera``, which is a stand-in before that.
+    @ObservationIgnored private var cameraHasSettled = false
+    /// The last location the app provided, for a view that comes later. It is the user's position: never logged.
+    @ObservationIgnored private(set) var providedLocation: CLLocation?
+    /// Whether MapLibre has flown to the location the map follows, which it does once. The view's coordinator says so.
+    @ObservationIgnored var hasFlownToLocation = false
 
     /// What ``show(_:)`` or ``show(_:zoom:)`` asked for before a view could apply it; the latest one wins.
     enum CameraRequest {
@@ -342,6 +355,7 @@ struct MapStyles: Sendable, Equatable {
             coordinator.follow(mode)
         } else if mode != followMode {
             followMode = mode
+            hasFlownToLocation = false
         }
     }
 
@@ -405,9 +419,18 @@ struct MapStyles: Sendable, Equatable {
 
     /// Moves the user's location to `location` while ``userLocation`` is ``UserLocationMode/provided``, and is
     /// ignored otherwise. Pass each fix the app records, so the map shows the same location as the app's data. A
-    /// location off the earth is dropped (MapLibre checks it).
+    /// location off the earth is dropped.
+    ///
+    /// The map keeps the last one, in memory only, and a view that shows the map later starts with it, however long ago
+    /// it was: call this again, or hide the location, when it is too old to show. The location is passed on as it is,
+    /// with the app's own `timestamp`. Setting ``userLocation`` to another mode forgets it.
     public func provide(_ location: CLLocation) {
         guard userLocation == .provided else { return }
+        guard location.coordinate.isOnEarth else {
+            logger.debug("map location ignored: it is not valid")
+            return
+        }
+        providedLocation = location
         coordinator?.provide(location)
     }
 
@@ -433,8 +456,14 @@ struct MapStyles: Sendable, Equatable {
     }
 
     func cameraDidSettle(_ camera: MapCamera) {
+        cameraHasSettled = true
         if camera != self.camera { self.camera = camera }
         updateOffer(catalog: maqs.state.catalog, packs: maqs.state.packs)
+    }
+
+    /// Where the map's last view looked, for a new one to start from; `nil` until one has reported it.
+    var lastCamera: MapCamera? {
+        cameraHasSettled ? camera : nil
     }
 
     /// The camera request kept for a view that can apply it, once.
