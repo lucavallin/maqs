@@ -722,6 +722,22 @@ import MaqsTestSupport
         #expect(!server.requests.isEmpty)
         #expect(server.requests.allSatisfy { $0.value(forHTTPHeaderField: "User-Agent") == "Test/1 Maqs/\(MaqsVersion.string)" })
     }
+
+    #if os(iOS)
+    // MARK: Background downloads
+
+    /// The handler is typed as UIKit types it, so this compiles only while an app delegate can pass its own on.
+    @Test("the handler of another background session is left to the app")
+    func anotherSessionsHandler() throws {
+        let maqs = try maqs()
+        var calls = 0
+        let handler: () -> Void = { calls += 1 }
+        maqs.handleEventsForBackgroundURLSession(identifier: "another", completionHandler: handler)
+        #expect(calls == 0)
+        handler()
+        #expect(calls == 1)
+    }
+    #endif
 }
 
 /// Cancels the install of `pack`, calls `install` again and runs `then`, all in one turn of the actor: the cancelled

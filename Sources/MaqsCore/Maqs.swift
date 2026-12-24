@@ -354,10 +354,14 @@ public actor Maqs {
     /// Forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` here. When `identifier` is
     /// ``MaqsConfiguration/backgroundSessionIdentifier``, the handler runs on the main thread once the session has
     /// delivered every event; for any other identifier this does nothing and the app keeps the handler.
-    public nonisolated func handleEventsForBackgroundURLSession(identifier: String,
-                                                                completionHandler: @escaping @Sendable () -> Void) {
+    ///
+    /// The handler is taken as UIKit gives it to the app delegate, not `Sendable`, so an app passes it on as it is.
+    @MainActor public func handleEventsForBackgroundURLSession(identifier: String,
+                                                               completionHandler: @escaping () -> Void) {
         guard identifier == configuration.backgroundSessionIdentifier else { return }
-        downloadSession.setBackgroundCompletionHandler(completionHandler)
+        // The closure is of the main actor, so it can hold the handler, which never leaves that actor, and still go to
+        // the session's own thread and back (SE-0434).
+        downloadSession.setBackgroundCompletionHandler { completionHandler() }
     }
     #endif
 

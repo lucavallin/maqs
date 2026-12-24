@@ -342,6 +342,25 @@ import MaqsTestSupport
         #expect(seen == ["first on main"])
     }
 
+    /// UIKit's handler is not `Sendable`: it may hold anything of the main actor's, as this one does.
+    @Test("a background handler that is not Sendable goes over the session's thread and runs once") @MainActor
+    func backgroundHandlerNotSendable() async {
+        final class Calls { var count = 0 }
+        let session = session()
+        let calls = Calls()
+        let handler: () -> Void = { calls.count += 1 }
+        session.setBackgroundCompletionHandler { handler() }
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                session.urlSessionDidFinishEvents(forBackgroundURLSession: URLSession.shared)
+                done.resume()
+            }
+        }
+        // Behind the handler on the main queue.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(calls.count == 1)
+    }
+
     // MARK: Rules
 
     @Test("a fresh task succeeds only on 200; a task resumed from resume data also on 206", arguments: [

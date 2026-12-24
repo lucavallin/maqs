@@ -71,7 +71,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     }
 
     private struct BackgroundEvents {
-        var handler: (@Sendable () -> Void)?
+        var handler: (@MainActor () -> Void)?
         /// The session delivered all its events before the app handed over its handler.
         var finishedWithoutHandler = false
     }
@@ -180,7 +180,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
 
     /// iOS: the app delegate's completion handler, run once on the main thread after the session has delivered all
     /// its events; at once when they were delivered before this call.
-    func setBackgroundCompletionHandler(_ handler: @escaping @Sendable () -> Void) {
+    func setBackgroundCompletionHandler(_ handler: @escaping @MainActor () -> Void) {
         let runNow = backgroundEvents.withLock { events in
             guard events.finishedWithoutHandler else {
                 events.handler = handler
@@ -270,7 +270,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         // Taken, not read: the system's handler must run exactly once.
-        let handler = backgroundEvents.withLock { events -> (@Sendable () -> Void)? in
+        let handler = backgroundEvents.withLock { events -> (@MainActor () -> Void)? in
             guard let handler = events.handler.take() else {
                 events.finishedWithoutHandler = true
                 return nil
