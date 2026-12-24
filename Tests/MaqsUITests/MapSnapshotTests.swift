@@ -356,6 +356,22 @@ extension SharedGatewaySuite {
             #expect(try Pixels(again.image).colors.count > Self.drawnColors)
         }
 
+        /// A base pack's tile takes the place of the provider's in MapLibre's cache, but not its tag: the provider would
+        /// confirm it.
+        @Test func aBasePacksTileInAPictureGivesWayOnceOnlineIsBack() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            try await maqs.registerBundledBasePack(id: "triveneto", basemap: try Fixtures.url("test/test-basemap.v1.pmtiles"))
+            let session = AnyTileServer.configuration { request, _, _, _ in
+                (request.value(forHTTPHeaderField: "If-None-Match") == "\"provider\"" ? 304 : 200, ["ETag": "\"provider\""], Data())
+            }
+            let snapshotter = try await snapshotter(maqs, seams(.online, session))
+            #expect(try Pixels(try await snapshotter.snapshot(request()).image).colors.count < Self.drawnColors)
+            GatewayState.shared.setOffline(true)
+            #expect(try Pixels(try await snapshotter.snapshot(request()).image).colors.count > Self.drawnColors)
+            GatewayState.shared.setOffline(false)
+            #expect(try Pixels(try await snapshotter.snapshot(request()).image).colors.count < Self.drawnColors)
+        }
+
         // MARK: The call
 
         @Test func aRequestThatCannotBeDrawnIsRefusedAtOnce() async throws {

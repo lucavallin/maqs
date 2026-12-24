@@ -28,6 +28,8 @@ struct GatewayConfiguration: Sendable {
 struct GatewayCounters: Sendable, Equatable {
     /// Tiles served from an installed region's archive, those of the ring round it included.
     var local = 0
+    /// Those of `local` and `base` answered 304: the copy MapLibre has is the archive's tile.
+    var unchanged = 0
     /// 204s: an installed region or a base pack covers the tile and has nothing for it.
     var empty = 0
     /// Responses from the network, passed back to MapLibre.
@@ -100,7 +102,8 @@ enum TileSend: Sendable {
 /// network I/O happen outside it.
 ///
 /// The decisions are made here, the URL loading system's plumbing is in `TileGateway`:
-/// - Inside an installed region, the region's archive answers: 200 with the tile's inflated bytes, or 204.
+/// - Inside an installed region, the region's archive answers: 200 with the tile's inflated bytes, 304 when MapLibre
+///   has them already, or 204.
 /// - Outside every region, the network answers through the gateway's own session, unless the device is offline, a pause
 ///   runs or online tiles are off.
 /// - When the network cannot answer (one of those three, a 429, a connection failure or a timeout), an installed region
@@ -283,14 +286,14 @@ final class GatewayState: Sendable {
         }
         switch decision {
         case .local(let archive):
-            return .answer(read(tile, from: archive, for: url))
+            return .answer(read(tile, from: archive, for: request))
         case .empty:
             count(\.empty)
-            return .answer(Self.hole(for: url))
+            return .answer(Self.hole(for: request))
         case .fallback:
-            return .answer(fallback(tile, for: url))
+            return .answer(fallback(tile, for: request))
         case .stale:
-            return .answer(fallback(tile, for: url, stale: true))
+            return .answer(fallback(tile, for: request, stale: true))
         case .online:
             return .online(OnlineTile(tile: tile, url: url, request: request))
         }
@@ -328,22 +331,25 @@ final class GatewayState: Sendable {
         }
         switch outcome {
         case .sent(let task): return .sent(task)
-        case .unreachable: return .answer(fallback(online.tile, for: online.url))
-        case .stale: return .answer(fallback(online.tile, for: online.url, stale: true))
+        case .unreachable: return .answer(fallback(online.tile, for: online.request))
+        case .stale: return .answer(fallback(online.tile, for: online.request, stale: true))
         }
     }
 
     /// The answer for a tile ``start(_:)`` routed online that is not to wait for the network: what is on the phone.
     func answerWithoutNetwork(_ online: OnlineTile) -> TileAnswer {
-        fallback(online.tile, for: online.url)
+        fallback(online.tile, for: online.request)
     }
 
     /// What goes out for `online` under `templates`: MapLibre's request as it came when its URL is a tile of those
-    /// templates; for a tile of a retired template, the same request on the current template's URL, without the
-    /// validators MapLibre kept for the old URL. Nil when the current templates have no template for the tile's layer.
+    /// templates; for a tile of a retired template, the same request on the current template's URL. The validators of a
+    /// copy that is not that URL's stay behind: those kept for the old URL, and those of a copy the gateway made itself.
+    /// Of the latter the date goes too, which MapLibre takes over from the provider's copy that one replaced. Nil when the
+    /// current templates have no template for the tile's layer.
     private static func outbound(_ online: OnlineTile, through templates: TileTemplates) -> URLRequest? {
-        if templates.request(for: online.url) == online.tile { return online.request }
-        guard let url = templates.url(for: online.tile) else { return nil }
+        let isCurrent = templates.request(for: online.url) == online.tile
+        if isCurrent, !TileTag.isOurs(online.request) { return online.request }
+        guard let url = isCurrent ? online.url : templates.url(for: online.tile) else { return nil }
         var request = online.request
         request.url = url
         request.setValue(nil, forHTTPHeaderField: "If-None-Match")
@@ -371,7 +377,7 @@ final class GatewayState: Sendable {
         if let error {
             let code = (error as? URLError)?.code
             if code == .cancelled { return .failure(error) }
-            if let code, Self.connectionFailures.contains(code) { return fallback(online.tile, for: online.url) }
+            if let code, Self.connectionFailures.contains(code) { return fallback(online.tile, for: online.request) }
             if code == .dataLengthExceedsMaximum {
                 logger.error("map tile \(Self.describe(online.tile), privacy: .private): body over \(GatewayConfiguration.maxTileBytes, privacy: .public) bytes, dropped")
             }
@@ -384,11 +390,11 @@ final class GatewayState: Sendable {
         }
         if http.statusCode == 429 {
             rateLimited(online.tile)
-            return fallback(online.tile, for: online.url)
+            return fallback(online.tile, for: online.request)
         }
         if (200..<300).contains(http.statusCode) || http.statusCode == 304 { succeeded() }
         count(\.online)
-        return .response(Self.decoded(http, for: online.url), data ?? Data())
+        return .response(Self.decoded(http, for: online), data ?? Data())
     }
 
     // MARK: Routing
@@ -398,7 +404,7 @@ final class GatewayState: Sendable {
     /// no base pack it is a connection error.
     /// `stale`: the tile is a retired template's whose layer no current template serves, so finding nothing is a
     /// stale-template failure rather than a network one.
-    private func fallback(_ tile: TileRequest, for url: URL, stale: Bool = false) -> TileAnswer {
+    private func fallback(_ tile: TileRequest, for request: URLRequest, stale: Bool = false) -> TileAnswer {
         var covered = false
         var unreadable = false
         for archive in state.withLock({ TileRouter.fallback(tile, in: $0.table) }) {
@@ -410,7 +416,7 @@ final class GatewayState: Sendable {
             switch stored(tile, in: archive.url) {
             case .tile(let data):
                 count(counter)
-                return Self.localAnswer(data, for: url)
+                return answer(data, for: request)
             case .absent: continue
             case .unreadable: unreadable = true
             }
@@ -420,7 +426,7 @@ final class GatewayState: Sendable {
             return .failure(URLError(.notConnectedToInternet))
         }
         count(unreadable ? \.failed : \.empty)
-        return Self.hole(for: url)
+        return Self.hole(for: request)
     }
 
     // MARK: Archives
@@ -434,17 +440,17 @@ final class GatewayState: Sendable {
 
     /// The tile from the archive of the region that covers it: 200 with its bytes, or 204 when the archive lacks it or
     /// cannot be read.
-    private func read(_ tile: TileRequest, from archive: URL, for url: URL) -> TileAnswer {
+    private func read(_ tile: TileRequest, from archive: URL, for request: URLRequest) -> TileAnswer {
         switch stored(tile, in: archive) {
         case .tile(let data):
             count(\.local)
-            return Self.localAnswer(data, for: url)
+            return answer(data, for: request)
         case .absent:
             count(\.empty)
-            return Self.localAnswer(nil, for: url)
+            return Self.localAnswer(204, tag: TileTag.unconfirmed, for: request)
         case .unreadable:
             count(\.failed)
-            return Self.hole(for: url)
+            return Self.hole(for: request)
         }
     }
 
@@ -520,35 +526,54 @@ final class GatewayState: Sendable {
         state.withLock { $0.counters[keyPath: counter] += 1 }
     }
 
-    /// A local answer: 200 with the tile's bytes, or 204 with none.
+    /// A tile from an archive: 200 with its bytes, or 304 with none when `request` names their tag. Only that tag alone,
+    /// as the gateway gave it and MapLibre sends it back, gets a 304; the tile is the right answer to anything else.
+    private func answer(_ data: Data, for request: URLRequest) -> TileAnswer {
+        let tag = TileTag.tag(of: data)
+        guard request.value(forHTTPHeaderField: "If-None-Match") == tag else {
+            return Self.localAnswer(200, data, tag: tag, for: request)
+        }
+        count(\.unchanged)
+        return Self.localAnswer(304, tag: tag, for: request)
+    }
+
+    /// An answer the gateway makes itself, with its ``TileTag``.
     ///
     /// The bytes are inflated and carry no `Content-Encoding`: MapLibre parses what it is given and would fail on gzip.
     /// There is no `Cache-Control` and no `Expires`: MapLibre turns an expiry already past into one in the future (it
     /// takes it for clock skew). With none, it asks on every load and never on a timer, and still draws its copy offline.
-    private static func localAnswer(_ data: Data?, for url: URL) -> TileAnswer {
-        guard let response = HTTPURLResponse(url: url, statusCode: data == nil ? 204 : 200, httpVersion: "HTTP/1.1",
-                                             headerFields: [:])
+    private static func localAnswer(_ status: Int, _ body: Data = Data(), tag: String,
+                                    for request: URLRequest) -> TileAnswer {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                             headerFields: ["ETag": tag])
         else { return .failure(URLError(.badURL)) }
-        return .response(response, data ?? Data())
+        return .response(response, body)
     }
 
-    private static func hole(for url: URL) -> TileAnswer {
-        if case .response(let response, _) = localAnswer(nil, for: url) { return .hole(response) }
+    private static func hole(for request: URLRequest) -> TileAnswer {
+        if case .response(let response, _) = localAnswer(204, tag: TileTag.unconfirmed, for: request) {
+            return .hole(response)
+        }
         return .failure(URLError(.badURL))
     }
 
     /// The network's response for MapLibre's URL. URLSession has already decoded the body but keeps
     /// `Content-Encoding` and the encoded `Content-Length`, which would describe bytes MapLibre never sees, so those
-    /// two go; the status and every other header, the caching ones included, stay as the provider sent them.
-    private static func decoded(_ response: HTTPURLResponse, for url: URL) -> HTTPURLResponse {
+    /// two go; the status and every other header, the caching ones included, stay as the provider sent them. An answer
+    /// without a tag gets one when MapLibre's copy is the gateway's, whose tag it would inherit (``TileTag``).
+    private static func decoded(_ response: HTTPURLResponse, for online: OnlineTile) -> HTTPURLResponse {
         var headers: [String: String] = [:]
         for case let (name as String, value as String) in response.allHeaderFields {
             let lowercased = name.lowercased()
             guard lowercased != "content-encoding", lowercased != "content-length" else { continue }
             headers[name] = value
         }
+        if TileTag.isOurs(online.request), response.value(forHTTPHeaderField: "ETag") == nil {
+            headers["ETag"] = TileTag.unconfirmed
+        }
         return HTTPURLResponse(
-            url: url, statusCode: response.statusCode, httpVersion: "HTTP/1.1", headerFields: headers) ?? response
+            url: online.url, statusCode: response.statusCode, httpVersion: "HTTP/1.1", headerFields: headers) ?? response
     }
 
     /// The gateway's own session: a copy of the configuration given, with no cache (MapLibre's ambient cache is the

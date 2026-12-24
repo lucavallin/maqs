@@ -21,10 +21,11 @@ import UIKit
     /// prepares MapLibre's network, which must happen before the first view.
     ///
     /// The cache is shared by every test and kept across runs, and what it holds changes what MapLibre asks for and
-    /// draws, so each map starts from an empty one.
+    /// draws, so each map starts from an empty one, unless `keepsTileCache` says it is to find the last map's tiles.
     static func show(_ map: MaqsMap, size: CGSize = CGSize(width: 390, height: 600),
-                     layoutDirection: LayoutDirection = .leftToRight) async throws -> MapHost {
+                     layoutDirection: LayoutDirection = .leftToRight, keepsTileCache: Bool = false) async throws -> MapHost {
         NetworkTripwire.install()
+        if keepsTileCache { return try MapHost(map: map, size: size, layoutDirection: layoutDirection) }
         let error: (any Error)? = try await waitForCallback {
             MLNOfflineStorage.shared.clearAmbientCache(completionHandler: $0)
         }

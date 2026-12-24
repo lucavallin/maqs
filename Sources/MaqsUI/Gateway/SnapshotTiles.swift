@@ -90,16 +90,19 @@ struct SnapshotTile: Sendable {
 
     /// What MapLibre is told instead of `answer`. A tile, or the word of an installed region or the provider that there
     /// is none (204, and the provider's 404), goes on as it is. When neither could be had, MapLibre keeps the copy it
-    /// asked about, as a map does, or gets an empty tile that counts as missing.
+    /// asked about when that is the provider's, as a map does, or gets an empty tile that counts as missing. A copy the
+    /// gateway made never stands in: it is an empty tile, or one from a pack that may be gone.
     func answer(_ answer: TileAnswer) -> TileAnswer {
         if case .response(let response, let body) = answer,
            (200..<300).contains(response.statusCode) || [304, 404].contains(response.statusCode) {
             return Self.askedAgain(response.statusCode, response, body) ?? answer
         }
-        let hasCopy = ["If-None-Match", "If-Modified-Since"].contains { request.value(forHTTPHeaderField: $0) != nil }
+        let hasCopy = !TileTag.isOurs(request)
+            && ["If-None-Match", "If-Modified-Since"].contains { request.value(forHTTPHeaderField: $0) != nil }
         if !hasCopy { SnapshotTiles.shared.miss(self) }
         guard let url = request.url,
-              let none = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: [:])
+              let none = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1",
+                                         headerFields: hasCopy ? [:] : ["ETag": TileTag.unconfirmed])
         else { return answer }
         return Self.askedAgain(hasCopy ? 304 : 204, none, Data()) ?? answer
     }

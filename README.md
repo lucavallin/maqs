@@ -653,6 +653,7 @@ MaqsUI/
 │   ├── TileGateway.swift          # answers MapLibre's tile requests: an installed archive, the network, or,
 │   │                              #   when that cannot answer, a region's border or a base pack
 │   ├── GatewayState.swift         # the decisions: templates, whether online is allowed, the pause
+│   ├── TileTag.swift              # the ETag of the gateway's own answers, so MapLibre keeps a tile it has
 │   ├── SnapshotTiles.swift        # what a still picture is told for a tile or a glyph file that cannot be had, and
 │   │                              #   how many tiles it is missing
 │   ├── TileRouter.swift           # which installed file serves a tile, and which to try without a network
@@ -1207,6 +1208,9 @@ Recorded where they are decided; collected here.
   metadata (tippecanoe's), found while designing `MaqsData` (ADR 0016).
 - **A still picture offline outside the installed regions has holes** where a
   map would show a coarser tile of a base pack or a region nearby (ADR 0039).
+- **The hillshade has a thin step at tile borders,** online and offline, easiest
+  to see zoomed in past 12: MapLibre shades each tile on its own
+  (maplibre-native #4281, in no release yet; ADR 0017).
 - **The online tiles come from a free demo server** with a per-IP rate limit
   and no guarantee; a 429 pauses online requests, and an installed region is
   the remedy.
@@ -1216,9 +1220,6 @@ Recorded where they are decided; collected here.
 The pipeline, the monthly data releases and the package's four products are
 built. Next:
 
-- **Find the cause of the hillshade seams** seen at some tile borders, online
-  and offline; MapLibre's DEM border backfill and the gateway's empty answer
-  for a missing neighbour tile are the candidates (ADR 0017).
 - **Settle the public API, then tag the first package version,** so consumers
   can pin a version rather than a revision. Open before the tag: how the public
   enums may grow, and the background-session handler's `@Sendable` signature
