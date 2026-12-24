@@ -13,8 +13,8 @@ extension MaqsMap {
     /// gateway in front of MapLibre's network. The call can be repeated. MapLibre runs the deletion on its database
     /// thread, which it pauses while the app is in the background, so a call made then returns once the app is back in
     /// the foreground. Tiles a map is drawing stay in its memory, and with no network, outside installed regions, a map
-    /// then shows only what it loads again. Tiles a map loads afterwards, including those it is loading while the cache
-    /// is cleared, are cached as before.
+    /// then shows only what it loads again. Tiles a map loads afterwards are cached as before; one that arrives while
+    /// the cache is cleared is drawn but not kept.
     ///
     /// - Throws: ``MapError/tileCacheNotCleared`` when MapLibre reports that the deletion failed; its error is logged.
     public func clearTileCache() async throws(MapError) {

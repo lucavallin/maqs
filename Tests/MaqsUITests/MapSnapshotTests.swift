@@ -40,10 +40,7 @@ extension SharedGatewaySuite {
         private func snapshotter(_ maqs: Maqs, _ seams: MapSeams) async throws -> MapSnapshotter {
             let snapshotter = try MapSnapshotter(maqs: maqs, configuration: MapConfiguration(), seams: seams)
             NetworkTripwire.install()
-            let error: (any Error)? = try await waitForCallback {
-                MLNOfflineStorage.shared.clearAmbientCache(completionHandler: $0)
-            }
-            if let error { throw error }
+            if let error = await MapNetwork.clearAmbientCache() { throw error }
             return snapshotter
         }
 

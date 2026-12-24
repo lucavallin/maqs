@@ -27,10 +27,7 @@ import UIKit
                      layoutDirection: LayoutDirection = .leftToRight, keepsTileCache: Bool = false) async throws -> MapHost {
         NetworkTripwire.install()
         if keepsTileCache { return try MapHost(map: map, size: size, layoutDirection: layoutDirection) }
-        let error: (any Error)? = try await waitForCallback {
-            MLNOfflineStorage.shared.clearAmbientCache(completionHandler: $0)
-        }
-        if let error { throw error }
+        if let error = await MapNetwork.clearAmbientCache() { throw error }
         return try MapHost(map: map, size: size, layoutDirection: layoutDirection)
     }
 
