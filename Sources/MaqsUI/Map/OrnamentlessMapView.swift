@@ -11,10 +11,26 @@ import UIKit
 /// VoiceOver cannot otherwise reach: one element each, a button or, when the app sets no `onTap`, text, labelled with
 /// the marker's `accessibilityLabel`, else its label, else the number or plate it shows, else its id, made by
 /// ``markerElements`` and kept until ``invalidateMarkerElements()``.
+///
+/// While ``takesTouches`` is off, touches pass the view by and VoiceOver cannot move the map either: MapLibre makes the
+/// user's location an adjustable button whose swipes zoom the map, so a ``LocationTextElement`` stands in for it.
 final class OrnamentlessMapView: MLNMapView {
+    /// Whether touches reach the map.
+    var takesTouches = true {
+        didSet { isUserInteractionEnabled = takesTouches }
+    }
+
+    /// Never on while ``takesTouches`` is off. MapLibre switches it off and on again itself when it turns a rotated map
+    /// below zoom 3 to north, on a location update too, which would give the map its gestures back.
+    override var isUserInteractionEnabled: Bool {
+        get { super.isUserInteractionEnabled }
+        set { super.isUserInteractionEnabled = newValue && takesTouches }
+    }
+
     /// Makes the accessibility elements of the markers drawn now.
     var markerElements: () -> [Any] = { [] }
     private var cachedMarkerElements: [Any]?
+    private var locationText: LocationTextElement?
 
     /// Forgets the marker elements, after the camera or the markers changed; the next accessibility call makes them
     /// again.
@@ -32,12 +48,24 @@ final class OrnamentlessMapView: MLNMapView {
             for index in 0..<max(count, 0) {
                 guard let child = super.accessibilityElement(at: index) else { continue }
                 if ornaments.contains(where: { $0 === child as AnyObject }) { continue }
-                children.append(child)
+                if !takesTouches, let location = child as? MLNUserLocationAnnotationView {
+                    children.append(text(for: location))
+                } else {
+                    children.append(child)
+                }
             }
         }
         let markers = cachedMarkerElements ?? markerElements()
         cachedMarkerElements = markers
         return children + markers
+    }
+
+    /// The same element for as long as MapLibre keeps the view, so VoiceOver does not lose its place.
+    private func text(for location: MLNUserLocationAnnotationView) -> LocationTextElement {
+        if let locationText, locationText.location === location { return locationText }
+        let element = LocationTextElement(location, in: self)
+        locationText = element
+        return element
     }
 
     override func accessibilityElementCount() -> Int {
@@ -53,6 +81,35 @@ final class OrnamentlessMapView: MLNMapView {
         accessibleChildren.firstIndex { $0 as AnyObject === element as AnyObject } ?? NSNotFound
     }
 }
+
+/// The user's location as VoiceOver reads it on a map that takes no touches: what MapLibre's view says and where it is,
+/// as text. The view itself always answers as an adjustable button, whatever traits it is given.
+final class LocationTextElement: UIAccessibilityElement {
+    private(set) weak var location: MLNUserLocationAnnotationView?
+
+    init(_ location: MLNUserLocationAnnotationView, in map: OrnamentlessMapView) {
+        self.location = location
+        super.init(accessibilityContainer: map)
+        accessibilityTraits = [.staticText, .updatesFrequently]
+    }
+
+    // Read from the view on every call: it moves, and its coordinate is its value.
+    override var accessibilityLabel: String? {
+        get { location?.accessibilityLabel }
+        set {}
+    }
+
+    override var accessibilityValue: String? {
+        get { location?.accessibilityValue }
+        set {}
+    }
+
+    override var accessibilityFrame: CGRect {
+        get { location.map { UIAccessibility.convertToScreenCoordinates($0.bounds, in: $0) } ?? .zero }
+        set {}
+    }
+}
+
 /// A drawn marker as VoiceOver reaches it: activating it taps the map on the marker; with no action it is text, and
 /// activation is not handled.
 final class MarkerAccessibilityElement: UIAccessibilityElement {

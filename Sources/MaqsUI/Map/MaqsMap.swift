@@ -112,6 +112,20 @@ struct MapStyles: Sendable, Equatable {
     /// then is a pan, and MapLibre's one-tap-then-hold zoom is not reported.
     @ObservationIgnored public var onLongPress: ((MapTap) -> Void)?
 
+    /// Whether touches reach the map: its pan, zoom, rotate and tilt gestures, ``onTap`` and ``onLongPress``. With `false`
+    /// nobody can move the map by hand and a touch goes to what lies behind it, as for a map in a list row. The map
+    /// still draws, follows the location and obeys the app's calls, such as ``show(_:zoom:)``. VoiceOver then reads the
+    /// markers and the user's location as text, with nothing to activate or adjust.
+    ///
+    /// The credits stay the app's to show: the data's licences ask for them on this map too. ``MapAttributionView`` is a
+    /// view of its own, so it still takes taps over or beside such a map. Where touches cannot reach it either, under
+    /// `allowsHitTesting(false)` for example, its list does not expand and its links do not open: show every one of
+    /// ``credits`` there, or put them one tap away.
+    public var isInteractive = true {
+        // Applied to the view at once, not at SwiftUI's next update, so a touch in the same turn meets the new value.
+        didSet { if isInteractive != oldValue { coordinator?.showInteraction() } }
+    }
+
     /// Room the app's chrome takes at the map's edges, such as a card along the bottom. The map's centre, the followed
     /// location and ``show(_:)`` keep to the rest of the view. The map adds no safe area of its own: count
     /// the status bar or the home indicator in when the map runs under them. A change keeps the coordinate at the

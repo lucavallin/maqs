@@ -241,6 +241,10 @@ map.onTap = { [weak map] tap in                               // what the tap to
 }
 map.onLongPress = { tap in print("held at", tap.coordinate) }  // a half-second hold, reported once
 
+let thumbnail = try MaqsMap(maqs: maqs)
+thumbnail.isInteractive = false                               // a map nobody can move; the calls below still do
+thumbnail.show(here, zoom: 12)
+
 // When the user erases the app's data: MapLibre's tile cache, which every map of the process shares.
 Task { try await map.clearTileCache() }                       // throws MapError.tileCacheNotCleared if MapLibre fails
 
@@ -263,6 +267,8 @@ A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active 
 A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it as a line with its id. `segments` gives the points back, to fit the camera to them for example.
 
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
+
+`isInteractive = false` makes a map nobody can move, for a list row for example: touches go to what lies behind it, `onTap` and `onLongPress` stay silent, VoiceOver reads its markers as text, and the app's calls still move it. The licences ask for the credits on that map too. `MapAttributionView` still takes taps there, as a view of its own; where touches can't reach it either, under `allowsHitTesting(false)` for example, show every one of `credits` or put them one tap away.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
@@ -595,7 +601,7 @@ MaqsUI/
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
-│   │                              #   markers in it
+│   │                              #   markers in it; the switch that lets touches pass it by
 │   ├── MapNetwork.swift           # MapLibre's network set-up, once per process, before the first map view; the
 │   │                              #   call that clears MapLibre's tile cache, only after it
 │   ├── MapInputs.swift            # the online sources and installed packs turned into the style's templates, the

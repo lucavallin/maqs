@@ -14,7 +14,7 @@ extension MaqsMapView.Coordinator {
 
     /// One element per marker drawn in the view, labelled with its `accessibilityLabel`, else its label, else the
     /// number or plate it shows, else its id: a button whose activation taps the map on it, or text when the app
-    /// handles no tap.
+    /// handles no tap or the map takes no touches.
     func markerAccessibilityElements() -> [Any] {
         guard let style = mapView.style else { return [] }
         let layers = Set(["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"].filter {
@@ -30,7 +30,8 @@ extension MaqsMapView.Coordinator {
                 isSelected: (feature.attribute(forKey: "maqs_selected") as? NSNumber)?.boolValue ?? false,
                 point: mapView.convert(feature.coordinate, toPointTo: mapView))
         }
-        return MarkerAccessibility.items(drawn, in: mapView.bounds, isActionable: map?.onTap != nil).map { item in
+        let isActionable = map?.onTap != nil && mapView.takesTouches
+        return MarkerAccessibility.items(drawn, in: mapView.bounds, isActionable: isActionable).map { item in
             let element = MarkerAccessibilityElement(accessibilityContainer: mapView)
             element.accessibilityLabel = item.label
             element.accessibilityIdentifier = item.id

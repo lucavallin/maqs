@@ -99,6 +99,7 @@ extension MaqsMapView {
             mapView.automaticallyAdjustsContentInset = false
             mapView.tintColor = Self.locationColor
             map.attach(self)
+            showInteraction()
             showContentInsets()
             showUserLocation()
             follow(map.followMode)
@@ -112,6 +113,13 @@ extension MaqsMapView {
 
         func detach() {
             map?.detach(self)
+        }
+
+        /// Lets touches reach the map or pass it by. The markers' elements depend on it, so VoiceOver's list is made again.
+        func showInteraction() {
+            guard let map else { return }
+            mapView.takesTouches = map.isInteractive
+            mapView.invalidateMarkerElements()
         }
 
         // MARK: Camera and location
