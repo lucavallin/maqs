@@ -1915,7 +1915,7 @@ The sizes of `rhone-alpes` and of the regions below are from before the pieces h
 
 In these four the step takes up to 2.6 GB of memory. The other regions were then built with roads too, curvature and boundaries together, from the extract and with the cutting: 32 to 122 s each. `bayern`, the largest (122 s, 32 MB), and `provence-alpes-cote-d-azur` peaked at 6.1 GB, the others at 3.8 to 4.1 GB. GitHub's runners have 16 GB.
 
-`expect.areas` in `config/regions.yaml` is 0.6 to 2 times the counts of these builds.
+`expect.areas` in `config/regions.yaml` is 0.6 to 2 times the counts of these builds. So is `expect.road_pieces` in the three regions of the table. A layer there has 1.03 to 1.05 pieces for each segment, so elsewhere it is the range of `curvature_segments` times 1.04.
 
 As a check, the roads inside each outline were measured from the two finished files with separate code: the 26 cantons agree within 0.06 % each and 0.001 % together. A municipality is small enough for the roads on its border to matter, so there the total was compared with the road length 6 m inside and 6 m outside its outline: all 5,198 municipalities of the three regions lie between the two.
 
@@ -1935,7 +1935,7 @@ Simplifying leaves between an eighth and just over a third of the municipalities
 - A full run builds one more layer for each region, under a minute each on a Mac and no new download.
 - The manifest now requires `boundaries` of every region in a release, like the other standard layers. A manifest without it still passes the schema, so earlier releases stay readable as `--previous`.
 - NumPy and Shapely are installed wherever the pipeline runs.
-- Counts are unchecked until `expect.areas` and `expect.road_pieces` are set from a published build. Only roads that all miss every area fail the step without them.
+- The step fails when a region's areas or road pieces are outside its `expect` ranges. The ranges come from local builds and should be checked against the first published one. A region without them fails only when all its roads miss every area.
 
 **Rejected.**
 - **An area kept when it only touches the region:** the file would hold neighbours the region has no other data for.

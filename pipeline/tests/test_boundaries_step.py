@@ -54,6 +54,7 @@ def build(ctx, tmp_path, monkeypatch):
         clip=None,
         roads=(),
         curvature_stamp=STAMP,
+        expect=None,
         error=None,
     ):
         pbf = osm.write(tmp_path / "source.osm.pbf", timestamp=STAMP)
@@ -65,13 +66,14 @@ def build(ctx, tmp_path, monkeypatch):
             ring = {"type": "Polygon", "coordinates": [[*clip, clip[0]]]}
             extract.write_poly([{"geometry": ring}], poly, "x")
         monkeypatch.setattr(extract, "clip_poly", lambda c: poly)
-        region = dataclasses.replace(ctx.config.region("test"), bbox=bbox)
+        region = dataclasses.replace(ctx.config.region("test"), bbox=bbox, expect=expect or {})
         own = BuildContext(ctx.config, ctx.dist, ctx.cache, force=True, region=region)
         write_curvature(own.out_dir / "test-curvature.v1.sqlite", roads, curvature_stamp)
         result = run_step(BoundariesStep(), own)
         if error is not None:
             assert (result.status, result.error) == ("failed", error)
-            assert not (own.out_dir / "test-boundaries.v1.sqlite").exists()
+            # A file with a wrong count stays, to look into; `run_step` doesn't report it as built.
+            assert expect or not (own.out_dir / "test-boundaries.v1.sqlite").exists()
             return None
         assert result.status == "built", result.error
         assert seen["expressions"] == ["r/boundary=administrative", "w/natural=coastline"]
@@ -231,6 +233,17 @@ def test_the_step_fails_when_no_road_lies_in_any_area(build):
     # Without areas there is nothing to lie in.
     result, _ = build(nested(), clip=rectangle(12.3, 46.1, 12.35, 46.2), roads=beyond)
     assert result.outputs[0].rows == {"areas": 0, "road_pieces": 0, "area_roads": 0}
+
+
+def test_the_step_fails_when_a_count_is_outside_its_range(build):
+    roads = [
+        (way, "primary", [(12.0, 46.0 + way / 100), (12.4, 46.0 + way / 100)]) for way in (1, 2)
+    ]
+    result, _ = build(nested(), roads=roads, expect={"road_pieces": RowRange(1, 9)})
+    count = result.outputs[0].rows["road_pieces"]
+    for low, high in ((count + 1, 99), (1, count - 1)):
+        message = f"test-boundaries.v1.sqlite: road_pieces has {count} rows, expected {low}..{high}"
+        build(nested(), roads=roads, expect={"road_pieces": RowRange(low, high)}, error=message)
 
 
 def test_outputs_and_expectation(ctx):

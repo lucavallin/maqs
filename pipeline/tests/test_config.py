@@ -554,6 +554,13 @@ def test_expect_rejects_bad_shapes(tmp_path, expect, message):
     assert str(exc.value) == f"region 'a': {message}"
 
 
+def test_real_config_expects_a_count_of_every_layer_of_every_region():
+    regions = [r for r in load_config(REAL).regions if not r.fixture]
+    assert len(regions) == 18
+    layers = {"trails", "places", "curvature_segments", "areas", "road_pieces"}
+    assert {r.id: set(r.expect) for r in regions} == {r.id: layers for r in regions}
+
+
 def test_real_config_has_veneto_expectations():
     cfg = load_config(REAL)
     assert cfg.region("veneto").expect["trails"] == RowRange(1500, 3000)

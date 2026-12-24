@@ -9,6 +9,10 @@ base_packs:
   - id: triveneto
     regions: [triveneto]
     max_zoom: 10
+# `expect` is 0.6 to 2 times a build's row counts, rounded. `areas` comes from local builds of all these regions with the
+# extracts of 2026-12-22. `road_pieces` does so for emilia-romagna, switzerland and rhone-alpes; there a layer has 1.03
+# to 1.05 pieces for each segment, and for the others the range is that of `curvature_segments` times 1.04 (ADR 0040).
+# Where `trails`, `places` and `curvature_segments` come from is said below.
 regions:
   - id: test
     name: { it: Nevegal (test), en: Nevegal (test) }
@@ -25,7 +29,7 @@ regions:
     # every place in the box, where the terrain is: the extracts whose Geofabrik .poly meets it (ADR 0020)
     places: { extent: bbox, neighbours: [europe/austria, europe/slovenia, europe/switzerland, europe/italy/nord-ovest, europe/croatia] }
     # places 43,610 on 2026-11-26 (box cut, towns and cities; ADR 0020)
-    expect: { trails: [5000, 17000], places: [26000, 87000], curvature_segments: [130000, 440000], areas: [640, 2100] }
+    expect: { trails: [5000, 17000], places: [26000, 87000], curvature_segments: [130000, 440000], areas: [640, 2100], road_pieces: [140000, 460000] }
   - id: veneto
     name: { it: Veneto, en: Veneto }
     bbox: [10.6231, 44.7923, 13.1021, 46.6806]
@@ -34,7 +38,7 @@ regions:
     places: { extent: bbox, neighbours: [europe/austria, europe/italy/nord-ovest] }
     # Phase 0: 1,955 hiking relations, 13,408 place nodes
     # places 24,556 on 2026-11-26 (box cut, towns and cities; ADR 0020)
-    expect: { trails: [1500, 3000], places: [14700, 49000], curvature_segments: [75000, 250000], areas: [340, 1100] }
+    expect: { trails: [1500, 3000], places: [14700, 49000], curvature_segments: [75000, 250000], areas: [340, 1100], road_pieces: [78000, 260000] }
   - id: friuli-venezia-giulia
     name: { it: Friuli-Venezia Giulia, en: Friuli-Venezia Giulia }
     bbox: [12.3214, 45.5809, 13.9187, 46.6480]
@@ -42,7 +46,7 @@ regions:
     clip: { admin: [179296] }
     places: { extent: bbox, neighbours: [europe/austria, europe/slovenia] }
     # places 11,056 on 2026-11-26 (box cut, towns and cities; ADR 0020)
-    expect: { trails: [750, 2500], places: [6600, 22000], curvature_segments: [28000, 94000], areas: [130, 440] }
+    expect: { trails: [750, 2500], places: [6600, 22000], curvature_segments: [28000, 94000], areas: [130, 440], road_pieces: [29000, 98000] }
   - id: trentino-alto-adige
     name: { it: Trentino-Alto Adige/Südtirol, en: Trentino-South Tyrol }
     bbox: [10.3818, 45.6729, 12.4780, 47.0921]
@@ -50,31 +54,32 @@ regions:
     clip: { admin: [45757] }
     places: { extent: bbox, neighbours: [europe/austria, europe/switzerland, europe/italy/nord-ovest] }
     # places 20,309 on 2026-11-26 (box cut, towns and cities; ADR 0020)
-    expect: { trails: [3500, 11500], places: [12000, 40600], curvature_segments: [27000, 91000], areas: [170, 570] }
+    expect: { trails: [3500, 11500], places: [12000, 40600], curvature_segments: [27000, 91000], areas: [170, 570], road_pieces: [28000, 95000] }
   # The regions below: ids, boxes and neighbours by ADR 0037. A box is its relations' bounds, rounded
   # outward. The neighbours are only extracts another region needs anyway, so the places in a corner
-  # of a box beyond them are missing. `expect` is 0.6 to 2 times the counts of run 51468429290.
+  # of a box beyond them are missing. `trails`, `places` and `curvature_segments` in `expect` are from
+  # the counts of run 51468429290.
   - id: lombardia
     name: { it: Lombardia, en: Lombardy }
     bbox: [8.4978, 44.6799, 11.4277, 46.6354]
     osm: { geofabrik: europe/italy/nord-ovest }
     clip: { admin: [44879] }
     places: { extent: bbox, neighbours: [europe/italy/nord-est, europe/switzerland] }
-    expect: { trails: [2900, 9800], places: [24000, 80000], curvature_segments: [140000, 450000], areas: [910, 3000] }
+    expect: { trails: [2900, 9800], places: [24000, 80000], curvature_segments: [140000, 450000], areas: [910, 3000], road_pieces: [150000, 470000] }
   - id: piemonte-valle-d-aosta
     name: { it: "Piemonte e Valle d'Aosta", en: Piedmont and Aosta Valley }
     bbox: [6.6272, 44.0597, 9.2143, 46.4643]
     osm: { geofabrik: europe/italy/nord-ovest }
     clip: { admin: [44874, 45155] }
     places: { extent: bbox, neighbours: [europe/switzerland, europe/france/rhone-alpes, europe/france/provence-alpes-cote-d-azur] }
-    expect: { trails: [4300, 14000], places: [28000, 94000], curvature_segments: [81000, 270000], areas: [760, 2500] }
+    expect: { trails: [4300, 14000], places: [28000, 94000], curvature_segments: [81000, 270000], areas: [760, 2500], road_pieces: [84000, 280000] }
   - id: liguria
     name: { it: Liguria, en: Liguria }
     bbox: [7.4951, 43.7756, 10.0716, 44.6765]
     osm: { geofabrik: europe/italy/nord-ovest }
     clip: { admin: [301482] }
     places: { extent: bbox, neighbours: [europe/italy/centro, europe/italy/nord-est, europe/france/provence-alpes-cote-d-azur] }
-    expect: { trails: [1200, 3900], places: [8800, 29000], curvature_segments: [20000, 65000], areas: [140, 480] }
+    expect: { trails: [1200, 3900], places: [8800, 29000], curvature_segments: [20000, 65000], areas: [140, 480], road_pieces: [21000, 68000] }
   - id: emilia-romagna
     name: { it: Emilia-Romagna, en: Emilia-Romagna }
     bbox: [9.1979, 43.7308, 12.7560, 45.1396]
@@ -83,63 +88,63 @@ regions:
     osm: { geofabrik: [europe/italy/nord-est, europe/italy/centro] }
     clip: { admin: [42611] }
     places: { extent: bbox, neighbours: [europe/italy/nord-ovest] }
-    expect: { trails: [1600, 5300], places: [25000, 85000], curvature_segments: [69000, 230000], areas: [200, 680] }
+    expect: { trails: [1600, 5300], places: [25000, 85000], curvature_segments: [69000, 230000], areas: [200, 680], road_pieces: [71000, 240000] }
   - id: toscana
     name: { it: Toscana, en: Tuscany }
     bbox: [9.6867, 42.2376, 12.3723, 44.4726]
     osm: { geofabrik: europe/italy/centro }
     clip: { admin: [41977] }
     places: { extent: bbox, neighbours: [europe/italy/nord-est, europe/italy/nord-ovest] }
-    expect: { trails: [2200, 7200], places: [22000, 72000], curvature_segments: [59000, 200000], areas: [170, 570] }
+    expect: { trails: [2200, 7200], places: [22000, 72000], curvature_segments: [59000, 200000], areas: [170, 570], road_pieces: [61000, 210000] }
   - id: austria-west
     name: { it: Austria occidentale, en: Western Austria }
     bbox: [9.5307, 46.6513, 13.9962, 48.0415]
     osm: { geofabrik: europe/austria }
     clip: { admin: [74942, 52343, 86539] }
     places: { extent: bbox, neighbours: [europe/switzerland, europe/liechtenstein, europe/germany/bayern, europe/germany/baden-wuerttemberg, europe/italy/nord-est] }
-    expect: { trails: [2200, 7500], places: [25000, 84000], curvature_segments: [30000, 99000], areas: [310, 1000] }
+    expect: { trails: [2200, 7500], places: [25000, 84000], curvature_segments: [30000, 99000], areas: [310, 1000], road_pieces: [31000, 100000] }
   - id: austria-east
     name: { it: Austria orientale, en: Eastern Austria }
     bbox: [12.6568, 46.3722, 17.1608, 49.0206]
     osm: { geofabrik: europe/austria }
     clip: { admin: [52345, 35183, 102303, 77189, 109166, 76909] }
     places: { extent: bbox, neighbours: [europe/slovenia, europe/germany/bayern, europe/italy/nord-est] }
-    expect: { trails: [5100, 17000], places: [34000, 110000], curvature_segments: [140000, 480000], areas: [1000, 3300] }
+    expect: { trails: [5100, 17000], places: [34000, 110000], curvature_segments: [140000, 480000], areas: [1000, 3300], road_pieces: [150000, 500000] }
   - id: switzerland
     name: { it: Svizzera e Liechtenstein, en: Switzerland and Liechtenstein }
     bbox: [5.9559, 45.8179, 10.4922, 47.8085]
     osm: { geofabrik: [europe/switzerland, europe/liechtenstein] }
     clip: { admin: [51701, 1155955] }
     places: { extent: bbox, neighbours: [europe/austria, europe/italy/nord-ovest, europe/italy/nord-est, europe/germany/baden-wuerttemberg, europe/germany/bayern, europe/france/rhone-alpes] }
-    expect: { trails: [16000, 53000], places: [34000, 110000], curvature_segments: [130000, 430000], areas: [1400, 4600] }
+    expect: { trails: [16000, 53000], places: [34000, 110000], curvature_segments: [130000, 430000], areas: [1400, 4600], road_pieces: [130000, 450000] }
   - id: slovenia
     name: { it: Slovenia, en: Slovenia }
     bbox: [13.3754, 45.4214, 16.5968, 46.8767]
     osm: { geofabrik: europe/slovenia }
     clip: { admin: [218657] }
     places: { extent: bbox, neighbours: [europe/italy/nord-est, europe/austria, europe/croatia] }
-    expect: { trails: [1200, 4000], places: [20000, 66000], curvature_segments: [46000, 150000], areas: [130, 420] }
+    expect: { trails: [1200, 4000], places: [20000, 66000], curvature_segments: [46000, 150000], areas: [130, 420], road_pieces: [48000, 160000] }
   - id: bayern
     name: { it: Baviera, en: Bavaria }
     bbox: [8.9763, 47.2701, 13.8397, 50.5648]
     osm: { geofabrik: europe/germany/bayern }
     clip: { admin: [2145268] }
     places: { extent: bbox, neighbours: [europe/austria, europe/germany/baden-wuerttemberg, europe/switzerland] }
-    expect: { trails: [5400, 18000], places: [50000, 170000], curvature_segments: [210000, 710000], areas: [1400, 4600] }
+    expect: { trails: [5400, 18000], places: [50000, 170000], curvature_segments: [210000, 710000], areas: [1400, 4600], road_pieces: [220000, 740000] }
   - id: baden-wuerttemberg
     name: { it: Baden-Württemberg, en: Baden-Württemberg }
     bbox: [7.5117, 47.5324, 10.4957, 49.7913]
     osm: { geofabrik: europe/germany/baden-wuerttemberg }
     clip: { admin: [62611] }
     places: { extent: bbox, neighbours: [europe/germany/bayern, europe/germany/rheinland-pfalz, europe/switzerland, europe/austria] }
-    expect: { trails: [14000, 47000], places: [18000, 62000], curvature_segments: [150000, 510000], areas: [680, 2300] }
+    expect: { trails: [14000, 47000], places: [18000, 62000], curvature_segments: [150000, 510000], areas: [680, 2300], road_pieces: [160000, 530000] }
   - id: rheinland-pfalz
     name: { it: Renania-Palatinato, en: Rhineland-Palatinate }
     bbox: [6.1122, 48.9664, 8.5084, 50.9424]
     osm: { geofabrik: europe/germany/rheinland-pfalz }
     clip: { admin: [62341] }
     places: { extent: bbox, neighbours: [europe/germany/baden-wuerttemberg] }
-    expect: { trails: [2000, 6600], places: [7100, 24000], curvature_segments: [67000, 220000], areas: [1400, 4600] }
+    expect: { trails: [2000, 6600], places: [7100, 24000], curvature_segments: [67000, 220000], areas: [1400, 4600], road_pieces: [70000, 230000] }
   - id: rhone-alpes
     name: { it: Rodano-Alpi, en: Rhône-Alpes }
     bbox: [3.6884, 44.1151, 7.1860, 46.5200]
@@ -148,11 +153,11 @@ regions:
     # it would be cut out (ADR 0037)
     clip: { admin: [7387, 7430, 7434, 7437, 7420, 7378, 7425, 7407] }
     places: { extent: bbox, neighbours: [europe/switzerland, europe/italy/nord-ovest, europe/france/provence-alpes-cote-d-azur] }
-    expect: { trails: [13000, 42000], places: [35000, 120000], curvature_segments: [160000, 540000], areas: [1600, 5500] }
+    expect: { trails: [13000, 42000], places: [35000, 120000], curvature_segments: [160000, 540000], areas: [1600, 5500], road_pieces: [170000, 570000] }
   - id: provence-alpes-cote-d-azur
     name: { it: Provenza-Alpi-Costa Azzurra, en: "Provence-Alpes-Côte d'Azur" }
     bbox: [4.2301, 42.9820, 7.7190, 45.1267]
     osm: { geofabrik: europe/france/provence-alpes-cote-d-azur }
     clip: { admin: [8654] }
     places: { extent: bbox, neighbours: [europe/france/rhone-alpes, europe/italy/nord-ovest] }
-    expect: { trails: [3600, 12000], places: [19000, 64000], curvature_segments: [89000, 300000], areas: [570, 1900] }
+    expect: { trails: [3600, 12000], places: [19000, 64000], curvature_segments: [89000, 300000], areas: [570, 1900], road_pieces: [93000, 310000] }
