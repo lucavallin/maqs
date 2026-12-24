@@ -351,7 +351,7 @@ import Testing
         #expect(answers[74..<95].allSatisfy { $0 == .road(100, .forward) })
     }
 
-    @Test("without a real date the answer is unsure and the ride goes on", arguments: [.nan, .infinity, -.infinity] as [Double])
+    @Test("without a real date the answer is unsure and the trip goes on", arguments: [.nan, .infinity, -.infinity] as [Double])
     func fixesWithoutARealDate(seconds: Double) async throws {
         let matcher = RoadMatcher(roads: try roads(Self.long))
         var fixes = Array(SyntheticTrace(line: Self.longLine).fixes().prefix(60))

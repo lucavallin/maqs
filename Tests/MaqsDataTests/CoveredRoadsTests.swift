@@ -71,13 +71,13 @@ import Testing
     }
 
     /// Both ends are above each other for a road travelled in opposite directions too: a stretch has no direction.
-    @Test("a road ridden twice is covered once", arguments: [
+    @Test("a road travelled twice is covered once", arguments: [
         ([(0, 200), (0, 200)], 200), ([(0, 200), (150, 300)], 300), ([(150, 300), (0, 200)], 300),
         ([(0, 100), (200, 300)], 200), ([(0, 300), (100, 200), (299, 301)], 301), ([(0, 100), (100, 200)], 200),
     ] as [([(Double, Double)], Double)])
-    func aRoadRiddenTwiceIsCoveredOnce(rides: [(Double, Double)], expected: Double) async throws {
+    func aRoadTravelledTwiceIsCoveredOnce(trips: [(Double, Double)], expected: Double) async throws {
         let areas = try Areas(files: [write()])
-        let covered = try await areas.coveredRoads(by: rides.map { stretch(7, $0.0, $0.1) })
+        let covered = try await areas.coveredRoads(by: trips.map { stretch(7, $0.0, $0.1) })
         #expect(covered.lengths[100] == ["secondary": expected])
         #expect(covered.lengths[1] == ["secondary": expected])
     }

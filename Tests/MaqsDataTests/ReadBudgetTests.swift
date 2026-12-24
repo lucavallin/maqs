@@ -272,7 +272,7 @@ import Testing
     }
 
     @Test func roadsThatAreGoneDoNotUseUpAStep() throws {
-        // Looking for one reads the whole table, and a rider can have been on several of them.
+        // Looking for one reads the whole table, and a user can have been on several of them.
         var graph = try graph(file(chain(4_000)), limit: 150_000)
         for road in 1...8 as ClosedRange<Int64> { #expect(try graph.road(road) == nil) }
     }

@@ -78,7 +78,7 @@ import Testing
     }
 
     @Test func aShortWayThatManyFixesSpeakForCounts() async throws {
-        // 4.2 m to the left is hardly nearer to the way beside the road, but the rider queues there for 40 s.
+        // 4.2 m to the left is hardly nearer to the way beside the road, but the user queues there for 40 s.
         let trace = SyntheticTrace(line: [(0, 0), (1_000, 0)], offset: -4.2, hasCourse: false)
         let queue = SyntheticTrace(line: [(500, 0), (560, 0)], speed: 1.5, offset: -4.2, hasCourse: false).fixes()
         var fixes = Array(trace.fixes().prefix(33))

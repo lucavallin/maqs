@@ -29,11 +29,11 @@ struct RoadGraphSearch {
         let to: Double
     }
 
-    /// How the rider got from the start to a place one fix later.
+    /// How the user got from the start to a place one fix later.
     enum Way {
         /// Along the roads, by ``legs(to:)``.
         case alongTheRoads
-        /// On the start's own road, by turning round or by the little that the error of the fixes moves a rider back.
+        /// On the start's own road, by turning round or by the little that the error of the fixes moves a user back.
         case onTheRoad
         /// Off the known roads and back, or over a gap in the data.
         case unknown
@@ -152,7 +152,7 @@ struct RoadGraphSearch {
         step(to: place, straight: straight, deviation: deviation).cost
     }
 
-    /// How the rider got to `place` one fix after the start, `straight` metres from it, and what that costs: along the
+    /// How the user got to `place` one fix after the start, `straight` metres from it, and what that costs: along the
     /// roads, or by turning round on the road, or by leaving the known roads and coming back, whichever costs least.
     func step(to place: MatchPlace, straight: Double, deviation: Double) -> (way: Way, cost: Double) {
         var step = (way: Way.unknown, cost: MatchModel.leaving + MatchModel.joining)

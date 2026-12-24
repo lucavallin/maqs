@@ -62,7 +62,7 @@ enum SegmentRows {
     /// The segment of way `id` from the first file that holds it, with where it is stored; nil when none does.
     ///
     /// `osm_way_id` has no index, so this reads every row of a file. That is no more than the file's own size, and with
-    /// many regions installed a rider's few roads that are gone would use up a step's budget. So each file's scan has a
+    /// many regions installed a user's few roads that are gone would use up a step's budget. So each file's scan has a
     /// budget of its own.
     static func lookUp(_ id: RoadSegment.ID, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
         for (index, file) in files.enumerated() {

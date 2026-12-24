@@ -117,7 +117,7 @@ enum MatchModel {
         return seconds > 0 && seconds <= maximumGap && distance <= maximumSpeed * seconds
     }
 
-    /// Whether `next` repeats `fix`, the last one that counted, because the rider stands still there.
+    /// Whether `next` repeats `fix`, the last one that counted, because the user stands still there.
     static func isStanding(_ next: PositionFix, since fix: PositionFix) -> Bool {
         guard let speed = next.speed, speed >= 0, speed < standingSpeed, next.accuracy >= fix.accuracy else {
             return false
@@ -139,7 +139,7 @@ enum MatchModel {
     /// Metres on one road, between two others, below which a track has to need it (``needed``).
     static let shortVisit = 100.0
     /// How many fixes on such a stretch are enough to need it, whatever the way without it costs. It bounds the work,
-    /// too: a rider in a queue gives a fix a second.
+    /// too: a user in a queue gives a fix a second.
     static let enoughFixes = 30
     /// How much more the likeliest way without a short stretch must cost before the stretch counts.
     static let needed = 3.0

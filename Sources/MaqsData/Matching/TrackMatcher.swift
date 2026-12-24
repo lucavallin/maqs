@@ -12,7 +12,7 @@ struct TrackMatcher {
     /// The state of being on no known road, beside the places by their index.
     private static let offRoad = -1
 
-    /// One fix of a run: the states the rider can be in there, each with the cost of the likeliest way to it.
+    /// One fix of a run: the states the user can be in there, each with the cost of the likeliest way to it.
     private struct Step {
         var fix: PositionFix
         let places: [MatchPlace]
@@ -22,7 +22,7 @@ struct TrackMatcher {
         let offRoadOrigin: Int
     }
 
-    /// Where the rider was at one fix.
+    /// Where the user was at one fix.
     private struct Stop {
         let fix: PositionFix
         /// Nil on no known road.
@@ -220,7 +220,7 @@ struct TrackMatcher {
             for leg in search.legs(to: end) ?? [] { line.add(leg, at: nextStop) }
         case .onTheRoad:
             elsewhere.end()
-            // A rider who turned round did so at the place further ahead.
+            // A user who turned round did so at the place further ahead.
             let isAhead = start.direction == .forward ? end.along > start.along : end.along < start.along
             line.add(RoadGraphSearch.Leg(
                 road: start.road, direction: isAhead ? start.direction : end.direction, from: start.along,
@@ -398,7 +398,7 @@ struct TrackMatcher {
     // MARK: The stretches
 
     /// The stretches of road so far. Legs that go on from each other on one road in one direction are one stretch; the
-    /// little that the error of the fixes moves a rider back along it stays within it.
+    /// little that the error of the fixes moves a user back along it stays within it.
     private struct Line {
         /// A short stretch between two other roads: its place in ``ended``, and the first and the last of the stops that
         /// the way led to over it.
