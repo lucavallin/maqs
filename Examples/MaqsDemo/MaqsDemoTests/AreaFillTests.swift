@@ -38,4 +38,33 @@ import Testing
     func aDescription() {
         #expect(AreaFill([municipality(7, metres: 12_400)]).descriptions["7"]?.hasPrefix("Place 7: 12") == true)
     }
+
+    @Test("a second tap starts no second read, and the next one can start once the first has ended")
+    func oneReadAtATime() throws {
+        var reads = AreaFill.Reads()
+        let started = reads.start()
+        let first = try #require(started)
+        #expect(reads.isReading)
+        let second = reads.start()
+        #expect(second == nil)
+        let counts = reads.end(first)
+        #expect(counts && !reads.isReading)
+        let next = reads.start()
+        #expect(next != nil)
+    }
+
+    @Test("a read begun before the files were opened again counts for nothing, also while a newer one runs")
+    func aReadOfOldFilesIsDropped() throws {
+        var reads = AreaFill.Reads()
+        let started = reads.start()
+        let old = try #require(started)
+        reads.drop()
+        #expect(!reads.isReading)
+        let restarted = reads.start()
+        let new = try #require(restarted, "the button works again at once")
+        let oldCounts = reads.end(old)
+        #expect(!oldCounts && reads.isReading)
+        let newCounts = reads.end(new)
+        #expect(newCounts)
+    }
 }

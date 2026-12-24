@@ -124,8 +124,11 @@ private struct MapButtons: View {
                     Task { await model.toggleAreaFill() }
                 } label: {
                     Image(systemName: model.areaFill == nil ? "square.grid.2x2" : "square.grid.2x2.fill")
+                        .opacity(model.areaReads.isReading ? 0 : 1)
+                        .overlay { if model.areaReads.isReading { ProgressView() } }
                         .frame(minWidth: 44, minHeight: 44)
                 }
+                .disabled(model.areaReads.isReading)
                 .accessibilityLabel(model.areaFill == nil ? "Fill the municipalities by their roads" : "Clear the municipalities")
             }
         }

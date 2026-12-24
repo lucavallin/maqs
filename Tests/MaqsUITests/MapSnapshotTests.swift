@@ -140,7 +140,8 @@ extension SharedGatewaySuite {
             #expect(color == Pixels.Color(red: 0x8A, green: 0x8F, blue: 0x96))
         }
 
-        /// A picture's areas are filled as a map's: the colour of the scheme, the hole left open, a line above the fill.
+        /// A picture's areas are filled as a map's: the colour of the scheme, the hole left open, a line above the
+        /// fill.
         @Test(arguments: [false, true])
         func aStillImageShowsAreas(dark: Bool) async throws {
             func ring(_ west: Double, _ south: Double, _ east: Double, _ north: Double) -> [CLLocationCoordinate2D] {

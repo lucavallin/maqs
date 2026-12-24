@@ -5,8 +5,8 @@ import MaqsData
 import MaqsUI
 import SwiftUI
 
-/// Every municipality of the open boundaries files as an area to fill, in one of five colours by the length of its roads:
-/// a fifth of them has each colour, those with the least road the first.
+/// Every municipality of the open boundaries files as an area to fill, in one of five colours by the length of its
+/// roads: a fifth of them has each colour, those with the least road the first.
 nonisolated struct AreaFill {
     struct Municipality {
         let id: Area.ID
@@ -54,5 +54,34 @@ nonisolated struct AreaFill {
             municipalities.append(Municipality(id: area.id, name: area.name, polygons: outline.polygons, metres: metres))
         }
         return AreaFill(municipalities)
+    }
+
+    /// The reads of ``read(from:)``, numbered. One runs at a time, and one begun before the files were opened again
+    /// counts for nothing when it ends: its areas may be a removed region's.
+    struct Reads {
+        private var newest = 0
+        /// Whether a read runs whose areas will be shown.
+        private(set) var isReading = false
+
+        /// Numbers a new read; nil while one runs.
+        mutating func start() -> Int? {
+            guard !isReading else { return nil }
+            newest += 1
+            isReading = true
+            return newest
+        }
+
+        /// Gives up the read that runs, if any.
+        mutating func drop() {
+            newest += 1
+            isReading = false
+        }
+
+        /// Ends read `number`; false when it was given up, and its result with it.
+        mutating func end(_ number: Int) -> Bool {
+            guard number == newest else { return false }
+            isReading = false
+            return true
+        }
     }
 }

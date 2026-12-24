@@ -7,13 +7,17 @@ import Testing
 
 @Suite struct AreaFeaturesTests {
     private func features(_ areas: [MapArea]) throws -> [[String: Any]] {
-        let object = try #require(try JSONSerialization.jsonObject(with: AreaFeatures.geoJSON(areas)) as? [String: Any])
+        let object = try #require(try JSONSerialization.jsonObject(
+            with: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas))) as? [String: Any])
         #expect(object["type"] as? String == "FeatureCollection")
         return try #require(object["features"] as? [[String: Any]])
     }
 
+    /// The area's id, without the prefix it has in the data.
     private func id(_ feature: [String: Any]) -> String? {
-        (feature["properties"] as? [String: Any])?["maqs_id"] as? String
+        guard let key = (feature["properties"] as? [String: Any])?["maqs_id"] as? String,
+              key.hasPrefix("area:") else { return nil }
+        return String(key.dropFirst("area:".count))
     }
 
     /// The polygons of a feature, each its rings, each its points with the longitude first.
@@ -90,6 +94,24 @@ import Testing
         #expect(try features(ids.map { MapArea(id: $0, polygons: [[square(10, 40)]]) }).map(id) == ids)
     }
 
+    #if canImport(UIKit)
+    /// Swift takes "\u{e9}" and "e\u{301}" for one id, MapLibre compares bytes: the outline and its colour are written
+    /// alike, or the area would be transparent.
+    @Test func twoSpellingsOfOneIDAreOneArea() throws {
+        let areas = [MapArea(id: "e\u{301}", polygons: [[square(10, 40)]], color: .red),
+                     MapArea(id: "\u{e9}", polygons: [[square(20, 40)]], color: .blue)]
+        for given in [areas, areas.reversed()] {
+            let list = try features(given)
+            try #require(list.count == 1)
+            let written = try #require((list[0]["properties"] as? [String: Any])?["maqs_id"] as? String)
+            let colors = AreaFeatures.colors(of: given, accent: 0, dark: false)
+            let match = try #require(AreaFeatures.fillColor(colors) as? [Any])
+            let labels = try #require(match[2] as? [String])
+            #expect(labels.map { Array($0.utf8) } == [Array(written.utf8)])
+        }
+    }
+    #endif
+
     @Test func noAreasGiveAnEmptyCollection() throws {
         #expect(try features([]).isEmpty)
     }
@@ -98,7 +120,7 @@ import Testing
 
     /// The area at a longitude and latitude.
     private func top(_ areas: [MapArea], _ longitude: Double, _ latitude: Double) -> MapArea.ID? {
-        AreaFeatures.top(areas, at: CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
+        AreaFeatures.top(AreaFeatures.outlines(of: areas), at: CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
     }
 
     /// An enclave has a neighbour all around it: a tap on it is no tap on the neighbour, wherever that is in the order.
@@ -120,7 +142,8 @@ import Testing
         #expect(top(areas + [MapArea(id: "y", polygons: [[square(20, 40)]])], 10.5, 40.5) == "x")
     }
 
-    /// What is not drawn is not there: a hole or an outer ring that was dropped, a bad point, and the edge an open ring lacks.
+    /// What is not drawn is not there: a hole or an outer ring that was dropped, a bad point, and the edge an open ring
+    /// lacks.
     @Test func aTapSeesTheRingsAsTheyAreDrawn() {
         let line = points([(11, 41), (12, 41), (11, 41)])
         #expect(top([MapArea(id: "a", polygons: [[square(10, 40, side: 4), line]])], 11.5, 41) == "a")
@@ -131,8 +154,8 @@ import Testing
         #expect(top([open], 10.1, 40.9) == nil)
     }
 
-    /// The map draws an edge straight in Web Mercator, where the middle of one from the equator to 70 degrees north lies at
-    /// 44.4 degrees, not at 35.
+    /// The map draws an edge straight in Web Mercator, where the middle of one from the equator to 70 degrees north
+    /// lies at 44.4 degrees, not at 35.
     @Test func anEdgeIsStraightOnTheMap() {
         let area = MapArea(id: "a", polygons: [[points([(0, 0), (40, 70), (0, 70), (0, 0)])]])
         #expect(top([area], 20, 43.9) == nil)
@@ -166,7 +189,7 @@ import Testing
     @Test func areasOfOneColourAreNamedTogether() throws {
         let color = AreaFeatures.fillColor(["b": "red", "a": "red", "c": "blue"])
         let text = String(decoding: try JSONSerialization.data(withJSONObject: color, options: .fragmentsAllowed), as: UTF8.self)
-        #expect(text == #"["match",["get","maqs_id"],["c"],"blue",["a","b"],"red","rgba(0,0,0,0)"]"#)
+        #expect(text == #"["match",["get","maqs_id"],["area:c"],"blue",["area:a","area:b"],"red","rgba(0,0,0,0)"]"#)
     }
 
     /// `match` with nothing to match is no valid expression.
@@ -185,7 +208,8 @@ import Testing
         #expect(colors == ["plain": "rgba(255,0,0,0.5)", "both": "rgba(255,0,0,0.25)", "clear": "rgba(0,0,0,0.0)"])
     }
 
-    /// The accent stands in for no colour and for one the style cannot write; of two areas with one id the last decides.
+    /// The accent stands in for no colour and for one the style cannot write; of two areas with one id the last
+    /// decides.
     @Test func anAreaWithoutAColourTakesTheAccent() throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
         let pattern = Color(uiColor: UIColor(patternImage: image))

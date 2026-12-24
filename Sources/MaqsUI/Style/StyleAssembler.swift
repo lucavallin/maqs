@@ -2,9 +2,9 @@ import Foundation
 
 /// Turns a base style plus the run-time inputs into the one style JSON the map loads.
 ///
-/// The package's own layers (installed-region overlays and the content areas, lines and markers) are part of the assembled
-/// JSON, so a style load needs only their data set again. Works on `JSONSerialization` values, not a model of the style
-/// specification: whatever the base style says and this type does not touch passes through unchanged.
+/// The package's own layers (installed-region overlays and the content areas, lines and markers) are part of the
+/// assembled JSON, so a style load needs only their data set again. Works on `JSONSerialization` values, not a model of
+/// the style specification: whatever the base style says and this type does not touch passes through unchanged.
 enum StyleAssembler {
     private typealias JSON = [String: Any]
 
@@ -274,11 +274,12 @@ enum StyleAssembler {
 
     // MARK: Content
 
-    /// The Shortbread layers that hold the roads: the areas go below the first style layer that draws one, so above the land
-    /// cover, the hillshade and the water. In a style that draws none they go below the overlays.
+    /// The Shortbread layers that hold the roads: the areas go below the first style layer that draws one, so above the
+    /// land cover, the hillshade and the water. In a style that draws none they go below the overlays.
     private static let roadLayers: Set<String> = ["bridges", "street_polygons", "streets"]
 
-    /// The app's areas. The colours are not in the data but in this layer, set with it (``AreaFeatures/fillColor(_:)``).
+    /// The app's areas. The colours are not in the data but in this layer, set with it
+    /// (``AreaFeatures/fillColor(_:)``).
     private static var areasLayer: JSON {
         ["id": "maqs-areas", "type": "fill", "source": "maqs-areas", "paint": ["fill-color": transparent]]
     }

@@ -28,7 +28,8 @@ extension StyleAssemblerTests {
         }
     }
 
-    /// The fill covers the ground, water included, and nothing that is drawn on it: the roads, the overlays and the labels.
+    /// The fill covers the ground, water included, and nothing that is drawn on it: the roads, the overlays and the
+    /// labels.
     @Test(arguments: [false, true])
     func areasSitBelowRoadsAndLabels(dark: Bool) throws {
         let style = try bundled(dark: dark, Self.inputs(dark: dark, overlays: Self.overlays(["veneto"])))
@@ -50,7 +51,8 @@ extension StyleAssemblerTests {
         #expect(above.allSatisfy { $0 >= area })
     }
 
-    /// A custom style without roads: the areas go below its labels and the overlays. Without labels either, on top of it.
+    /// A custom style without roads: the areas go below its labels and the overlays. Without labels either, on top of
+    /// it.
     @Test func withoutRoadsAreasSitBelowTheOverlaysAndTheLabels() throws {
         let style = try assemble(Self.minimal, Self.inputs(overlays: Self.overlays(["v"])))
         #expect(Array(ids(style).prefix(4)) == ["background", "fill", "maqs-areas", "maqs-trails-v-casing"])
@@ -207,7 +209,9 @@ extension StyleAssemblerTests {
         #expect(ids(picture) == ids(before))
         #expect(json(layers(picture).filter { $0["id"] as? String != "maqs-areas" })
             == json(layers(before).filter { $0["id"] as? String != "maqs-areas" }))
-        #expect((try layer(picture, "maqs-areas")["paint"] as? JSON)?["fill-color"] as? String == "#123456")
+        let fill = try layer(picture, "maqs-areas")
+        #expect(fill["type"] as? String == "fill" && fill["source"] as? String == "maqs-areas")
+        #expect((fill["paint"] as? JSON)?["fill-color"] as? String == "#123456")
         #expect(json((sources(picture)["maqs-areas"] as? JSON)?["data"])
             == #"{"features":[{"id":2,"type":"Feature"}],"type":"FeatureCollection"}"#)
         #expect(json((sources(picture)["maqs-markers"] as? JSON)?["data"])

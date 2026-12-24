@@ -68,10 +68,11 @@ struct MapStyles: Sendable, Equatable {
     }
 
     /// The areas the app fills, under the roads, the labels and everything else the app draws. Of two that overlap the
-    /// later one is on top. An app can hand over a few thousand at once: replacing them builds every outline again on the
-    /// main actor, so the cost grows with all their points, while a change of colours or opacities alone leaves the
-    /// outlines as they are and costs little. A tap reports the area under it as ``MapHit/area(_:)``. VoiceOver does not
-    /// read areas, as it does not read lines: say what they mean in the app's own views.
+    /// later one is on top. An app can hand over a few thousand at once: replacing them builds every outline again on
+    /// the main actor, so the cost grows with all their points, while a change of colours or opacities alone leaves the
+    /// outlines as they are and spares the main actor that work. A tap reports the area under it as
+    /// ``MapHit/area(_:)``. VoiceOver does not read areas, as it does not read lines: say what they mean in the app's
+    /// own views.
     public var areas: [MapArea] = [] {
         didSet { if areas != oldValue { coordinator?.showAreas() } }
     }
@@ -113,10 +114,10 @@ struct MapStyles: Sendable, Equatable {
         didSet { if selectedOverlayFeature != oldValue { coordinator?.showSelectedOverlayFeature() } }
     }
 
-    /// Called on the main actor for every single tap on the map, with what the tap touched: the app's markers, tracks and
-    /// lines and the overlays' trails and places in the 44-point square around the touch, topmost first, each once, and the
-    /// one area on top at the touch itself. A tap on nothing has no hits. A tap on the user's location is reported like any
-    /// other, with no hit for the location itself. A double tap zooms the map and is not reported.
+    /// Called on the main actor for every single tap on the map, with what the tap touched: the app's markers, tracks
+    /// and lines and the overlays' trails and places in the 44-point square around the touch, topmost first, each once,
+    /// and the one area on top at the touch itself. A tap on nothing has no hits. A tap on the user's location is
+    /// reported like any other, with no hit for the location itself. A double tap zooms the map and is not reported.
     @ObservationIgnored public var onTap: ((MapTap) -> Void)?
 
     /// Called on the main actor once for each long press on the map (a half-second hold), when it begins, with where it

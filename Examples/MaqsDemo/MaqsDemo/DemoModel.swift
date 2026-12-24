@@ -37,6 +37,8 @@ final class DemoModel {
     private(set) var hasAreas = false
     /// The municipalities the map fills, or none.
     private(set) var areaFill: AreaFill?
+    /// The reads of the municipalities to fill.
+    private(set) var areaReads = AreaFill.Reads()
     /// Elevations from the installed terrain files and, elsewhere, online; `nil` until ``start()`` made it.
     private var terrain: Terrain?
     /// The sight line the map shows, with its profile and places; `nil` when none is shown.
@@ -46,7 +48,8 @@ final class DemoModel {
     private(set) var sightLineProblem: String?
     /// The sheet on screen, if any.
     var sheet: DemoSheet?
-    /// The last problem that is not a pack's own state, or what a tapped area is, for the banner and for the regions sheet that covers it.
+    /// The last problem that is not a pack's own state, or what a tapped area is, for the banner and for the regions
+    /// sheet that covers it.
     var message: String?
     @ObservationIgnored private var started = false
     /// The latest reload of the readers' files; the next one waits for it.
@@ -268,28 +271,33 @@ final class DemoModel {
 
     // MARK: Areas
 
-    /// Fills every municipality of the installed regions by the length of its roads and shows them all, or takes the fill
-    /// off the map.
+    /// Fills every municipality of the installed regions by the length of its roads and shows them all, or takes the
+    /// fill off the map.
     func toggleAreaFill() async {
         guard areaFill == nil else {
             clearAreas()
             return
         }
+        guard let number = areaReads.start() else { return }
         do {
             let clock = ContinuousClock()
             let start = clock.now
             let fill = try await AreaFill.read(from: areas)
             let read = clock.now - start
+            guard areaReads.end(number) else { return }
             areaFill = fill
             map.areas = fill.areas
             logger.info("areas: \(fill.areas.count, privacy: .public) read in \(read, privacy: .public), handed to the map in \(clock.now - start - read, privacy: .public)")
             if let bounds = fill.bounds { map.show(bounds) }
         } catch {
-            report("The municipalities could not be read", error)
+            // Files closed under a read that was given up are no problem to show.
+            if areaReads.end(number) { report("The municipalities could not be read", error) }
         }
     }
 
+    /// Takes the fill off the map, also the one a running read would put there.
     private func clearAreas() {
+        areaReads.drop()
         areaFill = nil
         map.areas = []
     }

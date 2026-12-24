@@ -2,6 +2,7 @@
 import CoreLocation
 import Foundation
 import MapLibre
+import MaqsData
 import MaqsTestSupport
 import SwiftUI
 import Testing
@@ -11,8 +12,8 @@ import UIKit
 @testable import MaqsUI
 
 extension SharedGatewaySuite {
-    /// The app's filled areas on real MapLibre views. The tiles go to a stub server that answers 404, so nothing but the
-    /// app's content is there.
+    /// The app's filled areas on real MapLibre views. The tiles go to a stub server that answers 404, so nothing but
+    /// the app's content is there.
     @MainActor @Suite(.timeLimit(.minutes(1))) struct MapAreasTests {
         private let server = StubServer()
         private let directory: TemporaryDirectory
@@ -38,8 +39,8 @@ extension SharedGatewaySuite {
             return host
         }
 
-        /// `center` moved by the given degrees. At zoom 14 the view shows 0.008 degrees of longitude and 0.009 of latitude either
-        /// side of it, and a thousandth is about 23 and 34 points.
+        /// `center` moved by the given degrees. At zoom 14 the view shows 0.008 degrees of longitude and 0.009 of
+        /// latitude either side of it, and a thousandth is about 23 and 34 points.
         private func at(_ lon: Double, _ lat: Double = 0) -> CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: center.latitude + lat, longitude: center.longitude + lon)
         }
@@ -53,7 +54,7 @@ extension SharedGatewaySuite {
             try #require(host.mapView.style?.source(withIdentifier: "maqs-areas") as? MLNShapeSource)
         }
 
-        /// The ids of the areas in the tiles MapLibre has made.
+        /// The areas in the tiles MapLibre has made, each as the source writes its id.
         private func filled(_ host: MapHost) throws -> Set<String> {
             Set(try source(host).features(matching: nil).compactMap { $0.attribute(forKey: "maqs_id") as? String })
         }
@@ -63,6 +64,16 @@ extension SharedGatewaySuite {
             let layer = try #require(host.mapView.style?.layer(withIdentifier: "maqs-areas") as? MLNFillStyleLayer)
             let object = layer.fillColor.mgl_jsonExpressionObject
             return String(decoding: try JSONSerialization.data(withJSONObject: object, options: .fragmentsAllowed), as: UTF8.self)
+        }
+
+        /// The ids the loaded style has a colour for, each as the source writes it.
+        private func coloured(_ host: MapHost) throws -> Set<String> {
+            let layer = try #require(host.mapView.style?.layer(withIdentifier: "maqs-areas") as? MLNFillStyleLayer)
+            let match = try #require(layer.fillColor.mgl_jsonExpressionObject as? [Any])
+            // "match", what is matched, then labels and colours in turn, and the colour of everything else.
+            return Set(stride(from: 2, to: match.count - 1, by: 2).flatMap { index in
+                match[index] as? [String] ?? [match[index] as? String ?? "no label"]
+            })
         }
 
         private func waitForNextIdle(_ host: MapHost) async throws {
@@ -104,7 +115,7 @@ extension SharedGatewaySuite {
             map.areas = [MapArea(id: "a", polygons: [[ring(-0.01, 0)]], color: .red), MapArea(id: "b", polygons: [[ring(0, 0.01)]])]
             let host = try await show(map)
             defer { host.close() }
-            try #require(try filled(host) == ["a", "b"])
+            try #require(try filled(host) == ["area:a", "area:b"])
             let colors = try fillColor(host)
             let coordinator = host.coordinator
             let loads = coordinator.styleLoads
@@ -112,19 +123,19 @@ extension SharedGatewaySuite {
             map.configuration.labelLanguage = "de"
 
             try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
-            #expect(try filled(host) == ["a", "b"])
+            #expect(try filled(host) == ["area:a", "area:b"])
             #expect(try fillColor(host) == colors)
             #expect(tap(host, at(-0.005)) == [.area("a")])
         }
 
-        /// A few thousand outlines are megabytes, so a change of looks alone must not set them again: the source keeps what
-        /// the test put there.
+        /// A few thousand outlines are megabytes, so a change of looks alone must not set them again: the source keeps
+        /// what the test put there.
         @Test func aNewColourLeavesTheOutlinesAlone() async throws {
             let map = try makeMap()
             map.areas = [MapArea(id: "a", polygons: [[ring(-0.01, 0)]]), MapArea(id: "b", polygons: [[ring(0, 0.01)]])]
             let host = try await show(map)
             defer { host.close() }
-            try #require(try filled(host) == ["a", "b"])
+            try #require(try filled(host) == ["area:a", "area:b"])
             let loads = host.coordinator.styleLoads
             try source(host).shape = MLNShapeCollectionFeature(shapes: [])
             try await waitForNextIdle(host)
@@ -138,7 +149,7 @@ extension SharedGatewaySuite {
 
             map.areas[1] = MapArea(id: "b", polygons: [[ring(0.002, 0.01)]])
             try await waitForNextIdle(host)
-            #expect(try filled(host) == ["a", "b"])
+            #expect(try filled(host) == ["area:a", "area:b"])
             #expect(host.coordinator.styleLoads == loads)
         }
 
@@ -155,7 +166,29 @@ extension SharedGatewaySuite {
             map.areas = [MapArea(id: "a", polygons: [[ring(-0.01, 0)]])]
             try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
 
-            #expect(try filled(host) == ["a"])
+            #expect(try filled(host) == ["area:a"])
+        }
+
+        /// MapLibre reads an array in an expression as a call of the operator its first text names, and raises an
+        /// exception Swift cannot catch when the rest does not fit. An app's ids can be any text, a country's code such
+        /// as "at" too.
+        @Test(arguments: [["at"], ["step"], ["round"], ["case"], ["semiliteral"], ["let"], ["literal"], ["rgb"], ["get"],
+                          ["at", "case", "let", "round", "semiliteral", "step"], ["", "zone"]])
+        func anIDCanBeTheNameOfAnOperator(ids: [String]) async throws {
+            let map = try makeMap()
+            map.areas = ids.map { MapArea(id: $0, polygons: [[ring(-0.01, 0.01)]], color: .red) }
+            let host = try await show(map)
+            defer { host.close() }
+            let drawn = try filled(host)
+            #expect(drawn.count == ids.count)
+            #expect(try coloured(host) == drawn)
+
+            // The same path again once the map shows them, with a colour of its own for each.
+            map.areas = ids.enumerated().map { index, id in
+                MapArea(id: id, polygons: [[ring(-0.01, 0.01)]], opacity: Double(index + 1) / 10)
+            }
+            try await waitForNextIdle(host)
+            #expect(try coloured(host) == drawn)
         }
 
         // MARK: Taps
@@ -184,8 +217,37 @@ extension SharedGatewaySuite {
             #expect(tap(host, at(0.0002)) == [.area("east")])
         }
 
-        /// Of two areas on one spot the later one is on top. A hole is not part of its area, and an area that cannot be seen
-        /// answers all the same.
+        /// The areas lie under the overlays too, so the trail that crosses one comes first.
+        @Test func anAreaUnderATrailComesAfterIt() async throws {
+            let maqs = try await TestRegion.install(on: server, layers: [.basemap, .trails], in: directory)
+            let file = try #require(await maqs.installedPack(TestRegion.id)?.files[.trails]?.first { $0.role == nil }?.url)
+            let trails = try Trails(files: [file])
+            let near = try QueryArea(minLongitude: center.longitude - 0.05, minLatitude: center.latitude - 0.05,
+                                     maxLongitude: center.longitude + 0.05, maxLatitude: center.latitude + 0.05)
+            let first = try #require(await trails.trails(in: near).first)
+            let trail = try #require(await trails.trail(region: first.region, featureID: first.featureID))
+            let point = try #require(trail.path.joined().first {
+                (near.minLatitude...near.maxLatitude).contains($0.latitude)
+                    && (near.minLongitude...near.maxLongitude).contains($0.longitude)
+            })
+            let seams = MapSeams(gatewaySession: server.configuration, connectivity: { AsyncStream { $0.yield(.online) } })
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams)
+            map.overlays = MapOverlays(trails: true)
+            map.areas = [MapArea(id: "ground", polygons: [[ring(-0.1, 0.1, reach: 0.1)]])]
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(point, zoomLevel: 14, animated: false)
+            try await host.waitForStyle { $0.layer(withIdentifier: "maqs-trails-test-line") != nil }
+            try await host.waitUntilDrawn()
+
+            let hits = tap(host, point)
+            #expect(hits.contains(.trail(OverlayFeature(region: first.region, featureID: first.featureID))))
+            #expect(hits.last == .area("ground"))
+            #expect(hits.filter { if case .area = $0 { true } else { false } }.count == 1)
+        }
+
+        /// Of two areas on one spot the later one is on top. A hole is not part of its area, and an area that cannot be
+        /// seen answers all the same.
         @Test func aTapReportsTheAreaOnTop() async throws {
             let map = try makeMap()
             map.areas = [

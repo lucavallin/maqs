@@ -286,7 +286,7 @@ A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active 
 
 A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it as a line with its id. `segments` gives the points back, to fit the camera to them for example.
 
-A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then costs little, because the map keeps the outlines, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
+A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then spares the main actor the outlines, which the map keeps, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
 
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
@@ -667,6 +667,7 @@ MaqsUI/
 │   │                              #   files, the content style
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
 ├── Content/
+│   ├── AreaOutline.swift          # an area's rings as they are drawn, and whether a tap lies in them
 │   ├── AreaFeatures.swift         # the app's areas: the outlines as GeoJSON, the colours as one style expression
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
 │   ├── TrackChunks.swift          # a growing track's points in chunks, each as GeoJSON; which ones changed

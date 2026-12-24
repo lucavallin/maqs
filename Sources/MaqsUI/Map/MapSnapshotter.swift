@@ -155,7 +155,8 @@ import os
         colors: [MapLine.ID: String], markers: [MarkerKey]
     ) async throws(MapError) -> URL {
         try SnapshotStyleFile.write(StyleAssembler.snapshot(
-            style, areas: AreaFeatures.geoJSON(areas), areaColor: AreaFeatures.fillColor(areaColors),
+            style, areas: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas)),
+            areaColor: AreaFeatures.fillColor(areaColors),
             lines: LineFeatures.geoJSON(lines, activeID: nil, colors: colors),
             markers: MarkerFeatures.geoJSON(markers, selectedID: nil)))
     }

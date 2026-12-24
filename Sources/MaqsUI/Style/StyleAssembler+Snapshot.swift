@@ -2,10 +2,10 @@ import Foundation
 import os
 
 extension StyleAssembler {
-    /// The assembled `style` as a still picture draws it: with `areas`, `lines` and `markers`, the GeoJSON a map sets on
-    /// its content sources once the style has loaded, already in them, with `areaColor` as the colour of its areas' layer,
-    /// and with tile and glyph URLs the gateway knows for a picture's (``SnapshotTiles``). The layers, and so the looks,
-    /// are the map's.
+    /// The assembled `style` as a still picture draws it: with `areas`, `lines` and `markers`, the GeoJSON a map sets
+    /// on its content sources once the style has loaded, already in them, with `areaColor` as the colour of its areas'
+    /// layer, and with tile and glyph URLs the gateway knows for a picture's (``SnapshotTiles``). The layers, and so
+    /// the looks, are the map's.
     static func snapshot(
         _ style: String, areas: Data, areaColor: Any, lines: Data, markers: Data
     ) throws(MapError) -> Data {

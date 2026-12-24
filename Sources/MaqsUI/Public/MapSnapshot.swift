@@ -7,8 +7,8 @@ import UIKit
 /// What a still picture of the map shows, for ``MapSnapshotter/snapshot(_:)``: where it looks, its size, and the areas,
 /// lines and markers on it.
 ///
-/// The picture looks straight down with north at the top. The areas, lines and markers look as they do on a ``MaqsMap`` where
-/// none of them is active or selected, so a line without a colour of its own is grey: give the one that matters a
+/// The picture looks straight down with north at the top. The areas, lines and markers look as they do on a ``MaqsMap``
+/// where none of them is active or selected, so a line without a colour of its own is grey: give the one that matters a
 /// ``MapLine/color``. A ``MapTrack`` goes in as a line of its ``MapTrack/segments``. The trails and places of the
 /// installed regions are not drawn.
 public struct MapSnapshotRequest: Sendable {
@@ -79,12 +79,12 @@ public struct MapSnapshot: Sendable {
     public let image: UIImage
     /// Whether every map tile the picture needed is on it.
     ///
-    /// False when a tile was not on the device and the network could not give it: it failed or did not come in time, the
-    /// device was offline, or online tiles are off or paused. False too where a map has a hole: an installed region
+    /// False when a tile was not on the device and the network could not give it: it failed or did not come in time,
+    /// the device was offline, or online tiles are off or paused. False too where a map has a hole: an installed region
     /// without the layer, or whose file cannot be read, and a base pack that does not hold the tile. True where an
     /// installed region's file, or the provider, says that there is nothing on a tile, and where the picture used the
-    /// copy an earlier one kept. The areas, lines and markers are on the picture either way, so an app can show an incomplete
-    /// one and ask again later. Letters that the bundled fonts lack are left out and do not count.
+    /// copy an earlier one kept. The areas, lines and markers are on the picture either way, so an app can show an
+    /// incomplete one and ask again later. Letters that the bundled fonts lack are left out and do not count.
     public let isComplete: Bool
     /// The credits of the sources the picture draws, whether or not they are written on it.
     public let credits: [MapCredit]

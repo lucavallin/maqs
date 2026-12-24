@@ -10,8 +10,8 @@ import Testing
 
 extension SharedGatewaySuite {
     /// Prints what it costs to fill as many areas as Switzerland has municipalities, with as many points (2,130 and
-    /// 211,000, `outline(of:)`'s simplified outlines), and then to change the colour of a few. The target, drawn within 2 s
-    /// on the simulator, is not asserted, because a loaded machine would make it flaky.
+    /// 211,000, `outline(of:)`'s simplified outlines), and then to change the colour of a few. The target, drawn within
+    /// 2 s on the simulator, is not asserted, because a loaded machine would make it flaky.
     @MainActor @Suite(.timeLimit(.minutes(5))) struct AreaFillMeasurement {
         @Test("filling a country's municipalities is measured")
         func fill() async throws {
@@ -56,8 +56,9 @@ extension SharedGatewaySuite {
             let clock = ContinuousClock()
             let first = areas[0].polygons[0][0]
             let west = CLLocationCoordinate2D(latitude: 45.8, longitude: first[0].longitude - 0.01)
+            let outlines = host.coordinator.areaLayer?.outlines ?? []
             let start = clock.now
-            let touched = AreaFeatures.top(areas, at: west)
+            let touched = AreaFeatures.top(outlines, at: west)
             print("areas: a tap looked up in \(clock.now - start)")
             #expect(touched == "0")
             #expect(host.mapView.visibleFeatures(in: host.mapView.bounds, styleLayerIdentifiers: ["maqs-areas"]).count > 1000)
