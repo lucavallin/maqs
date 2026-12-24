@@ -1,7 +1,8 @@
-/// Where a rider is on a road, as the app's map-matcher decided: a segment, the direction of travel along it, and
+/// Where a rider is on a road, as ``RoadMatcher`` or the app decided: a segment, the direction of travel along it, and
 /// how far along it.
 public struct RoadPosition: Sendable {
-    /// The segment the rider is on, from ``Roads/segments(near:within:limit:)`` or ``Roads/segment(_:)``.
+    /// The segment the rider is on, from a ``RoadMatch``, ``Roads/segments(near:within:limit:)`` or
+    /// ``Roads/segment(_:)``.
     public let segment: RoadSegment
     /// The direction of travel, relative to the segment's drawing direction.
     public let direction: TravelDirection

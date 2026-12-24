@@ -2,12 +2,14 @@ import CoreLocation
 import Foundation
 
 /// Road segments from the installed curvature files: what lies near a position, a segment by its way id, and the
-/// corners ahead of a rider matched to a road.
+/// corners ahead of a rider on a road. ``RoadMatcher`` finds the road a rider is on.
 ///
 /// Several files are read together (Triveneto and Veneto may both be installed); a way found in more than one
 /// comes back once, from the first file in the order given. With no files every query answers empty.
 public actor Roads {
     private var files: [LayerFile]
+    /// The roads the matchers have read.
+    private var graph: RoadGraph
 
     /// The region and segment ``cornersAhead(from:distance:)`` starts from for `segment`; for tests of the lookup.
     func startForTesting(of segment: RoadSegment) throws(QueryError) -> (region: String, segment: RoadSegment)? {
@@ -23,6 +25,7 @@ public actor Roads {
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
         self.files = try LayerFile.openAll(files, as: .curvature)
+        self.graph = RoadGraph(files: self.files)
     }
 
     /// Replaces the files this reader answers from, opening every one or none: when one fails the previous files
@@ -35,12 +38,14 @@ public actor Roads {
     /// - Throws: what ``init(files:)`` throws.
     public func setFiles(_ urls: [URL]) throws(QueryError) {
         files = try LayerFile.openAll(urls, as: .curvature)
+        graph = RoadGraph(files: files)
     }
 
     /// The segments within `within` metres of `position`, nearest first.
     ///
-    /// Each result carries the nearest point's distance along the segment and the drawing-direction heading there,
-    /// which is what a map-matcher needs. A way found in more than one file is returned once, from the first file.
+    /// Each result carries the nearest point's distance along the segment and the drawing-direction heading there.
+    /// The nearest is not always the road the rider is on; ``RoadMatcher`` finds that one. A way found in more than
+    /// one file is returned once, from the first file.
     ///
     /// - Parameters:
     ///   - position: A real position; the no-fix value and non-finite values are rejected.
@@ -102,7 +107,7 @@ public actor Roads {
         try SegmentRows.lookUp(id, in: files)?.segment
     }
 
-    /// The corners coming up within `distance` metres of a rider the app has matched to a road.
+    /// The corners coming up within `distance` metres of a rider on a road (``RoadMatcher``).
     ///
     /// The walk follows the road from the position through every open file, from junction to junction: the ends of
     /// segments and, in a file with the curvature layer's `junctions` table, the nodes where roads meet a segment
@@ -158,6 +163,17 @@ public actor Roads {
         let result = try walk.run(from: start, direction: position.direction, along: position.along)
         lookahead = result
         return result
+    }
+
+    /// The state of a match after one more fix, and what it says (``RoadMatcher``).
+    func match(_ fix: PositionFix, after state: MatchState?)
+        throws(QueryError) -> (state: MatchState, match: RoadMatch) {
+        let next = if let resting = state?.resting(at: fix) {
+            resting
+        } else {
+            try MatchState(fix, after: state, in: &graph)
+        }
+        return (next, try next.match(in: &graph))
     }
 
     /// `position` moved a full turn east or west when that brings it within 180° of longitude of `line`'s first

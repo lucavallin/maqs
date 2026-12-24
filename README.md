@@ -191,13 +191,16 @@ let targets = try await places.places(in: cone, kinds: [.peak], limit: 20)
     .map { SightTarget(coordinate: $0.place.coordinate, elevation: $0.place.elevation) }
 let looks = try await terrain.visibility(of: targets, from: Observer(coordinate: here))
 
-// Corners ahead: the app matches the position to a segment, MaqsData walks on from there.
-if let near = try await roads.segments(near: here).first {
-    let position = RoadPosition(segment: near.segment, direction: .forward, along: near.along)
+// Which road the rider is on, from every position the app receives, and the corners ahead on it. One matcher per ride.
+let matcher = RoadMatcher(roads: roads)
+switch try await matcher.update(PositionFix(coordinate: here, accuracy: 5, time: .now, course: 40, speed: 14)) {
+case .road(let position):
     let ahead = try await roads.cornersAhead(from: position, distance: 1_000)
     for corner in ahead.corners {
         print(corner.turn, corner.minRadius, corner.entry, corner.afterFork)  // afterFork: past a guessed branch
     }
+case .offKnownRoads: print("on no road the files hold")                   // such as a residential street
+case .unsure: print("not clear yet")                                      // two roads that haven't parted, a first fix
 }
 
 // Which municipality, district and region this is, smallest first. An area's id is safe to store.
@@ -211,7 +214,7 @@ if let area = try await areas.search("belluno").first {
 }
 ```
 
-Matching a position to a road, and choosing the direction of travel, stay with the app; `MaqsData` returns the segments near a position, with the heading at the nearest point, to match against. Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADR 0016 in [`docs/decisions.md`](docs/decisions.md) gives the rules and the measurements.
+`RoadMatcher` weighs the positions of a ride together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
 
 `MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` from the `MaqsData` one):
 
@@ -550,6 +553,11 @@ MaqsData/
 │   ├── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
 │   ├── LookaheadWalk+Branches.swift # the junction points on a segment and the branches found at each
 │   └── LookaheadWalk+ForkRule.swift # the likeliest branch: same ref, name or highway, then the smallest turn
+├── Matching/
+│   ├── MatchModel.swift           # what makes a road likely: the formulas and their weights
+│   ├── RoadGraph.swift            # the roads near a fix and those that meet at a junction, kept between fixes
+│   ├── RoadGraphSearch.swift      # the distance along the roads from one place to another
+│   └── MatchState.swift           # what the fixes so far say, one step per fix, and the answer
 ├── Areas/
 │   ├── Areas.swift                # the areas a position is in, by id, level or name; outlines, road lengths
 │   └── AreaRows.swift             # the boundaries SQL, row and outline decoding, and the order of areas
@@ -569,6 +577,7 @@ MaqsData/
     ├── Place.swift · PlaceID.swift · PlaceKind.swift · PlaceInCone.swift · BearingCone.swift · QueryArea.swift
     ├── RoadSegment.swift · NearbySegment.swift · RoadPosition.swift · RoadBranch.swift · OneWay.swift
     ├── TravelDirection.swift · Lookahead.swift · PathStep.swift · Fork.swift · UpcomingCorner.swift
+    ├── RoadMatcher.swift · PositionFix.swift · RoadMatch.swift
     ├── Area.swift · AreaOutline.swift
     ├── Corner.swift · Turn.swift · CurvatureAnalysis.swift
     └── QueryError.swift           # why a reader could not open its files or answer; names files, never paths
@@ -680,12 +689,12 @@ Tests/
 │   │                               #   prints timings
 │   └── Support/                    # SyntheticTerrain, GatedTerrain, Golden
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
-│   │                               #   kinds, roads and the lookahead, areas and the point-in-outline test,
-│   │                               #   curvature, polylines, geodesy, files
+│   │                               #   kinds, roads, the lookahead and the matcher, areas and the
+│   │                               #   point-in-outline test, curvature, polylines, geodesy, files
 │   │                               #   removed under an open reader, errors, the synthetic files' schema
 │   │                               #   against the fixtures; QueryMeasurement prints timings
-│   └── Support/                    # LayerFileWriter (+Database) and LayerFileRows, RoadNetwork, the
-│                                   #   lookahead networks and expectWalk, Polyline6Encoder, DataGolden
+│   └── Support/                    # LayerFileWriter (+Database) and LayerFileRows, RoadNetwork,
+│                                   #   SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines,
@@ -1180,9 +1189,8 @@ built. Next:
   each needs its own ADR and adapter.
 
 Out of scope: servers or anything with a bill, rendering tiles from scratch,
-routing and map-matching, app-specific styles, third-party Swift dependencies
-beyond MapLibre, map rendering on macOS, and a second map provider or terrain
-source.
+routing, app-specific styles, third-party Swift dependencies beyond MapLibre,
+map rendering on macOS, and a second map provider or terrain source.
 
 Tried and dropped (ADR 0024): building `terrain-hd` with versatiles instead of
 the `pmtiles` CLI (its archive carries metadata `MaqsTerrain` refuses, so

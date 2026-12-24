@@ -1,0 +1,66 @@
+/// Finds the road a rider is on, one position after another.
+///
+/// It weighs the fixes together, not only the last one, so it doesn't jump to a parallel road, and it follows a turn
+/// or a U-turn within a few fixes. When the rider leaves the roads the curvature layer knows it says so, and when the
+/// fixes fit several answers it is ``RoadMatch/unsure``.
+///
+/// ```swift
+/// let matcher = RoadMatcher(roads: roads)
+/// if case .road(let position) = try await matcher.update(fix) {
+///     let ahead = try await roads.cornersAhead(from: position)
+/// }
+/// ```
+///
+/// One matcher follows one rider. Several can share a ``Roads``, and each keeps following when
+/// ``Roads/setFiles(_:)`` replaces the files. It makes no request, and it neither stores nor logs a position.
+public actor RoadMatcher {
+    private let roads: Roads
+    private var state: MatchState?
+    private var lastMatch = RoadMatch.unsure
+
+    /// Creates a matcher over the files of `roads`.
+    public init(roads: Roads) {
+        self.roads = roads
+    }
+
+    /// The matcher runs on the executor of its reader. An update then reads without suspending, so two overlapping
+    /// calls can't both continue from the same state.
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { roads.unownedExecutor }
+
+    /// Takes the next fix and says which road the rider is on.
+    ///
+    /// Give it every fix, about one a second. After a gap of more than 30 seconds, or a jump faster than 100 metres a
+    /// second, it starts afresh with this fix.
+    ///
+    /// A fix that is not usable is ignored and the last answer repeated: a coordinate that is not real, an accuracy
+    /// that is negative or not a number, or a time that is not after the last one used. A fix that is very inaccurate
+    /// is used, but can't settle on a road by itself. While the rider stands still (a speed below 1 m/s) the answer
+    /// stays as it was; without a speed the matcher can't tell, and after a long stop it may lose the road.
+    ///
+    /// - Returns: The road and the position on it, ``RoadMatch/offKnownRoads`` when the rider is on none of them, or
+    ///   ``RoadMatch/unsure``. The position's segment is the one the files hold now.
+    /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than
+    ///   16 MiB, or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file. The
+    ///   fix is then not counted, and the next one continues from the state before it.
+    public func update(_ fix: PositionFix) async throws(QueryError) -> RoadMatch {
+        guard Geodesy.isValid(fix.coordinate), fix.accuracy.isFinite, fix.accuracy >= 0 else { return lastMatch }
+        if let state, fix.time <= state.fix.time { return lastMatch }
+        let (next, match) = try step(fix)
+        state = next
+        lastMatch = match
+        return match
+    }
+
+    /// One step on the reader, without a suspension: this actor runs on its executor.
+    private func step(_ fix: PositionFix) throws(QueryError) -> (state: MatchState, match: RoadMatch) {
+        try roads.assumeIsolated { [state] roads in
+            Result { () throws(QueryError) in try roads.match(fix, after: state) }
+        }.get()
+    }
+
+    /// Forgets the fixes so far, for a new ride.
+    public func reset() {
+        state = nil
+        lastMatch = .unsure
+    }
+}

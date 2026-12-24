@@ -873,7 +873,7 @@ The target of about 2 s for a full look on local data is met on macOS and missed
 
 ## 0016 — `MaqsData`: trails, places and roads from the installed files
 
-**Date:** 2026-10-27 · **Status:** accepted (owner decisions 2026-10-26); amends ADR 0014 on file protection; amended 2026-12-03: build vs adopt for the SQLite wrapper and FTS5 quoting (*Amendment*, below)
+**Date:** 2026-10-27 · **Status:** accepted (owner decisions 2026-10-26); amends ADR 0014 on file protection; amended 2026-12-03: build vs adopt for the SQLite wrapper and FTS5 quoting (*Amendment*, below); decision 8 superseded by ADR 0041
 
 **Context.** `MaqsData` is the third of the four sub-projects of Phase 4 (ADR 0014). It reads the three SQLite layers of installed regions, on the device and with no network. Three uses set the requirements: the corners coming up while a ride is recorded, the places that lie along a sight line (their `ele` feeds `MaqsTerrain`'s visibility query, ADR 0015), and finding a hiking trail by its number or name. Map-matching stays with the app (ADR 0008). The design is in `docs/superpowers/specs/2026-10-26-maqs-data-design.md`.
 
@@ -885,7 +885,7 @@ The target of about 2 s for a full look on local data is met on macOS and missed
 5. **Places along a line are a cone.** A place counts when its distance is at most `maxDistance` (100 km by default, at most 500 km) and its bearing is within `halfAngle` (5° by default, up to 180°, which is the whole circle) either side, both inclusive, on the sphere the pipeline and `MaqsTerrain` use (6,371,008.8 m). A place under 1 m from the origin has no direction and is left out. Results are nearest first, each with its distance, bearing and offset from the cone's bearing. With a `limit`, the highest `rank_score` are kept and then sorted nearest first. The app builds `SightTarget(coordinate: place.coordinate, elevation: place.elevation)` from each result.
 6. **Tapping the map leads to the record.** `trail(region:featureID:)` and `place(region:featureID:)` take the SQLite row id that overlay features carry. Row ids are valid within one build only, so they appear only beside the region. The stable keys are `TrailID` (`source`, `sourceID`), `PlaceID` and the OSM way id.
 7. **Several files of one layer are read together** (Triveneto and Veneto overlap). A record found in more than one is returned once, the first file in the order given winning. Two files with the same region are `duplicateRegion`.
-8. **Matching stays with the app.** `Roads.segments(near:within:limit:)` returns the segments near a position with the distance, the position along the segment and the drawing-direction heading at the nearest point. Once the app has matched, `cornersAhead(from:distance:)` takes the segment, the direction of travel and the position along it.
+8. **Matching stays with the app** (superseded by ADR 0041: `RoadMatcher`). `Roads.segments(near:within:limit:)` returns the segments near a position with the distance, the position along the segment and the drawing-direction heading at the nearest point. Once the app has matched, `cornersAhead(from:distance:)` takes the segment, the direction of travel and the position along it.
 9. **Opening.** Each file is opened as the URI `file:<percent-encoded path>?immutable=1` with `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI`. A file is accepted only when its `metadata` table has one row, its `layer` matches the reader, its `schema_version` is 1 and the tables and columns the reader needs exist; columns are selected by name and unknown ones are ignored (the compatibility rule). `init` and `setFiles` open every file or none. No query suspends, so `setFiles` cannot interleave with one. Nothing writes, and no `-wal`, `-shm` or `-journal` file appears.
 10. **Errors.** `QueryError` has `cannotOpen`, `wrongLayer`, `unsupportedSchemaVersion`, `incompatibleFile`, `duplicateRegion`, `corruptData`, `unreadable`, `invalidInput` and `unknownSegment`. Messages name a file by its last path component only. `SQLITE_IOERR_SHORT_READ` (a truncated file) is `corruptData`; other `SQLITE_IOERR` codes, `SQLITE_PERM` and `SQLITE_CANTOPEN` are `unreadable`; anything else is `corruptData` with the result code, never the SQL. Logging is `os.Logger`, category `data`: a file opened at info, a rejection at error, never a query, and every position `privacy: .private`.
 11. **The gap report is dropped.** The first design offered to say from which distance along a line no places data was installed. The SQLite files do not record their region's outline and the regions are clipped to admin polygons (since ADR 0020 a region's places cover its box, and the box is still not recorded in the file), so `MaqsData` cannot tell a stretch with no places from a stretch outside every region. A bounding box would claim coverage over land the file does not hold, the pretending that decision 8 of ADR 0015 forbids (unknown, never visible). The app knows the installed regions through `MaqsCore`'s catalog. A report can be added later without breaking the API.
@@ -1876,3 +1876,62 @@ Simplifying leaves between an eighth and just over a third of the municipalities
 - **Road pieces cut exactly at the border:** a road drawn along one would change area at every bend.
 - **A road on a border counted for both sides:** the parent's total would count it twice, or stop being the sum of its parts.
 - **The outlines as a tile overlay:** the outlines are few and answer questions beside being drawn. One file does both.
+
+## 0041 — Which road a position is on
+
+**Date:** 2026-12-24 · **Status:** accepted; amends ADR 0016 (decision 8, matching stays with the app)
+
+**Context.** `cornersAhead(from:)` needs to know which road the rider is on and which way they travel, and until now every app had to find that out itself from `segments(near:)`. The nearest road is a poor answer: a position is off by 5 to 15 m, roads run beside each other, and at every junction several are equally near. The curvature layer adds a difficulty of its own. It holds the roads from motorway down to `unclassified`, with no residential streets, service roads or unpaved roads, so being near a road in the file says little about being on it. A matcher that always names a road is wrong whenever a ride goes through a village.
+
+**Decision.**
+- **`RoadMatcher` in `MaqsData`,** an actor that takes one `PositionFix` after another and answers with a road, `unsure` or `offKnownRoads`. What an app makes of the answer, such as which roads count as ridden, stays with the app.
+- **A hidden Markov model, one step per fix.** The states are the places near the fix the rider can be at, each a road, a direction and a distance along it, plus one state for being on no known road. The forward pass keeps how likely each is given all fixes so far. This is the usual way to match positions to roads; the off-road state is what this layer needs beside it.
+- **Places** are looked for within `min(100, max(30, 2 × accuracy))` m, the nearest 8, each in the directions its one-way allows. A road the rider was just on is looked for up to 4 standard deviations away, because at an accuracy of 15 m one fix in twenty or so falls outside the first radius. A road that comes close twice, as the legs of a switchback do, is two places.
+- **Being off the known roads** costs a constant for the position and another for the course, so it wins when the roads nearby fit worse than that. A road costs a little more as the accuracy gets worse than 10 m, up to the position's constant at about 33 m, so a fix that vague can't settle on a road by itself.
+- **From one fix to the next** the way along the roads is compared with the straight line. The search goes through the junctions, never against a one-way and never turning round; turning round on a road has a cost of its own. Leaving the known roads and coming back is always possible and has a cost too. It also bridges what the file can't connect: a gap in the data, two roads that only meet in another region's file, and files without the `junctions` table (`data-2026-10`), whose roads are linked at their ends only.
+- **A rider who stands still** (a speed below 1 m/s, within 4 standard deviations of the last fix that counted) adds nothing: the state stays as it was. Without this rule two minutes at a light took the rider off the road, because the fixes jump about and each jump costs a little. A receiver that gives no speed doesn't get the rule.
+- **An answer must be clear.** The best place has to beat every other place and the off-road state by a margin of 1.5, about 9 to 2; otherwise the answer is `unsure`. Places within 20 m of road of each other, one ahead of the other, count together, so passing from one way of a road to the next is not a doubt. At a fork the roads compete until they part.
+- **A fresh start** after 30 s without a fix or a jump faster than 100 m/s. A fix that can't be used (no real coordinate, a negative accuracy, a time that isn't later) is ignored and the last answer repeated.
+- **The weights are constants in `MatchModel`,** in one place for this pass and for matching a recorded track later. They are not public: an app has no way to choose better ones.
+- **The matcher runs on its reader's executor** (`unownedExecutor`), so a step reads the files without suspending and two overlapping calls can't continue from the same state. `Roads` keeps the roads and junctions it has read, up to 100,000 vertices, junction points and branches, a few megabytes, and then drops them all; `setFiles(_:)` drops them too. A ride goes on across it, because the state holds way ids and no row ids.
+- **Roads are known by their way id,** so a way that two regions' files share is one road, read from the first file.
+
+**The weights.** Costs are negative logarithms of likelihoods.
+
+| What | Weight |
+|---|---|
+| Distance from the road | normal, standard deviation `max(5, accuracy)` m |
+| Course against the road's heading, above 3 m/s | normal, 20°, at most 6 |
+| Vagueness of the fix | ln(accuracy / 10), from 0 to 1.2 |
+| On no known road | 1.2, and 1.0 more when the course counts |
+| Way along the roads against the straight line | difference / (3.2 × deviation) |
+| Turning round on a road | 3 |
+| Leaving the known roads, coming back | 8, 9 |
+| Margin of a clear answer | 1.5 |
+
+**How it was tuned and measured.** On made-up trips over the real roads of the locally built `switzerland` and `emilia-romagna` files, from the extracts of 2026-12-22. No recorded ride of anyone was used. A trip follows the roads for 20 km at speeds that suit them, with stops, and turns off onto residential streets two or three times, for 440 m in the median. It gives one fix a second with a random error of 5 or 10 m on each axis, a stated accuracy of the same size, and a course that lags in bends.
+
+The weights come from a search over 48 trips (seed `tune-1`), with a prototype outside the package. The numbers below come from `RoadMatcher` itself, on 200 other trips (seed `eval-1`, 100 in each file, 3,739 km on the file's roads and 268 km on streets it leaves out), which were not looked at before the weights were final:
+
+| Share of the distance | Target | Error 5 m | Error 10 m | For comparison, 15 m | 10 m, drifting |
+|---|---|---|---|---|---|
+| on a road, another road named | under 0.5 % | 0.18 % | 0.41 % | 0.53 % | 0.61 % |
+| on a road, `unsure` or `offKnownRoads` | under 5 % | 1.8 % | 3.4 % | 9.9 % | 5.4 % |
+| on a street, a road named | under 5 % | 1.6 % | 2.3 % | 2.2 % | 3.4 % |
+
+- A road counts as right when the trip rides it within 30 m of the position, because at a junction the error decides which of two is nearer. Counted by the way at the exact position, another 1.3 % (5 m) and 2.2 % (10 m) have the neighbouring one. The direction is wrong for 0.01 % (5 m) and 0.02 % (10 m).
+- *Drifting* means that the error changes slowly, over about 20 s, instead of anew each second. Real receivers behave more like that, so the column is the fairer warning: two of its numbers miss the targets set for the others.
+- The same trips moved 20 m to the right, as on a street that runs beside a road all the way: a road is named for 0.7 % of the distance at 5 m and 4.3 % at 10 m, and the answer is `unsure` for 0.3 % and 5.7 %.
+- An update takes 0.03 to 0.05 ms on average in a release build on a Mac, 0.5 ms or less for 99 in 100, and 14 ms at the longest. On a phone it is not measured, and neither is a real ride.
+
+**Consequences.**
+- An app gets the corners ahead from its positions with two calls and no geometry of its own.
+- On a street the layer leaves out, close beside a road and in the same direction, a fix can't tell the two apart when its error is as large as the gap. The numbers above show how often.
+- Around a junction with a street the layer leaves out, the road is still named for a few fixes after the rider turned off it, and it is named again a few fixes after they are back.
+- `segments(near:)` stays, for apps that match in another way or only want the roads around a point.
+
+**Rejected.**
+- **The nearest road, or the nearest that fits the course:** it changes road at every junction and can't say that the rider is on none.
+- **A map-matching library** (Valhalla's Meili and others): each brings its own road graph in its own format, beside the file that already has the roads, and is a dependency far larger than the few hundred lines here.
+- **Adding residential streets to the curvature layer,** so that every road is known: the file is over its size target already (ADR 0011), and nobody asks for the corners of a residential street.
+- **A distance limit instead of an off-road state:** a street 20 m beside a road passes every limit that a normal position error passes.

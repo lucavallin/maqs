@@ -1,7 +1,7 @@
 # ``MaqsData``
 
 Query the trails, places, roads and administrative areas of the installed regions offline: search by name, what lies in
-a cone or a box, the corners ahead on a road, and the municipality a position is in.
+a cone or a box, the road a rider is on, the corners ahead on it, and the municipality a position is in.
 
 ## Overview
 
@@ -20,6 +20,8 @@ the tables and columns it reads, and no view. Every failure is a ``QueryError``,
 component, never its full path. Its messages are in English; an app that localizes switches on the cases. The module
 makes no network request, so a trail outside the installed regions cannot be found. It builds for iOS and macOS alike
 and draws nothing.
+
+``RoadMatcher`` finds the road a rider is on from one position after another, over the files of a ``Roads``.
 
 ``Curvature`` measures a recorded track with the corner formula the pipeline applies to roads, so its score and corners
 compare with those stored in the curvature files; it reads no file.
@@ -64,6 +66,12 @@ compare with those stored in the curvature files; it reads no file.
 - ``UpcomingCorner``
 - ``Corner``
 - ``Turn``
+
+### Which road a rider is on
+
+- ``RoadMatcher``
+- ``PositionFix``
+- ``RoadMatch``
 
 ### Administrative areas
 
