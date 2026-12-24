@@ -31,7 +31,7 @@ final class SnapshotTiles: Sendable {
     }
 
     /// Ends the wait for the network: the tiles still on their way, and every later one the network would have to
-    /// answer, are missing.
+    /// answer, come from what is on the phone, or are missing.
     func stopWaiting() {
         let tasks = state.withLock { state in
             state.isLate = true
@@ -62,9 +62,14 @@ final class SnapshotTiles: Sendable {
         state.withLock { if $0.picture == tile.picture { $0.missing += 1 } }
     }
 
+    /// Whether the picture `tile` belongs to waits for the network no more. An earlier picture has been given up or
+    /// drawn, so nobody waits for its tiles.
+    fileprivate func isLate(_ tile: SnapshotTile) -> Bool {
+        state.withLock { $0.isLate || $0.picture != tile.picture }
+    }
+
     fileprivate func wait(for task: URLSessionDataTask, of tile: SnapshotTile) {
         let isLate = state.withLock { state in
-            // An earlier picture has been given up or drawn: nobody waits for its tile.
             guard state.picture == tile.picture, !state.isLate else { return true }
             state.tasks.append(task)
             return false
@@ -94,6 +99,9 @@ struct SnapshotTile: Sendable {
         else { return answer }
         return Self.askedAgain(hasCopy ? 304 : 204, none, Data()) ?? answer
     }
+
+    /// Whether the picture no longer waits for the network.
+    var isLate: Bool { SnapshotTiles.shared.isLate(self) }
 
     /// The gateway sent the tile to the network with `task`.
     func isWaiting(for task: URLSessionDataTask) {

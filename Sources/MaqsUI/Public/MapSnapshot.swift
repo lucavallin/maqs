@@ -34,9 +34,9 @@ public struct MapSnapshotRequest: Sendable {
     public var lines: [MapLine]
     /// The markers on the picture, drawn as ``MaqsMap/markers`` are, above the lines.
     public var markers: [MapMarker]
-    /// Whether the credits are written along the bottom of the picture. The data's licences ask for them wherever the
-    /// picture is shown: an app that turns this off, for a thumbnail too small to read them on, shows
-    /// ``MapSnapshot/credits`` beside the picture.
+    /// Whether the credits are written along the bottom of the picture, where they fit. The data's licences ask for them
+    /// wherever the picture is shown: when ``MapSnapshot/drawsCredits`` is false, because this is or because the picture
+    /// is too small, the app shows ``MapSnapshot/credits`` beside it.
     public var drawsCredits: Bool
     /// The longest the whole call may take, the wait behind other pictures included.
     public var timeout: Duration
@@ -73,14 +73,20 @@ public struct MapSnapshot: Sendable {
     public let image: UIImage
     /// Whether every map tile the picture needed is on it.
     ///
-    /// False when a tile failed or did not come in time, when the device was offline outside the installed regions,
-    /// while online tiles are off or paused, and when a base pack answered for a tile it does not hold, where the map
-    /// has a hole too. True where an installed region, or the provider, says that there is nothing on a tile, and where
-    /// the picture used the copy an earlier one kept. The lines and markers are on the picture either way, so an app can
-    /// show an incomplete one and ask again later. Letters that the bundled fonts lack are left out and do not count.
+    /// False when a tile was not on the device and the network could not give it: it failed or did not come in time, the
+    /// device was offline, or online tiles are off or paused. False too where a map has a hole: an installed region
+    /// without the layer, or whose file cannot be read, and a base pack that does not hold the tile. True where an
+    /// installed region's file, or the provider, says that there is nothing on a tile, and where the picture used the
+    /// copy an earlier one kept. The lines and markers are on the picture either way, so an app can show an incomplete
+    /// one and ask again later. Letters that the bundled fonts lack are left out and do not count.
     public let isComplete: Bool
     /// The credits of the sources the picture draws, whether or not they are written on it.
     public let credits: [MapCredit]
+    /// Whether ``credits`` are written on ``image``. When this is false, for whatever reason, the app shows them beside
+    /// the picture: the data's licences ask for them. It is false when the request turned them off, and when the picture
+    /// is too small to write them whole in the lower third of its height.
+    /// Today's credits fit on 150 by 120 points, or on 210 by 80.
+    public let drawsCredits: Bool
     let camera: SnapshotCamera
 
     /// Where `coordinate` is on the picture, in points from its top left corner; outside the picture's bounds for a place

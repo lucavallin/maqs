@@ -174,6 +174,7 @@ extension SharedGatewaySuite {
             let without = try await snapshotter.snapshot(request())
             try keep(with, "credits")
             #expect(!with.credits.isEmpty)
+            #expect(with.drawsCredits && !without.drawsCredits)
             #expect(with.credits == without.credits)
             let (drawn, plain) = (try Pixels(with.image), try Pixels(without.image))
             let corner = CGPoint(x: 1, y: Self.size.height - 1)
@@ -182,7 +183,66 @@ extension SharedGatewaySuite {
             #expect(try drawn.largestDifference(from: plain, aboveRow: 200) <= 2)
         }
 
+        /// Too small to write the credits on whole without covering the map: the picture says that they are not there.
+        @Test(arguments: [CGSize(width: 120, height: 90), CGSize(width: 60, height: 50), CGSize(width: 60, height: 400),
+                          CGSize(width: 7, height: 200)])
+        func aPictureTooSmallForTheCreditsSaysSo(_ size: CGSize) async throws {
+            let snapshotter = try await offlineInTheRegion()
+            var request = request(drawsCredits: true)
+            request.size = size
+            let snapshot = try await snapshotter.snapshot(request)
+            try keep(snapshot, "small-\(Int(size.width))x\(Int(size.height))")
+            #expect(!snapshot.drawsCredits)
+            #expect(!snapshot.credits.isEmpty)
+            request.drawsCredits = false
+            let plain = try Pixels(try await snapshotter.snapshot(request).image)
+            #expect(try Pixels(snapshot.image).largestDifference(from: plain, aboveRow: plain.height) <= 2)
+        }
+
+        /// The sizes the documentation gives for the credits of today's sources.
+        @Test(arguments: [(150.0, 120.0, true), (210, 80, true), (140, 100, false), (200, 70, false), (70, 400, false)])
+        func theSizesTheCreditsFit(_ width: Double, _ height: Double, _ fits: Bool) {
+            let text = CreditsLabel.text([
+                "© OpenStreetMap contributors", "ESA WorldCover 2021 (CC BY 4.0)", "© Mapterhorn",
+            ].map { MapCredit(text: $0, url: nil) })
+            #expect((CreditsLabel.plate(for: text, in: CGSize(width: width, height: height)) != nil) == fits)
+        }
+
         // MARK: Missing tiles
+
+        /// A region whose basemap file cannot be read is drawn without it, and says so.
+        @Test func aRegionWithADamagedBasemapIsNotComplete() async throws {
+            let maqs = try await TestRegion.installEveryMapLayer(on: server, in: directory)
+            let files = try #require(FileManager.default.enumerator(at: directory.url, includingPropertiesForKeys: nil))
+            let basemap = try #require(files.compactMap { $0 as? URL }.first { $0.lastPathComponent.hasSuffix("basemap.v1.pmtiles") })
+            try Data("damaged".utf8).write(to: basemap)
+            let snapshot = try await snapshotter(maqs, seams(.offline)).snapshot(request())
+            #expect(!snapshot.isComplete)
+        }
+
+        /// The provider never answers and a base pack holds the area: the picture is drawn from it when its time for the
+        /// network is over.
+        @Test func aLatePictureIsDrawnFromABasePack() async throws {
+            let (asked, signal) = AsyncStream<Void>.makeStream()
+            let snapshotter = try await online { _, _, _, _ in
+                signal.yield()
+                return nil
+            }
+            try await waitUntil { snapshotter.map.styles != nil }
+            let pack = try Fixtures.url("test/test-basemap.v1.pmtiles")
+            GatewayState.shared.setTable(RoutingTable(regions: [], basePacks: [LocalArchive(
+                pack: .base("base-test"), layer: .basemap, url: pack, minZoom: 0, maxZoom: 14,
+                bounds: BoundingBox(minLon: 12.21, minLat: 46.08, maxLon: 12.29, maxLat: 46.13), dataDate: nil)]))
+            var request = request(zoom: 14)
+            request.timeout = .seconds(60)
+            let work = Task { [request] in try await snapshotter.snapshot(request) }
+            for await _ in asked { break }
+            SnapshotTiles.shared.stopWaiting()
+            let snapshot = try await work.value
+            try keep(snapshot, "late")
+            #expect(snapshot.isComplete)
+            #expect(try Pixels(snapshot.image).colors.count > Self.drawnColors)
+        }
 
         @Test func missingTilesGiveAnIncompleteImage() async throws {
             let snapshotter = try await offlineInTheRegion()

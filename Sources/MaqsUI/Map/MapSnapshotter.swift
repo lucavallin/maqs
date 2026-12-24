@@ -100,9 +100,10 @@ import os
         }
         let missing = SnapshotTiles.shared.missing
         logger.info("map snapshot drawn: \(missing, privacy: .public) tiles missing")
-        return MapSnapshot(
-            image: Self.finish(drawn, camera, credits: request.drawsCredits ? credits : [], dark: request.dark),
-            isComplete: missing == 0, credits: credits, camera: camera)
+        let (image, drawsCredits) = Self.finish(
+            drawn, camera, credits: request.drawsCredits ? credits : [], dark: request.dark)
+        return MapSnapshot(image: image, isComplete: missing == 0, credits: credits, drawsCredits: drawsCredits,
+                           camera: camera)
     }
 
     /// The styles of the installed packs, once they have been read and built.
@@ -147,16 +148,19 @@ import os
             markers: MarkerFeatures.geoJSON(markers, selectedID: nil)))
     }
 
-    /// Cuts the picture out of what MapLibre drew and writes the credits on it.
-    private static func finish(_ drawn: UIImage, _ camera: SnapshotCamera, credits: [MapCredit], dark: Bool) -> UIImage {
+    /// Cuts the picture out of what MapLibre drew and writes the credits on it, when they fit.
+    private static func finish(_ drawn: UIImage, _ camera: SnapshotCamera, credits: [MapCredit],
+                               dark: Bool) -> (image: UIImage, drawsCredits: Bool) {
         let format = UIGraphicsImageRendererFormat()
         format.scale = camera.scale
         format.opaque = true
         format.preferredRange = .standard
-        return UIGraphicsImageRenderer(size: camera.size, format: format).image { _ in
+        var drawsCredits = false
+        let image = UIGraphicsImageRenderer(size: camera.size, format: format).image { _ in
             drawn.draw(at: CGPoint(x: -camera.origin.x, y: -camera.origin.y))
-            CreditsLabel.draw(credits, in: camera.size, dark: dark)
+            drawsCredits = CreditsLabel.draw(credits, in: camera.size, dark: dark)
         }
+        return (image, drawsCredits)
     }
 }
 

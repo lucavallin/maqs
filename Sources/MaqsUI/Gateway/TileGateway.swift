@@ -22,6 +22,8 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
         var task: URLSessionDataTask?
         /// Set when a still picture asks.
         var tile: SnapshotTile?
+        /// The tile, when it was routed to the network.
+        var online: OnlineTile?
         var stopped = false
         /// The run loop of the thread that called `startLoading`, and the modes the answer may run in: the default one
         /// and the one that thread was running in. The client is called there.
@@ -52,10 +54,13 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
         switch gateway.start(tile?.request ?? request) {
         case .answer(let answer):
             deliver(answer)
+        case .online(let online) where tile?.isLate == true:
+            deliver(gateway.answerWithoutNetwork(online))
         case .online(let online):
             // Recorded before the task exists: its answer can arrive before `send` returns.
             loading.withLock { loading in
                 let runLoop = CFRunLoopGetCurrent()
+                loading.online = online
                 loading.runLoop = runLoop
                 loading.modes = [.defaultMode]
                 if let current = CFRunLoopCopyCurrentMode(runLoop), current != .defaultMode {
@@ -109,8 +114,7 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
     }
 
     private func deliver(_ answer: TileAnswer) {
-        let tile = loading.withLock { $0.tile }
-        switch tile?.answer(answer) ?? answer {
+        switch forPicture(answer) ?? answer {
         case .response(let response, let body):
             // MapLibre's session has no URL cache; its ambient cache stores what it receives on its own.
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -122,5 +126,16 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
         case .failure(let error):
             client?.urlProtocol(self, didFailWithError: error)
         }
+    }
+
+    /// What a still picture is told instead of `answer`; nil when a map asks. A request that was cancelled while its
+    /// load goes on is one the picture stopped waiting for: what is on the phone answers, as when the network fails.
+    private func forPicture(_ answer: TileAnswer) -> TileAnswer? {
+        let (tile, online) = loading.withLock { ($0.tile, $0.online) }
+        guard let tile else { return nil }
+        if let online, case .failure(let error as URLError) = answer, error.code == .cancelled {
+            return tile.answer(GatewayState.shared.answerWithoutNetwork(online))
+        }
+        return tile.answer(answer)
     }
 }

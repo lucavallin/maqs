@@ -46,6 +46,17 @@ extension SharedGatewaySuite.TileGatewayTests {
             #expect(SnapshotTiles.shared.missing == 1)
         }
 
+        /// A region installed without the layer, or whose archive of it cannot be opened: a map has a hole there.
+        @Test func aRegionWithoutAnArchiveOfTheLayerIsMissingATile() async throws {
+            GatewayState.shared.setTable(RoutingTable(
+                regions: [InstalledRegion(id: "test", bbox: Tests.regionBox, archives: [])], basePacks: []))
+            gateway.configure()
+            #expect(try await get(Tests.inside).1.statusCode == 204)
+            #expect(SnapshotTiles.shared.missing == 1)
+            #expect(try await gateway.get(Tests.inside).1.statusCode == 204)
+            #expect(SnapshotTiles.shared.missing == 1)
+        }
+
         /// The mark never leaves the device, and the provider's expiry stays.
         @Test func anOnlineTileKeepsItsExpiryAndTheProviderNeverSeesTheMark() async throws {
             gateway.server.route(try Tests.url(Tests.outside), headers: ["Cache-Control": "max-age=60", "ETag": "\"a\""],
@@ -110,6 +121,26 @@ extension SharedGatewaySuite.TileGatewayTests {
             #expect(SnapshotTiles.shared.missing == 1)
             #expect(try await get(Tests.outside).1.statusCode == 204)
             #expect(SnapshotTiles.shared.missing == 2)
+        }
+
+        /// The network never answers. Once the picture waits no more, the tile under way and the ones still to come are
+        /// taken from the phone, as a map takes them when the network fails, and the later ones are not sent at all.
+        @Test(arguments: ["ring", "base pack"])
+        func aPictureThatStoppedWaitingTakesWhatIsOnThePhone(_ source: String) async throws {
+            let body = Data("stored".utf8)
+            let border = Tests.tile(lon: 12.0, lat: 46.07)
+            let tile = source == "ring" ? TileRequest(layer: .basemap, z: border.z, x: border.x - 1, y: border.y) : Tests.outside
+            let archive = try gateway.writeArchive("a.pmtiles", [(tile, body)])
+            GatewayState.shared.setTable(source == "ring" ? Tests.region(archive) : Tests.basePack(archive))
+            gateway.server.route(try Tests.url(tile)) { _ in StubResponse(body: Data("late".utf8), gate: StubGate()) }
+            gateway.configure()
+            async let underWay = get(tile)
+            try await Tests.waitUntil { gateway.server.requests.count == 1 }
+            SnapshotTiles.shared.stopWaiting()
+            #expect(try await underWay.0 == body)
+            #expect(try await get(tile).0 == body)
+            #expect(gateway.server.requests.count == 1)
+            #expect(SnapshotTiles.shared.missing == 0)
         }
 
         @Test func aNewPictureStartsItsOwnCount() async throws {

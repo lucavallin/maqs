@@ -48,8 +48,8 @@ struct GatewayCounters: Sendable, Equatable {
 enum TileAnswer: Sendable {
     case response(HTTPURLResponse, Data)
     /// A 204 for a tile nothing could answer for, though there may be one: a base pack covers it and lacks it, or the
-    /// installed archive that should have it cannot be read. A map draws a hole there; a still picture counts it as
-    /// missing.
+    /// installed region it is in has no archive for it, or none that can be read. A map draws a hole there; a still
+    /// picture counts it as missing.
     case hole(HTTPURLResponse)
     case failure(any Error)
 }
@@ -286,7 +286,7 @@ final class GatewayState: Sendable {
             return .answer(read(tile, from: archive, for: url))
         case .empty:
             count(\.empty)
-            return .answer(Self.localAnswer(nil, for: url))
+            return .answer(Self.hole(for: url))
         case .fallback:
             return .answer(fallback(tile, for: url))
         case .stale:
@@ -331,6 +331,11 @@ final class GatewayState: Sendable {
         case .unreachable: return .answer(fallback(online.tile, for: online.url))
         case .stale: return .answer(fallback(online.tile, for: online.url, stale: true))
         }
+    }
+
+    /// The answer for a tile ``start(_:)`` routed online that is not to wait for the network: what is on the phone.
+    func answerWithoutNetwork(_ online: OnlineTile) -> TileAnswer {
+        fallback(online.tile, for: online.url)
     }
 
     /// What goes out for `online` under `templates`: MapLibre's request as it came when its URL is a tile of those
