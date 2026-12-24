@@ -590,7 +590,8 @@ MaqsData/
 │   ├── SegmentRows.swift          # the segments SQL and row decoding
 │   ├── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
 │   ├── LookaheadWalk+Branches.swift # the junction points on a segment and the branches found at each
-│   └── LookaheadWalk+ForkRule.swift # the likeliest branch: same ref, name or highway, then the smallest turn
+│   ├── LookaheadWalk+ForkRule.swift # the likeliest branch: same ref, name or highway, then the smallest turn
+│   └── ForkTags.swift             # a segment's ref, name and highway as the fork rule compares them
 ├── Matching/
 │   ├── MatchModel.swift           # what makes a road likely: the formulas and their weights
 │   ├── RoadGraph.swift            # the roads near a fix and those that meet at a junction, kept between fixes

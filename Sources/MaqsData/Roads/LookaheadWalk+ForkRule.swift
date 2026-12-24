@@ -6,7 +6,7 @@ extension LookaheadWalk {
     /// Turns closer than this, in degrees, are a tie: mirrored branches differ only by floating-point rounding.
     private static let turnTie = 1e-6
     /// The fork rule's tags, in the order they narrow the branches.
-    private static let rules: [(reason: Fork.Reason, tag: @Sendable (RoadSegment) -> String?)] = [
+    private static let rules: [(reason: Fork.Reason, tag: @Sendable (ForkTags) -> String?)] = [
         (.sameRef, { $0.ref }), (.sameName, { $0.name }), (.sameHighway, { $0.highway }),
     ]
 
@@ -14,12 +14,19 @@ extension LookaheadWalk {
     ///
     /// Each rule keeps the branches whose tag equals the path's last one, when at least one does; then the smallest
     /// turn decides, ties going to the earlier branch (lower way id, then `forward`).
-    func choose(among branches: [Entry], arrivingOn entry: Entry, over stretch: Stretch) -> (Entry, Fork.Reason) {
+    func choose(among branches: [Entry], arrivingOn entry: Entry, over stretch: Stretch)
+        throws(QueryError) -> (Entry, Fork.Reason) {
         var remaining = branches
         var reason = Fork.Reason.smallestTurn
         for (rule, tag) in Self.rules {
             guard let wanted = carried[rule] else { continue }
-            let matching = remaining.filter { Self.normalised(tag($0.segment)) == wanted }
+            var matching: [Entry] = []
+            for branch in remaining {
+                guard let value = tag(try branch.stored.tagsForForks()) else { continue }
+                // Two equal tags are compared to their ends.
+                try branch.stored.file.spend(min(value.utf8.count, wanted.utf8.count))
+                if value == wanted { matching.append(branch) }
+            }
             if !matching.isEmpty, matching.count < remaining.count {
                 remaining = matching
                 reason = rule
@@ -44,16 +51,11 @@ extension LookaheadWalk {
     }
 
     /// Keeps the segment's tags that are set as the path's last ones.
-    mutating func carry(_ segment: RoadSegment) {
+    mutating func carry(_ stored: SegmentRows.StoredSegment) throws(QueryError) {
+        let tags = try stored.tagsForForks()
         for (rule, tag) in Self.rules {
-            if let value = Self.normalised(tag(segment)) { carried[rule] = value }
+            if let value = tag(tags) { carried[rule] = value }
         }
-    }
-
-    /// `text` trimmed, its runs of whitespace collapsed to one space and lowercased; nil when nothing is left.
-    private static func normalised(_ text: String?) -> String? {
-        guard let words = text?.split(whereSeparator: \.isWhitespace), !words.isEmpty else { return nil }
-        return words.joined(separator: " ").lowercased()
     }
 
     /// `along` moved `metres` in `direction`, kept inside `stretch`.

@@ -153,7 +153,7 @@ struct LookaheadWalk {
             }
             let nodeDistance = step.ahead(point.along, entry.direction)
             covered[entry.segment.id, default: []].append(stretch)
-            carry(entry.segment)
+            try carry(entry.stored)
             collectCorners(on: entry, from: entryDistance, to: nodeDistance, measuredFrom: step)
             if nodeDistance >= distance { return finish(.reachedDistance) }
 
@@ -170,7 +170,7 @@ struct LookaheadWalk {
                 // The turn onto each branch is measured along its line and this road's.
                 let vertices = open.reduce(entry.segment.geometry.count) { $0 + $1.segment.geometry.count }
                 try entry.stored.file.spend(vertices * MemoryLayout<CLLocationCoordinate2D>.stride)
-                let (choice, reason) = choose(among: open, arrivingOn: entry, over: stretch)
+                let (choice, reason) = try choose(among: open, arrivingOn: entry, over: stretch)
                 chosen = choice
                 forks.append(Fork(
                     distance: nodeDistance, chosen: choice.branch,

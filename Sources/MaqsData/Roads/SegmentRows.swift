@@ -49,12 +49,25 @@ enum SegmentRows {
         let file: LayerFile
         /// The place of ``file`` among the reader's files.
         let fileIndex: Int
+        /// The tags the fork rule compares, once it has asked for them. The matcher, which keeps segments, never does.
+        private var forkTags: ForkTags?
 
         init(segment: RoadSegment, rowID: Int64, file: LayerFile, fileIndex: Int) {
             self.segment = segment
             self.rowID = rowID
             self.file = file
             self.fileIndex = fileIndex
+        }
+
+        /// The segment's tags as the fork rule compares them. A walk asks for them again on every stretch, so they are
+        /// normalised, and counted, once.
+        func tagsForForks() throws(QueryError) -> ForkTags {
+            if let forkTags { return forkTags }
+            let length = [segment.ref, segment.name, segment.highway].reduce(0) { $0 + ($1?.utf8.count ?? 0) }
+            try file.spend(length * ReadBudget.normalisedCharacter)
+            let tags = ForkTags(segment)
+            forkTags = tags
+            return tags
         }
     }
 

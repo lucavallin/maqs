@@ -26,6 +26,8 @@ final class ReadBudget {
     static let road = 1_000
     /// Units for a branch at a junction or an entry of a search, with its places in the tables of what was seen.
     static let branch = 300
+    /// Units for each byte of a tag that is normalised, which goes through its characters several times.
+    static let normalisedCharacter = 10
     /// Units for one instruction of SQLite's virtual machine.
     static let instruction = 4
     /// Units for a page of the file that SQLite goes through. An ordinary row takes about two.

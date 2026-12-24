@@ -125,4 +125,31 @@ import Testing
             }
         }
     }
+
+    // MARK: Tags along a road
+
+    /// A straight road of 6 km that a side road leaves every 100 m, with a name of a million characters.
+    @Test func theTagsOfALongRoadCountOnce() async throws {
+        typealias Way = RoadNetwork.Way
+        let road = Way(100, (0...60).map { (Int64($0), Double($0) * 100, 0.0) })
+        let sides = (1..<60).map { index -> Way in
+            let (id, x) = (Int64(index), Double(index) * 100)
+            return Way(1_000 + id, [(id, x, 0), (1_000 + id, x, 80)])
+        }
+        let url = directory.url.appending(path: "roads.sqlite")
+        try RoadNetwork([road] + sides).write(to: url, junctions: .derived)
+        try LayerFileWriter.execute(
+            "UPDATE segments SET name = replace(hex(zeroblob(500000)), '0', 'n') WHERE osm_way_id = 100", in: url)
+        let segment = try #require(try await Roads(files: [url]).segment(100))
+        let start = RoadPosition(segment: segment, direction: .forward, along: 0)
+        // Reading the name takes 3 million units, the walk without it under 2, and normalising it 10.
+        await expectDamaged("more data at one place") {
+            _ = try await Roads(files: [url], limit: 8_000_000).cornersAhead(from: start, distance: 6_000)
+        }
+        // At each of the 59 junctions it is compared, which takes a million, and not normalised again, which would take 10.
+        let ahead = try await Roads(files: [url], limit: 100_000_000).cornersAhead(from: start, distance: 6_000)
+        #expect(ahead.path.map(\.segment) == [100])
+        #expect(ahead.forks.count == 59)
+        #expect(ahead.forks.allSatisfy { $0.reason == .sameName && $0.chosen.segment == 100 })
+    }
 }
