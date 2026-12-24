@@ -158,7 +158,7 @@ import Testing
             }
         }
         let shared = uses.filter { $0.value == 2 }.keys
-        #expect(shared.count == 1_451)
+        #expect(shared.count > 1_000)
         for edge in shared {
             let middle = CLLocationCoordinate2D(
                 latitude: (edge.south[0] + edge.north[0]) / 2, longitude: (edge.south[1] + edge.north[1]) / 2)

@@ -58,22 +58,30 @@ enum AreaRows {
 
     /// The polygons of a stored outline: `,` between polygons, `;` between the rings of one (neither is in the
     /// polyline alphabet). An outline without a polygon, or with a ring that is not closed, is damaged like one that
-    /// cannot be decoded: a point test on it would give a wrong answer, not an error.
+    /// cannot be decoded: a point test on it would give a wrong answer, not an error. It reads ring by ring and stops at
+    /// the first damaged one, an empty one included, so 16 MiB of separators cost nothing.
     static func polygons(
         _ outline: String, of id: Area.ID, in file: LayerFile
     ) throws(QueryError) -> [[[CLLocationCoordinate2D]]] {
-        var polygons: [[[CLLocationCoordinate2D]]] = []
-        do throws(PolylineError) {
-            for polygon in outline.split(separator: ",", omittingEmptySubsequences: false) {
-                polygons.append(try Polyline6.decodeLegs(String(polygon)))
+        var polygons: [[[CLLocationCoordinate2D]]] = [[]]
+        let bytes = outline.utf8
+        var start = bytes.startIndex
+        while true {
+            let end = bytes[start...].firstIndex { $0 == UInt8(ascii: ",") || $0 == UInt8(ascii: ";") } ?? bytes.endIndex
+            let ring: [CLLocationCoordinate2D]
+            do throws(PolylineError) {
+                ring = try Polyline6.decode(outline[start..<end])
+            } catch {
+                throw .corruptData(file: file.fileName, detail: "the outline of area \(id) is not a valid polyline")
             }
-        } catch {
-            throw .corruptData(file: file.fileName, detail: "the outline of area \(id) is not a valid polyline")
+            guard isClosed(ring) else {
+                throw .corruptData(file: file.fileName, detail: "the outline of area \(id) has a ring that is not closed")
+            }
+            polygons[polygons.count - 1].append(ring)
+            guard end < bytes.endIndex else { return polygons }
+            if bytes[end] == UInt8(ascii: ",") { polygons.append([]) }
+            start = bytes.index(after: end)
         }
-        guard polygons.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isClosed) }) else {
-            throw .corruptData(file: file.fileName, detail: "the outline of area \(id) has a ring that is not closed")
-        }
-        return polygons
     }
 
     /// Whether the last point repeats the first, with at least two others between them.
@@ -84,7 +92,12 @@ enum AreaRows {
 
     // MARK: Order
 
-    /// Region, district, municipality, then by name, then by relation id.
+    /// Whether a name of `area`, in any of its languages, is `folded` (``FullText/folded(_:)``).
+    static func isNamed(_ folded: String, _ area: Area) -> Bool {
+        FullText.folded(area.name) == folded || area.localizedNames.values.contains { FullText.folded($0) == folded }
+    }
+
+    /// Region, district, municipality, then by name in Unicode order, then by relation id.
     static func largestFirst(_ a: Area, _ b: Area) -> Bool {
         if a.level != b.level { return depth(a.level) < depth(b.level) }
         if a.name != b.name { return a.name < b.name }

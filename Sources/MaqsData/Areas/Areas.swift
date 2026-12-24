@@ -40,8 +40,11 @@ public actor Areas {
     ///
     /// The test uses the full outlines, with the position rounded to their six decimals (about 0.1 m). A position on
     /// the border between two municipalities is in one of them, the one to the east, or to the north where the border
-    /// runs east to west; the same holds for districts and for regions. That is so across files too, when they are of
-    /// one data release. Off the shore, or outside the installed regions, the answer is empty.
+    /// runs east to west; the same holds for districts and for regions. That is so across files too, when they are
+    /// built from the same OpenStreetMap data.
+    ///
+    /// Outside the installed regions the answer is empty, and off the shore usually too. Lagoons count as land, though,
+    /// and sea that no coastline in the area touches is still part of it (`docs/data-format.md`, Boundaries).
     ///
     /// Levels can be missing, and two areas of one level can overlap where OpenStreetMap's do, as two Swiss districts
     /// do. Areas of one level come in the order of their ids, so the order never depends on that of the files.
@@ -89,7 +92,8 @@ public actor Areas {
         return nil
     }
 
-    /// The areas whose ``Area/parent`` is `id`, larger levels first, then by name.
+    /// The areas whose ``Area/parent`` is `id`, larger levels first, then by name in Unicode order: sort them again for
+    /// display (``search(_:limit:)``).
     ///
     /// These are the areas one step down the tree. A region's children are its districts and the municipalities that
     /// have no district.
@@ -103,7 +107,8 @@ public actor Areas {
         }
     }
 
-    /// The areas of `level` whose bounding box meets `box`, by name.
+    /// The areas of `level` whose bounding box meets `box`, by name in Unicode order: sort them again for display
+    /// (``search(_:limit:)``).
     ///
     /// An area whose bounding box meets `box` may itself lie just outside it.
     ///
@@ -118,11 +123,15 @@ public actor Areas {
         }
     }
 
-    /// The areas whose name, in any of its languages, matches `text`, larger levels first, then by name.
+    /// The areas whose name, in any of its languages, matches `text`: those named exactly so first, then the others,
+    /// each with larger levels first, then by name.
     ///
     /// Each word of `text` must be a word of the name, the last only its beginning, so `bolz` and `boz` both find
     /// Bolzano - Bozen. Case and accents are ignored, `ss` and `ß` find each other, and punctuation is never search
     /// syntax.
+    ///
+    /// Names are in Unicode order, which puts Ä after Z and knows no language. An app that shows a list in alphabetical
+    /// order sorts it again, for example with `localizedStandardCompare(_:)`.
     ///
     /// - Parameters:
     ///   - text: What the user typed; blank text finds nothing.
@@ -149,7 +158,10 @@ public actor Areas {
                 throw error
             }
         }
-        return Array(found.sorted(by: AreaRows.largestFirst).prefix(limit))
+        let ordered = found.sorted(by: AreaRows.largestFirst)
+        let wanted = FullText.folded(text)
+        let exact = Set(ordered.filter { AreaRows.isNamed(wanted, $0) }.map(\.id))
+        return Array((ordered.filter { exact.contains($0.id) } + ordered.filter { !exact.contains($0.id) }).prefix(limit))
     }
 
     /// The outline of area `id`, from the first file that holds it; nil when none does.

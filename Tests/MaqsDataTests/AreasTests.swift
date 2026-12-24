@@ -243,6 +243,37 @@ import Testing
         #expect(try await fixtureAreas().search("venetie").map(\.id) == [Self.veneto])
     }
 
+    @Test func anExactNameComesFirst() async throws {
+        let directory = try TemporaryDirectory()
+        let square = [[Self.rectangle(0, 0, 5, 5)]]
+        // Thirty names that begin with the word, all before it in the usual order, and three areas called just that.
+        let others = (1...30).map {
+            AreaRow(id: $0, level: "district", name: "Wald-\($0)", polygons: square)
+        }
+        let areas = try Areas(files: [write(others + [
+            AreaRow(id: 41, name: "Wald", polygons: square),
+            AreaRow(id: 42, name: "Selva", nameDE: "Wäld", polygons: square),
+            AreaRow(id: 43, level: "district", name: "WALD", polygons: square),
+        ], in: directory)])
+        for text in ["Wald", "  wäld "] {
+            let found = try await areas.search(text)
+            #expect(found.count == 20)
+            #expect(found.prefix(3).map(\.id) == [43, 42, 41])
+            #expect(found.dropFirst(3).allSatisfy { $0.id <= 30 })
+        }
+        #expect(try await areas.search("wald", limit: 2).map(\.id) == [43, 42])
+    }
+
+    @Test func anExactNameMayHaveSeveralWordsOrASharpS() async throws {
+        let directory = try TemporaryDirectory()
+        let square = [[Self.rectangle(0, 0, 5, 5)]]
+        let areas = try Areas(files: [write([
+            AreaRow(id: 1, level: "region", name: "Bad Großdorf am See", polygons: square),
+            AreaRow(id: 2, name: "Bad Großdorf", polygons: square),
+        ], in: directory)])
+        #expect(try await areas.search("bad  grossdorf").map(\.id) == [2, 1])
+    }
+
     @Test func searchPutsLargerLevelsFirstThenNames() async throws {
         #expect(try await fixtureAreas().search("bellu").map(\.id) == [Self.bellunoDistrict, Self.belluno])
         let directory = try TemporaryDirectory()
@@ -253,8 +284,10 @@ import Testing
             AreaRow(id: 3, relationID: 3, name: "Au", polygons: square),
             AreaRow(id: 4, relationID: 9, level: "region", name: "Aurich", polygons: square),
         ], in: directory)])
-        #expect(try await areas.search("au").map(\.id) == [9, 3, 4, 5])
-        #expect(try await areas.search("au", limit: 2).map(\.id) == [9, 3])
+        // The two called just "Au" come before the region.
+        #expect(try await areas.search("au").map(\.id) == [3, 4, 9, 5])
+        #expect(try await areas.search("a").map(\.id) == [9, 3, 4, 5])
+        #expect(try await areas.search("a", limit: 2).map(\.id) == [9, 3])
     }
 
     @Test("blank text and text without words of a name find nothing", arguments: ["", "  \n", "\"", "*", "NEAR(", "—", "a\"b"])
@@ -327,7 +360,9 @@ import Testing
     @Test("a damaged outline is corrupt data", arguments: [
         ("!!!", "is not a valid polyline"), ("", "has a ring that is not closed"),
         ("open", "has a ring that is not closed"), ("short", "has a ring that is not closed"),
-        ("trailing", "has a ring that is not closed"),
+        ("trailing", "has a ring that is not closed"), (",", "has a ring that is not closed"),
+        // Reading stops at the empty polygon, before the text that is no polyline.
+        (",!!!", "has a ring that is not closed"),
     ])
     func aDamagedOutlineIsCorruptData(damage: String, detail: String) async throws {
         let directory = try TemporaryDirectory()

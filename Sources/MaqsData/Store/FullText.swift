@@ -37,6 +37,13 @@ enum FullText {
         return spellings
     }
 
+    /// `text` for comparing whole names by the rule the search follows: case and accents dropped, `ß` as `ss`, and each
+    /// run of whitespace one space.
+    static func folded(_ text: String) -> String {
+        words(text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+            .joined(separator: " ").replacingOccurrences(of: "ß", with: "ss")
+    }
+
     /// Whether `statement` last failed because FTS5 rejected the expression (`SQLITE_ERROR`), which is no match; a
     /// damaged or unreadable file fails with another code and still throws.
     static func rejected(_ statement: Statement) -> Bool {
