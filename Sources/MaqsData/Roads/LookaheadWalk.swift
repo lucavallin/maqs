@@ -94,6 +94,8 @@ struct LookaheadWalk {
 
     let files: [LayerFile]
     private let distance: Double
+    /// Counts what is read, for a match.
+    let budget: ReadBudget?
     /// The segments read for branches during this walk, with their junction points. The walk meets the segment it is
     /// on again at every junction it passes, and reading one decodes its geometry and queries its corners and its
     /// junction rows. The files are immutable and the walk lasts one call, so nothing here goes stale.
@@ -107,9 +109,10 @@ struct LookaheadWalk {
     private var path: [PathStep] = []
     private var forks: [Fork] = []
 
-    init(files: [LayerFile], distance: Double) {
+    init(files: [LayerFile], distance: Double, budget: ReadBudget? = nil) {
         self.files = files
         self.distance = distance
+        self.budget = budget
     }
 
     /// Walks from `along` metres on `start` in `direction`, which may run against the segment's one-way: the walk

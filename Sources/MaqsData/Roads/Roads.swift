@@ -168,6 +168,7 @@ public actor Roads {
     /// The state of a match after one more fix, and what it says (``RoadMatcher``).
     func match(_ fix: PositionFix, after state: MatchState?)
         throws(QueryError) -> (state: MatchState, match: RoadMatch) {
+        graph.startStep()
         let next = if let resting = state?.resting(at: fix) {
             resting
         } else {

@@ -26,6 +26,8 @@ extension LookaheadWalk {
             defer { statement.reset() }
             try statement.bind(stored.rowID, at: 1)
             while try statement.step() {
+                // A point's nodes are looked through for each one added.
+                try budget?.spend(ReadBudget.row + (inside.last ?? start).nodes.count + end.nodes.count, in: stored.file)
                 let node = statement.int64(at: 0)
                 let along = try Self.rowAlong(
                     statement.double(at: 1), length: segment.length, row: stored.rowID, in: stored.file)
@@ -199,6 +201,7 @@ extension LookaheadWalk {
                 try ends.bind(probe.node, at: 5)
                 while try ends.step() {
                     let row = SegmentRows.row(ends)
+                    try budget?.spend(row.size, in: file)
                     var ways: [(direction: TravelDirection, along: Double)] = []
                     if row.startNode == probe.node { ways.append((.forward, 0)) }
                     if row.endNode == probe.node { ways.append((.backward, row.length)) }
@@ -212,6 +215,7 @@ extension LookaheadWalk {
                 try through.bind(probe.node, at: 1)
                 while try through.step() {
                     let row = SegmentRows.row(through)
+                    try budget?.spend(row.size, in: file)
                     let along = try Self.rowAlong(through.double(at: 14), length: row.length, row: row.rowID, in: file)
                     try search.add(row, [(.forward, along), (.backward, along)], file: index) { () throws(QueryError) in
                         try read(row, file: index)
@@ -230,8 +234,11 @@ extension LookaheadWalk {
     private mutating func read(_ row: SegmentRows.Row, file index: Int) throws(QueryError)
         -> (stored: SegmentRows.StoredSegment, points: [JunctionPoint]) {
         let key = RowKey(file: index, row: row.rowID)
-        if let known = segmentsRead[key] { return known }
-        let stored = try SegmentRows.stored(from: row, in: files[index])
+        if let known = segmentsRead[key] {
+            try budget?.spend(known.points.count, in: files[index])
+            return known
+        }
+        let stored = try SegmentRows.stored(from: row, in: files[index], budget: budget)
         let segment = (stored: stored, points: try junctionPoints(of: stored))
         segmentsRead[key] = segment
         return segment

@@ -581,6 +581,7 @@ MaqsData/
 ├── Matching/
 │   ├── MatchModel.swift           # what makes a road likely: the formulas and their weights
 │   ├── RoadGraph.swift            # the roads near a fix and those that meet at a junction, kept between fixes
+│   ├── ReadBudget.swift           # the most one step may read and follow, whatever a file holds
 │   ├── RoadGraphSearch.swift      # the distance along the roads from one place to another
 │   └── MatchState.swift           # what the fixes so far say, one step per fix, and the answer
 ├── Areas/

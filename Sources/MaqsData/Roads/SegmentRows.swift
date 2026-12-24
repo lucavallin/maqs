@@ -18,6 +18,12 @@ enum SegmentRows {
         var startNode: Int64
         var endNode: Int64
         var encodedGeometry: String
+
+        /// What reading the row costs of a ``ReadBudget``. A vertex takes 16 bytes, and two characters of text at least.
+        var size: Int {
+            [name, ref, highway, surface, junction, maxspeed]
+                .reduce(ReadBudget.row + 8 * encodedGeometry.utf8.count) { $0 + ($1?.utf8.count ?? 0) }
+        }
     }
 
     /// A segment with the file and row it was read from, so the lookahead can read the row's other tables.
@@ -28,13 +34,17 @@ enum SegmentRows {
     }
 
     /// The segment of way `id` from the first file that holds it, with where it is stored; nil when none does.
-    static func lookUp(_ id: RoadSegment.ID, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
+    static func lookUp(
+        _ id: RoadSegment.ID, in files: [LayerFile], budget: ReadBudget? = nil
+    ) throws(QueryError) -> StoredSegment? {
         for file in files {
             let statement = try file.connection.prepare("\(select(file)) WHERE s.osm_way_id = ?1 ORDER BY s.id LIMIT 1")
             defer { statement.reset() }
             try statement.bind(id, at: 1)
             guard try statement.step() else { continue }
-            return try stored(from: row(statement), in: file)
+            let row = row(statement)
+            try budget?.spend(row.size, in: file)
+            return try stored(from: row, in: file, budget: budget)
         }
         return nil
     }
@@ -70,8 +80,12 @@ enum SegmentRows {
     }
 
     /// `row` with its geometry decoded and its corners read.
-    static func stored(from row: Row, in file: LayerFile) throws(QueryError) -> StoredSegment {
-        StoredSegment(segment: try segment(row, geometry: decode(row, in: file), in: file), rowID: row.rowID, file: file)
+    static func stored(
+        from row: Row, in file: LayerFile, budget: ReadBudget? = nil
+    ) throws(QueryError) -> StoredSegment {
+        StoredSegment(
+            segment: try segment(row, geometry: decode(row, in: file), in: file, budget: budget), rowID: row.rowID,
+            file: file)
     }
 
     /// The columns of ``Row``, from `segments s`, then `extra` as column 14 when given; `junction` is NULL in a file
@@ -112,15 +126,19 @@ enum SegmentRows {
     }
 
     /// The public segment of `row`, with its corners read by `segment_id` in ordinal order.
-    static func segment(_ row: Row, geometry: [CLLocationCoordinate2D], in file: LayerFile) throws(QueryError) -> RoadSegment {
+    static func segment(
+        _ row: Row, geometry: [CLLocationCoordinate2D], in file: LayerFile, budget: ReadBudget? = nil
+    ) throws(QueryError) -> RoadSegment {
         RoadSegment(
             id: row.wayID, name: row.name, ref: row.ref, highway: row.highway, surface: row.surface,
             junction: row.junction, maxspeed: row.maxspeed, oneway: row.oneway, length: row.length, score: row.score,
             startNode: row.startNode, endNode: row.endNode, geometry: geometry,
-            corners: try corners(ofRow: row.rowID, in: file))
+            corners: try corners(ofRow: row.rowID, in: file, budget: budget))
     }
 
-    private static func corners(ofRow rowID: Int64, in file: LayerFile) throws(QueryError) -> [Corner] {
+    private static func corners(
+        ofRow rowID: Int64, in file: LayerFile, budget: ReadBudget?
+    ) throws(QueryError) -> [Corner] {
         let statement = try file.connection.prepare(
             "SELECT ordinal, apex_lon, apex_lat, min_radius_m, direction, entry_m, apex_m, exit_m "
                 + "FROM corners WHERE segment_id = ?1 ORDER BY ordinal")
@@ -128,6 +146,7 @@ enum SegmentRows {
         try statement.bind(rowID, at: 1)
         var corners: [Corner] = []
         while try statement.step() {
+            try budget?.spend(ReadBudget.row, in: file)
             guard let direction = statement.text(at: 4), let turn = Turn(rawValue: direction) else {
                 throw .corruptData(file: file.fileName, detail: "a corner of segment \(rowID) has no left or right direction")
             }

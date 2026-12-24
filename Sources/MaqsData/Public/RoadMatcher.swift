@@ -49,8 +49,9 @@ public actor RoadMatcher {
     ///   ``RoadMatch/unsure``. The position's segment is the one the files held when the answer
     ///   was worked out: a repeated answer can be from before a ``Roads/setFiles(_:)``, for up to 30 seconds.
     /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than
-    ///   16 MiB, or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file. The
-    ///   fix is then not counted, and the next one continues from the state before it.
+    ///   16 MiB, a file SQLite finds damaged, or one with far more roads at one place than a real map has;
+    ///   ``QueryError/unreadable(file:)`` when SQLite cannot read a file. The fix is then not counted, and the next one
+    ///   continues from the state before it.
     public func update(_ fix: PositionFix) async throws(QueryError) -> RoadMatch {
         guard fix.time.timeIntervalSinceReferenceDate.isFinite else { return .unsure }
         let seconds = state.map { fix.time.timeIntervalSince($0.fix.time) }
