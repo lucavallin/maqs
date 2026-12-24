@@ -5,7 +5,7 @@ public struct PositionFix: Sendable {
     /// Where the receiver was.
     public var coordinate: CLLocationCoordinate2D
     /// How far off the coordinate can be, in metres (`CLLocation.horizontalAccuracy`); a negative one marks a fix that
-    /// is not valid.
+    /// is not valid. A fix worse than 50 m is not used.
     public var accuracy: Double
     /// When the receiver was there.
     public var time: Date

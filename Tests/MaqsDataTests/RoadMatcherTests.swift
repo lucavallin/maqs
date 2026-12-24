@@ -244,11 +244,6 @@ import Testing
             fix.accuracy = accuracy
             bad.append(fix)
         }
-        for seconds in [.nan, .infinity, -.infinity] as [Double] {
-            var fix = good
-            fix.time = Date(timeIntervalSinceReferenceDate: seconds)
-            bad.append(fix)
-        }
         // The time of the fix before, and an earlier one, somewhere else on the network.
         for index in [19, 5] {
             var fix = fixes[150]
@@ -259,7 +254,7 @@ import Testing
         let clean = try await answers(RoadMatcher(roads: roads), fixes)
         let matcher = RoadMatcher(roads: roads)
         // Before the first good fix there is nothing to repeat.
-        #expect(try await answers(matcher, Array(bad.prefix(8))).allSatisfy { $0 == .unsure })
+        #expect(try await answers(matcher, Array(bad.prefix(5))).allSatisfy { $0 == .unsure })
         var disturbed: [Answer] = []
         for (index, fix) in fixes.enumerated() {
             if index == 20 {
@@ -354,6 +349,17 @@ import Testing
         #expect(answers[5...49].allSatisfy { $0 == .road(100, .forward) })
         #expect(answers[50..<70].allSatisfy { $0 == .unsure })
         #expect(answers[74..<95].allSatisfy { $0 == .road(100, .forward) })
+    }
+
+    @Test("without a real date the answer is unsure and the ride goes on", arguments: [.nan, .infinity, -.infinity] as [Double])
+    func fixesWithoutARealDate(seconds: Double) async throws {
+        let matcher = RoadMatcher(roads: try roads(Self.long))
+        var fixes = Array(SyntheticTrace(line: Self.longLine).fixes().prefix(60))
+        for second in 20..<40 { fixes[second].time = Date(timeIntervalSinceReferenceDate: seconds) }
+        let answers = try await answers(matcher, fixes)
+        #expect(answers[5..<20].allSatisfy { $0 == .road(100, .forward) })
+        #expect(answers[20..<40].allSatisfy { $0 == .unsure })
+        #expect(answers[40...].allSatisfy { $0 == .road(100, .forward) })
     }
 
     @Test func resetForgetsTheFixes() async throws {

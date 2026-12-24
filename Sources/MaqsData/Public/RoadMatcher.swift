@@ -29,27 +29,30 @@ public actor RoadMatcher {
 
     /// Takes the next fix and says which road the user is on.
     ///
-    /// Give it every fix, about one a second. After a gap of more than 30 seconds, or a jump faster than 100 metres a
-    /// second, it starts afresh with this fix.
+    /// Give it every fix, about one a second, each with a later date than the one before. After a gap of more than 30
+    /// seconds, or a jump faster than 100 metres a second, it starts afresh with this fix.
     ///
     /// A fix that is not usable changes nothing: a coordinate that is not real, an accuracy that is negative, not a
-    /// number or worse than 50 m, or a date that is not a real one. The last answer is then repeated for up to 30
-    /// seconds after the last usable fix; after that, and before the first one, the answer is ``RoadMatch/unsure``.
+    /// number or worse than 50 m. The last answer is then repeated for up to 30 seconds after the last usable fix;
+    /// after that, and before the first one, the answer is ``RoadMatch/unsure``. A fix whose date is not a real one
+    /// changes nothing either, and is always answered with ``RoadMatch/unsure``, as it can't show how old the last
+    /// answer is.
     ///
-    /// A fix that is not after the last one used came late and is ignored too. When it is more than 30 seconds before
-    /// it, the clock was set back or that fix had a wrong date, and the matcher starts afresh. A wrong date in the
-    /// future so holds the answer for 30 seconds at most.
+    /// A fix that is not after the last one used, one with the same date included, came late: it is ignored and the last
+    /// answer repeated. When it is more than 30 seconds before it, the clock was set back or that fix had a wrong date,
+    /// and the matcher starts afresh. A wrong date in the future so holds the answer for 30 seconds at most.
     ///
     /// While the user stands still (a speed below 1 m/s) the answer stays as it was; without a speed the matcher
     /// can't tell, and after a long stop it may lose the road.
     ///
     /// - Returns: The road and the position on it, ``RoadMatch/offKnownRoads`` when the user is on none of them, or
-    ///   ``RoadMatch/unsure``. The position's segment is the one the files hold now.
+    ///   ``RoadMatch/unsure``. The position's segment is the one the files held when the answer
+    ///   was worked out: a repeated answer can be from before a ``Roads/setFiles(_:)``, for up to 30 seconds.
     /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than
     ///   16 MiB, or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file. The
     ///   fix is then not counted, and the next one continues from the state before it.
     public func update(_ fix: PositionFix) async throws(QueryError) -> RoadMatch {
-        guard fix.time.timeIntervalSinceReferenceDate.isFinite else { return lastMatch }
+        guard fix.time.timeIntervalSinceReferenceDate.isFinite else { return .unsure }
         let seconds = state.map { fix.time.timeIntervalSince($0.fix.time) }
         guard Geodesy.isValid(fix.coordinate), fix.accuracy >= 0, !MatchModel.isTooCoarse(fix) else {
             guard let seconds, abs(seconds) <= MatchModel.maximumGap else { return .unsure }
