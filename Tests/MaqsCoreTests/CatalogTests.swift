@@ -104,9 +104,14 @@ import MaqsTestSupport
                 entry["file"] = "test-roads.v1.sqlite"
                 layers["roads"] = [entry]
             }
+            // A release names a new layer in its credits too.
+            var credits = try #require(object["attribution"] as? [[String: Any]])
+            credits[0]["layers"] = try #require(credits[0]["layers"] as? [String]) + ["roads"]
+            object["attribution"] = credits
         }
         let altered = try Manifest.decode(data, manifestHost: "github.com")
         #expect(altered.regions[0].layers["roads"]?.count == 1)
+        #expect(altered.attribution[0].layers.contains("roads"))
         #expect(build(layers: Set(Layer.allCases), manifest: altered) == build(layers: Set(Layer.allCases)))
     }
 
