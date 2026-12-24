@@ -1803,6 +1803,10 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - **Simplified outlines share their borders.** `coverage_simplify` works on all areas of a level at once, in metres, with a tolerance of 50 m. That is the side of the square a dropped triangle may cover, not the furthest a line moves: narrow piers and spits can go, 604 m of one in Trieste. Simplifying one area at a time would leave gaps and overlaps between neighbours.
 - **An area that can't be used is reported, not fatal.** Missing border ways, an outline that doesn't close, a missing name, a coastline that ends inside an area and one that looks reversed are anomalies in the build report. One bad edit in OpenStreetMap must not stop a month.
 - **A reversed coastline is noticed by contradiction.** An area reports `coast_direction` when one stretch of its shore has the land on the other side from the rest, or when a closed coastline has the sea inside. The check has a limit: where one reversed way is an area's whole shore, nothing in that area contradicts it, and its outline is the sea instead of the land. Only a larger area with more of the shore, such as its district, reports it. As a trial, 70 coastline ways of Liguria, Tuscany and Friuli-Venezia Giulia were turned round one at a time: each time at least one area reported `coast_direction` or `no_land`. On the real data the check is silent in all twelve regions.
+- **The file says which stretch of road lies in which area** (`road_pieces`) **and how much road each area has** (`area_roads`), from the curvature layer's segments. A reader that knows which stretches of a way it has can compare them with an area's total by adding up intervals, without geometry. The lengths are the curvature layer's own, measured with the same function on the same stored line.
+- **Every stretch belongs to one area, the smallest.** An area's total is its subtree's, so districts that overlap and municipalities without a district never make a road count twice. In the overlap of two areas the smaller one has the road, and the other one's total is that much lower: one of the two Neuchâtel districts reads 6.7 % less than what its outline holds.
+- **A way keeps its area within 5 m of the border.** Many roads are the border themselves, drawn on it or a little beside it, and the 5 m vertex merge moves a line off it. Cutting exactly would split such a road into many pieces that mean nothing. Which of the two neighbours gets it depends on where the way comes from.
+- **No curvature file, no boundaries file.** Trails goes on without the terrain because an unknown ascent is null. An empty road table has no such value: it would read as an area without roads.
 
 **New dependency: Shapely** (locked at 2.2.0; `>=2.1` for `coverage_simplify`). It does the polygon work: cutting along the coastline, containment, area, and simplifying a coverage. pyosmium only assembles areas, `osmium` has no command for any of this, and robust polygon clipping is not something to write ourselves when a maintained library does it. Shapely is BSD-3-Clause, and its wheel includes GEOS (LGPL-2.1), which the pipeline uses and does not ship. It brings NumPy (BSD-3-Clause), which the layer also uses directly and `pyproject.toml` therefore names. Together they are about 7 MB to download and 30 MB installed. Nothing of either reaches an app.
 
@@ -1822,6 +1826,17 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 | `bayern` | 1 | 96 | 2,192 | 18.4 MB | 29 s |
 | `rhone-alpes` | 0 | 9 | 2,738 | 11.3 MB | 14 s |
 | `provence-alpes-cote-d-azur` | 1 | 6 | 946 | 5.3 MB | 21 s |
+
+These sizes and times are without the roads. With them, measured in four regions:
+
+| Region | Ways | Pieces | Size | Extra time |
+|---|---|---|---|---|
+| `test` | 141 | 144 | 0.3 MB | under 1 s |
+| `emilia-romagna` | 115,206 | 118,748 | 6.6 MB | 5 s |
+| `switzerland` | 215,460 | 224,035 | 21.1 MB | 20 s |
+| `rhone-alpes` | 272,042 | 284,685 | 23.2 MB | 20 s |
+
+The step then takes up to 2.6 GB of memory. As a check, the roads inside each outline were measured from the two finished files with separate code: the 26 cantons agree within 0.06 % each and 0.001 % together. A municipality is small enough for the roads on its border to matter, so there the total was compared with the road length 6 m inside and 6 m outside its outline: all 5,198 municipalities of the three regions lie between the two.
 
 Simplifying leaves between an eighth and just over a third of the municipalities' points. In every built region with a coast, no outline reaches into the sea: of the points taken one metre off the shore, the few that fall inside an outline are on the other side of a tip narrower than that.
 
@@ -1844,4 +1859,6 @@ Simplifying leaves between an eighth and just over a third of the municipalities
 - **OSM's sea polygons from osmdata.openstreetmap.de:** a new source to download, for what the coastline in the extract already says.
 - **`water` or `place=sea` polygons to cut the lagoon:** it would treat one place differently from every lake.
 - **`osmium export` and a hand-written clipper:** the export has no coverage simplification and no clipping, so the hard part would still be ours.
+- **Road pieces cut exactly at the border:** a road drawn along one would change area at every bend.
+- **A road on a border counted for both sides:** the parent's total would count it twice, or stop being the sum of its parts.
 - **The outlines as a tile overlay:** the outlines are few and answer questions beside being drawn. One file does both.

@@ -258,6 +258,15 @@ CREATE INDEX areas_parent ON areas(parent_relation_id);
 CREATE VIRTUAL TABLE areas_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_fur, name_sl,
   name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE road_pieces (
+  osm_way_id INTEGER NOT NULL, from_m REAL NOT NULL, to_m REAL NOT NULL,
+  area_relation_id INTEGER NOT NULL     -- the smallest area that holds the piece
+);
+CREATE INDEX road_pieces_way ON road_pieces(osm_way_id, from_m);
+CREATE TABLE area_roads (
+  area_relation_id INTEGER NOT NULL, highway TEXT NOT NULL, length_m REAL NOT NULL,
+  PRIMARY KEY (area_relation_id, highway)
+) WITHOUT ROWID;                        -- the whole subtree
 ```
 
 **`areas`** has one row per administrative area of the region: an OSM relation with `boundary=administrative` (type `boundary` or `multipolygon`) whose `admin_level` the region maps to a level. Rows are ordered by level, largest first, then by relation id. Why the rules are these is in [ADR 0040](decisions.md).
@@ -283,6 +292,23 @@ CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_
 The tolerance of 50 m is not the furthest a line can move. A point is dropped when the triangle it makes with its two neighbours is smaller than about 50 m × 50 m, and a long, narrow triangle is small too. At its furthest point the median area moves by 34 to 59 m, depending on the region, but a narrow spit, pier or breakwater can disappear: 375 m in Toulon, 357 m in Vado Ligure and 604 m in Trieste, the most in the twelve regions measured. Inland the most is 303 m. For the question which area a point is in, use `outline`.
 
 Areas of one level can overlap where OSM's do. In the regions checked this happens once, between two districts in the canton of Neuchâtel.
+
+**`road_pieces`** says which stretch of a road lies in which area. The roads are the `segments` of the region's curvature file from the same build, which has one row per OSM way, so `osm_way_id` names a segment and `osm_way_id` with `from_m` names a piece. Rows are ordered by way id, then along the way.
+
+| Column | Meaning |
+|---|---|
+| `osm_way_id` | the way, as in `segments` |
+| `from_m`, `to_m` | where the piece starts and ends, in metres along the segment's stored geometry from its first vertex, measured as `length_m` is (great-circle metres from vertex to vertex). The end of a way is its `length_m` to the last digit. Two pieces that meet share the same number |
+| `area_relation_id` | the area the piece belongs to |
+
+- **One area for every stretch.** Pieces of a way never overlap. A stretch belongs to the smallest area that holds it: a municipality before a district, a district before a region, and where two areas of one level overlap, the smaller one. So a piece belongs to a district only where the district has no municipality. The larger areas follow from `parent_relation_id`.
+- **Outside every area there is no piece.** That is a stretch across the region's border, and a bridge, causeway or tunnel over or under open water, because outlines end at the shore. A segment none of which lies in an area has no row.
+- **Roads along a border.** A road that is the border on the ground is drawn beside it or weaves across it. A way therefore stays in the area it is in, followed in drawing direction, as long as it is within 5 m of it. When it goes further, it changes area where it last crossed the border. The vertex merge moves a segment by up to 5 m, so a finer cut would not be more exact. The same holds at the shore: a quay drawn 3 m off it is still in its town.
+- **No slivers.** A piece shorter than 1 m joins its neighbour on the same way. Only a way shorter than 1 m has one, and a way of length 0 has none.
+
+**`area_roads`** is the length of road in each area by `highway` class, in metres: the pieces of the area itself and of every area below it, following `parent_relation_id`. A class an area has no road of has no row. Each piece counts once, so the areas without a parent add up to all of `road_pieces`. The classes are the curvature layer's; a dual carriageway is two ways and counts as two, and so do its pieces.
+
+Both tables fit only the curvature file they were made from. A reader that has a stretch of a way from another release must expect ids that are gone and lengths that changed.
 
 ## `manifest.json` (`manifest_version` 1)
 

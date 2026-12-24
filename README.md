@@ -299,7 +299,7 @@ flowchart LR
         Trails["trails/ — OSM route=hiking,<br/>merged by source priority"]
         Places["places/ — peaks, passes, huts,<br/>settlements, with a rank"]
         Curv["curvature/ — per-way score,<br/>corners, junctions"]
-        Bounds["boundaries/ — administrative areas,<br/>cut at the shore"]
+        Bounds["boundaries/ — administrative areas,<br/>cut at the shore, and their roads"]
         Out["sqlite_out.py · overlay.py (tippecanoe)<br/>validate.py · report.py"]
     end
 
@@ -310,6 +310,7 @@ flowchart LR
 
     VT --> Tiles --> Out
     GF --> Osm --> Trails & Places & Curv & Bounds --> Out
+    Curv --> Bounds
     Out --> Files
     Out -- "build-report.json per region" --> Manifest
 ```
@@ -726,9 +727,9 @@ pipeline/
 │   │                              # the normalised record, merging by priority, the OSM adapter, the layer
 │   ├── places/step.py             # peaks, passes, huts, shelters, settlements with a rank
 │   ├── curvature/score.py · step.py # per-vertex radius, per-way score, corners; the layer
-│   ├── boundaries/areas.py · coast.py · step.py
+│   ├── boundaries/areas.py · coast.py · roads.py · step.py
 │   │                              # administrative areas, their parents and simplified outlines; the cut
-│   │                              #   at the shore; the layer
+│   │                              #   at the shore; the roads cut at area borders; the layer
 │   ├── sqlite_out.py              # the four SQLite schemas and the one way they are written
 │   ├── overlay.py                 # tippecanoe: GeoJSONSeq in, MVT PMTiles out
 │   ├── pmtiles_header.py · pmtiles_reader.py # the archive header and metadata, read to validate outputs;

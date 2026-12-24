@@ -1,4 +1,4 @@
-"""The boundaries layer: the region's administrative areas in one SQLite file."""
+"""The boundaries layer: the region's administrative areas and their roads in one SQLite file."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from maqs.boundaries.areas import (
     simplified,
 )
 from maqs.boundaries.coast import cut_at_shore, read_coastline
+from maqs.boundaries.roads import length_by_area, read_segments, road_pieces
 from maqs.config import AREA_LEVEL_NAMES
 from maqs.context import BuildContext
 from maqs.layers import output_name
@@ -38,7 +39,7 @@ def _clip_polygon(poly: Path) -> BaseGeometry:
 
 
 class BoundariesStep(Step):
-    """The boundaries layer: administrative areas with names, parents and land outlines."""
+    """The boundaries layer: administrative areas with names, parents, land outlines and roads."""
 
     name = "boundaries"
     layer = "boundaries"
@@ -57,8 +58,14 @@ class BoundariesStep(Step):
         )
 
     def build(self, ctx: BuildContext) -> StepOutcome:
-        """Read the source's areas, cut them at the shore, keep the region's and write them."""
+        """Read the source's areas, cut them at the shore, keep the region's, divide the curvature
+        layer's roads among them and write both.
+
+        Without a readable curvature file in the output directory the step fails: road tables left
+        empty would say that the areas have no roads.
+        """
         region = ctx.require_region()
+        roads = read_segments(ctx.out_dir / output_name(ctx.label, "curvature", "sqlite"))
         pbf = extract.boundaries_pbf(ctx)
         poly = extract.clip_poly(ctx)
         meta = metadata_for(ctx, "boundaries")
@@ -74,6 +81,9 @@ class BoundariesStep(Step):
         log.info("%s: %d of %d areas are in the region", self.name, len(areas), len(found))
         parents = parent_ids(areas)
         simple = simplified(areas)
+        pieces = road_pieces(roads, areas)
+        lengths = length_by_area(pieces, parents)
+        log.info("%s: %d roads give %d pieces", self.name, len(roads), len(pieces))
 
         def fill(conn: sqlite3.Connection) -> None:
             for row_id, (area, drawn) in enumerate(zip(areas, simple, strict=True), start=1):
@@ -96,6 +106,14 @@ class BoundariesStep(Step):
                     "INSERT INTO areas_rtree VALUES (?, ?, ?, ?, ?)",
                     (row_id, west, east, south, north),
                 )
+            conn.executemany(
+                "INSERT INTO road_pieces VALUES (?, ?, ?, ?)",
+                ((p.osm_way_id, p.from_m, p.to_m, p.area_relation_id) for p in pieces),
+            )
+            conn.executemany(
+                "INSERT INTO area_roads VALUES (?, ?, ?)",
+                ((area_id, highway, metres) for (area_id, highway), metres in lengths.items()),
+            )
 
         write_sqlite(self.outputs(ctx)[0], "boundaries", meta, fill)
         return StepOutcome([], [*anomalies, *coast_anomalies])

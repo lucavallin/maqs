@@ -138,19 +138,24 @@ def parent_ids(areas: Sequence[Area]) -> dict[int, int | None]:
     return parents
 
 
+def metres_per_degree(areas: Sequence[Area]) -> np.ndarray:
+    """Metres per degree of longitude and of latitude, on a plane that is true at the areas' middle
+    latitude: a few per cent off at the edges of a large region, the same for everything there."""
+    _, south, _, north = shapely.total_bounds([a.geometry for a in areas])
+    middle = math.radians((south + north) / 2)
+    return np.array([M_PER_DEG_LON_EQUATOR * math.cos(middle), M_PER_DEG_LAT])
+
+
 def simplified(areas: Sequence[Area]) -> list[BaseGeometry]:
     """Each area's outline for drawing, in the order given.
 
     The areas of one level are simplified together, so two neighbours keep one common border. The
-    tolerance is in metres, on a plane that is true at the areas' middle latitude: a few per cent
-    off at the edges of a large region, the same for both sides of every border.
+    tolerance is in metres, on one plane for both sides of every border (`metres_per_degree`).
     """
     out: list[BaseGeometry] = [a.geometry for a in areas]
     if not areas:
         return out
-    _, south, _, north = shapely.total_bounds(out)
-    middle = math.radians((south + north) / 2)
-    scale = np.array([M_PER_DEG_LON_EQUATOR * math.cos(middle), M_PER_DEG_LAT])
+    scale = metres_per_degree(areas)
     for level in {a.level for a in areas}:
         own = [i for i, a in enumerate(areas) if a.level == level]
         metres = shapely.transform([out[i] for i in own], lambda c: c * scale)

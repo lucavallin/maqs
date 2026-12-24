@@ -8,9 +8,9 @@ import shapely
 from maqs.boundaries.step import BoundariesStep
 from maqs.config import RowRange
 from maqs.context import BuildContext
-from maqs.geometry import decode_polyline
+from maqs.geometry import decode_polyline, encode_polyline, line_length_m
 from maqs.osm import extract
-from maqs.sqlite_out import open_readonly
+from maqs.sqlite_out import Metadata, open_readonly, write_sqlite
 from maqs.steps.base import run_step
 from tests.osm_fixtures import OsmMap, rectangle
 from tests.step_fixtures import stub_tags_filter
@@ -27,12 +27,27 @@ def polygons(text):
     )
 
 
+def write_curvature(path, roads):
+    """A curvature file with these ways: (way id, highway, points)."""
+
+    def fill(conn):
+        for row_id, (way_id, highway, points) in enumerate(roads, start=1):
+            conn.execute(
+                "INSERT INTO segments (id, osm_way_id, highway, length_m, score, start_node,"
+                " end_node, geometry) VALUES (?, ?, ?, ?, 0, 1, 2, ?)",
+                (row_id, way_id, highway, line_length_m(points), encode_polyline(points)),
+            )
+
+    write_sqlite(path, "curvature", Metadata("curvature", "test", "2026-12-24", STAMP), fill)
+
+
 @pytest.fixture
 def build(ctx, tmp_path, monkeypatch):
-    """Runs the step for a region over a drawn map; `clip` is the region's clip, as a ring."""
+    """Runs the step for a region over a drawn map and the curvature layer's `roads`; `clip` is the
+    region's clip, as a ring."""
     seen = stub_tags_filter(monkeypatch)
 
-    def run(osm, *, bbox=(12.0, 46.0, 12.4, 46.4), clip=None):
+    def run(osm, *, bbox=(12.0, 46.0, 12.4, 46.4), clip=None, roads=()):
         pbf = osm.write(tmp_path / "source.osm.pbf", timestamp=STAMP)
         monkeypatch.setattr(extract, "geofabrik_pbf", lambda c: pbf)
         monkeypatch.setattr(extract, "osm_timestamp", lambda p: STAMP)
@@ -44,6 +59,7 @@ def build(ctx, tmp_path, monkeypatch):
         monkeypatch.setattr(extract, "clip_poly", lambda c: poly)
         region = dataclasses.replace(ctx.config.region("test"), bbox=bbox)
         own = BuildContext(ctx.config, ctx.dist, ctx.cache, force=True, region=region)
+        write_curvature(own.out_dir / "test-curvature.v1.sqlite", roads)
         result = run_step(BoundariesStep(), own)
         assert result.status == "built", result.error
         assert seen["expressions"] == ["r/boundary=administrative", "w/natural=coastline"]
@@ -64,7 +80,7 @@ def nested():
 
 def test_the_step_writes_every_area_with_its_parent(build):
     result, conn = build(nested())
-    assert result.outputs[0].rows == {"areas": 4}
+    assert result.outputs[0].rows == {"areas": 4, "road_pieces": 0, "area_roads": 0}
     rows = conn.execute(
         "SELECT id, osm_relation_id, level, name, name_it, name_de, name_fr, name_fur, name_sl,"
         " name_en, parent_relation_id FROM areas ORDER BY id"
@@ -134,14 +150,48 @@ def test_a_skipped_relation_is_in_the_report_and_fails_nothing(build):
     assert conn.execute("SELECT count(*) FROM areas WHERE osm_relation_id = 40").fetchone() == (0,)
 
 
+def test_the_step_writes_the_roads_of_every_area(build):
+    across = [(12.05, 46.05), (12.15, 46.05), (12.15, 46.2)]
+    lane = [(12.02, 46.02), (12.03, 46.02)]
+    beyond = [(12.5, 46.05), (12.6, 46.05)]
+    roads = [(9, "primary", across), (5, "tertiary", lane), (6, "tertiary", beyond)]
+    result, conn = build(nested(), roads=roads)
+    pieces = conn.execute("SELECT * FROM road_pieces ORDER BY rowid").fetchall()
+    (lane_piece, west, east, north) = pieces
+    assert lane_piece == (5, 0.0, line_length_m(lane), 30)
+    # Along the way: Bolzano, Prato, and the district's ground north of both.
+    assert [(p[0], p[3]) for p in (west, east, north)] == [(9, 30), (9, 31), (9, 20)]
+    assert west[1] == 0.0
+    assert (west[2], east[2], north[2]) == (east[1], north[1], line_length_m(across))
+    lengths = {(a, h): m for a, h, m in conn.execute("SELECT * FROM area_roads")}
+    assert lengths == {
+        (30, "primary"): west[2],
+        (31, "primary"): east[2] - east[1],
+        (20, "primary"): pytest.approx(line_length_m(across)),
+        (10, "primary"): pytest.approx(line_length_m(across)),
+        (30, "tertiary"): lane_piece[2],
+        (20, "tertiary"): lane_piece[2],
+        (10, "tertiary"): lane_piece[2],
+    }
+    assert result.outputs[0].rows == {"areas": 4, "road_pieces": 4, "area_roads": 7}
+
+
+def test_the_step_fails_without_the_curvature_layer(ctx):
+    result = run_step(BoundariesStep(), ctx)
+    assert result.status == "failed"
+    assert result.error == "test-curvature.v1.sqlite is not there: build the curvature layer first"
+    assert list(ctx.out_dir.iterdir()) == []
+
+
 def test_outputs_and_expectation(ctx):
     step = BoundariesStep()
     (sqlite,) = step.outputs(ctx)
     assert sqlite == ctx.dist / "test" / "test-boundaries.v1.sqlite"
     expected = step.expectation(ctx, sqlite)
     assert (expected.layer, expected.region) == ("boundaries", "test")
-    assert expected.count_tables == ("areas",)
-    assert expected.tables == {"metadata", "areas", "areas_rtree", "areas_fts"}
+    assert expected.count_tables == ("areas", "road_pieces", "area_roads")
+    areas = {"areas", "areas_rtree", "areas_fts"}
+    assert expected.tables == {"metadata", "road_pieces", "area_roads"} | areas
     assert expected.row_ranges == {}
     region = dataclasses.replace(ctx.config.region("test"), expect={"areas": RowRange(1, 9)})
     ranged = BuildContext(ctx.config, ctx.dist, ctx.cache, force=False, region=region)
@@ -150,5 +200,5 @@ def test_outputs_and_expectation(ctx):
 
 def test_a_region_without_areas_gives_an_empty_layer(build):
     result, conn = build(nested(), clip=rectangle(12.3, 46.1, 12.35, 46.2))
-    assert result.outputs[0].rows == {"areas": 0}
+    assert result.outputs[0].rows == {"areas": 0, "road_pieces": 0, "area_roads": 0}
     assert conn.execute("SELECT count(*) FROM areas_rtree").fetchone() == (0,)

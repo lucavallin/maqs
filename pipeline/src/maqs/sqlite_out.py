@@ -98,6 +98,15 @@ CREATE INDEX areas_parent ON areas(parent_relation_id);
 CREATE VIRTUAL TABLE areas_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
 CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_fur, name_sl,
   name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TABLE road_pieces (
+  osm_way_id INTEGER NOT NULL, from_m REAL NOT NULL, to_m REAL NOT NULL,
+  area_relation_id INTEGER NOT NULL     -- the smallest area that holds the piece
+);
+CREATE INDEX road_pieces_way ON road_pieces(osm_way_id, from_m);
+CREATE TABLE area_roads (
+  area_relation_id INTEGER NOT NULL, highway TEXT NOT NULL, length_m REAL NOT NULL,
+  PRIMARY KEY (area_relation_id, highway)
+) WITHOUT ROWID;                        -- the whole subtree
 """,
 }
 
@@ -107,13 +116,15 @@ TABLES: dict[str, frozenset[str]] = {
     "curvature": frozenset(
         {"metadata", "segments", "corners", "junctions", "segments_rtree", "corners_rtree"}
     ),
-    "boundaries": frozenset({"metadata", "areas", "areas_fts", "areas_rtree"}),
+    "boundaries": frozenset(
+        {"metadata", "areas", "areas_fts", "areas_rtree", "road_pieces", "area_roads"}
+    ),
 }
 COUNT_TABLES: dict[str, tuple[str, ...]] = {
     "trails": ("trails",),
     "places": ("places",),
     "curvature": ("segments", "corners", "junctions"),
-    "boundaries": ("areas",),
+    "boundaries": ("areas", "road_pieces", "area_roads"),
 }
 FTS_TABLES: dict[str, tuple[str, ...]] = {
     "trails": ("trails_fts",),

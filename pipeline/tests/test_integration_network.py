@@ -143,7 +143,10 @@ def test_test_region_builds_end_to_end(tmp_path):
     assert 80 <= curvature_rows["segments"] <= 280
     assert 400 <= curvature_rows["corners"] <= 1250
     # Three municipalities meet the box, in one province of one region.
-    assert by_name["boundaries"]["outputs"][0]["rows"]["areas"] == 5
+    boundaries_rows = by_name["boundaries"]["outputs"][0]["rows"]
+    assert boundaries_rows["areas"] == 5
+    # 144 pieces of 141 segments on 2026-12-24.
+    assert 80 <= boundaries_rows["road_pieces"] <= 300
     for name in (
         "test-trails.v1.sqlite",
         "test-trails.v1.pmtiles",
