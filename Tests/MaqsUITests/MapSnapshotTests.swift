@@ -57,7 +57,8 @@ extension SharedGatewaySuite {
                              drawsCredits: Bool = false) -> MapSnapshotRequest {
             var request = MapSnapshotRequest(frame: .center(center, zoom: zoom), size: Self.size,
                                              drawsCredits: drawsCredits)
-            // The first picture of a process has taken over 12 seconds on a CI runner. No test waits this out.
+            // The first picture of a process took 17 seconds on a CI runner, 13 of them unexplained: every answer had
+            // come and the main thread was free. MapLibre may have been compiling its shaders. No test waits this out.
             request.timeout = .seconds(60)
             return request
         }
@@ -328,8 +329,12 @@ extension SharedGatewaySuite {
         @Test func tilesThatDoNotComeInTimeAreLeftOut() async throws {
             let snapshotter = try await online { _, _, _, _ in nil }
             try await waitUntil { snapshotter.map.styles != nil }
+            // The first picture of a process can take long on a slow machine, so one is drawn before the time counts.
+            GatewayState.shared.setOffline(true)
+            _ = try await snapshotter.snapshot(request())
+            GatewayState.shared.setOffline(false)
             var request = request()
-            request.timeout = .seconds(20)
+            request.timeout = .seconds(15)
             let snapshot = try await snapshotter.snapshot(request)
             #expect(!snapshot.isComplete)
             #expect(AnyTileServer.asked > 0)
@@ -387,8 +392,9 @@ extension SharedGatewaySuite {
                 (request.value(forHTTPHeaderField: "If-None-Match") == "\"empty\"" ? 304 : status, ["ETag": "\"empty\""], Data())
             }
             var request = request()
-            request.timeout = .seconds(10)
+            // It may be the first picture of the process, which takes long on a slow machine.
             #expect(try await snapshotter.snapshot(request).isComplete)
+            request.timeout = .seconds(20)
             #expect(try await snapshotter.snapshot(request).isComplete)
             GatewayState.shared.setOffline(true)
             #expect(try await !snapshotter.snapshot(request).isComplete)
@@ -479,19 +485,20 @@ extension SharedGatewaySuite {
         }
 
         @Test func cancellingStopsTheWork() async throws {
+            // No other test asks at this zoom, so what is asked and cancelled here is this picture's.
             let (asked, signal) = AsyncStream<Void>.makeStream()
-            let snapshotter = try await online { _, _, _, _ in
-                signal.yield()
+            let snapshotter = try await online { _, z, _, _ in
+                if z == 9 { signal.yield() }
                 return nil
             }
-            let work = Task { try await snapshotter.snapshot(request()) }
+            let work = Task { try await snapshotter.snapshot(request(zoom: 9)) }
             for await _ in asked { break }
             #expect(!styleFolderIsGone)
             work.cancel()
             await #expect(throws: MapError.snapshotFailed) { try await work.value }
             #expect(styleFolderIsGone)
             // The gateway cancels its own requests too.
-            for await _ in AnyTileServer.cancellations { break }
+            for await url in AnyTileServer.cancellations where url.pathComponents.suffix(3).first == "9" { break }
             // The turn went on to the next one.
             #expect(await SnapshotQueue.shared.enter())
             SnapshotQueue.shared.leave()

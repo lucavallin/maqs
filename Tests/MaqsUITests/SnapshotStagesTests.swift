@@ -16,7 +16,11 @@ import Testing
         let early = SnapshotStages(deadline: .now + .seconds(3600))
         #expect(failure(early, isCancelled: true) == "cancelled after T s: ")
         #expect(failure(early, isCancelled: false) == "not drawn after T s: ")
+        #expect(early.isGivenUp(isCancelled: true) && !early.isGivenUp(isCancelled: false))
+        #expect(!late.isGivenUp(isCancelled: true))
         late.error = "MLNErrorDomain 5"
+        early.error = "MLNErrorDomain 5"
+        #expect(!early.isGivenUp(isCancelled: true))
         #expect(failure(late, isCancelled: true) == "MapLibre MLNErrorDomain 5 after T s: ")
     }
 
@@ -32,5 +36,8 @@ import Testing
             == "out of time after T s: turn T, style T, answers 11/12, last answer T")
         requests = SnapshotRequests()
         #expect(failure(stages, isCancelled: true, requests) == "out of time after T s: turn T, style T, answers 0/0")
+        stages.rendered.time.withLock { $0 = .now }
+        #expect(failure(stages, isCancelled: true, requests)
+            == "out of time after T s: turn T, style T, answers 0/0, rendered T")
     }
 }

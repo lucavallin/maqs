@@ -84,7 +84,8 @@ import os
         } catch {
             if error == .snapshotFailed {
                 let failure = stages.failure(isCancelled: Task.isCancelled, requests: SnapshotTiles.shared.requests)
-                logger.error("map snapshot failed, \(failure, privacy: .public)")
+                logger.log(level: stages.isGivenUp(isCancelled: Task.isCancelled) ? .debug : .error,
+                           "map snapshot failed, \(failure, privacy: .public)")
             }
             return .failure(error)
         }
@@ -230,7 +231,11 @@ import os
         stages.pass("started")
         stages.asksForTiles = true
         snapshotter.delegate = self
-        snapshotter.start { snapshot, error in
+        // On a queue of MapLibre's, with the map drawn. `@Sendable`, or Swift takes it for the main actor's and traps.
+        let rendered: @Sendable (MLNMapSnapshotOverlay) -> Void = { [rendered = stages.rendered] _ in
+            rendered.time.withLock { $0 = .now }
+        }
+        snapshotter.start(overlayHandler: rendered) { snapshot, error in
             let image = snapshot?.image
             MainActor.assumeIsolated {
                 if let error { self.note(error) }

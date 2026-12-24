@@ -11,7 +11,7 @@ final class AnyTileServer: URLProtocol {
     private struct State {
         var handler: Handler?
         var asked = 0
-        let cancellations = AsyncStream<Void>.makeStream()
+        let cancellations = AsyncStream<URL>.makeStream()
     }
 
     private static let state = Mutex(State())
@@ -26,9 +26,9 @@ final class AnyTileServer: URLProtocol {
     }
 
     static var asked: Int { state.withLock { $0.asked } }
-    /// An element for each request cancelled before it was answered. The URL loading system says so on a thread of its
-    /// own, after whoever cancelled it has gone on.
-    static var cancellations: AsyncStream<Void> { state.withLock { $0.cancellations.stream } }
+    /// The requests cancelled before they were answered. The URL loading system says so on a thread of its own, after
+    /// whoever cancelled one has gone on, so one of an earlier test can be among them.
+    static var cancellations: AsyncStream<URL> { state.withLock { $0.cancellations.stream } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
 
@@ -52,6 +52,7 @@ final class AnyTileServer: URLProtocol {
     }
 
     override func stopLoading() {
-        if !isAnswered.withLock({ $0 }) { _ = Self.state.withLock { $0.cancellations.continuation.yield() } }
+        guard !isAnswered.withLock({ $0 }), let url = request.url else { return }
+        _ = Self.state.withLock { $0.cancellations.continuation.yield(url) }
     }
 }

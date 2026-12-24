@@ -112,7 +112,7 @@ extension SharedGatewaySuite {
                 try execute("UPDATE resources SET accessed = id")
                 #expect(try urls.allSatisfy { try cachedRows(for: $0) == 1 })
                 try await map.clearTileCache()
-                #expect(try cachedRows(for: urls[0]) == 0)
+                #expect(try urls.allSatisfy { try cachedRows(for: $0) == 0 })
             }
         }
 
