@@ -1,7 +1,6 @@
 #if canImport(MapLibre)
 import CoreLocation
 import Foundation
-import MapLibre
 import MaqsCore
 import MaqsPMTiles
 import MaqsTestSupport
@@ -56,7 +55,11 @@ extension SharedGatewaySuite {
 
         private func request(at center: CLLocationCoordinate2D = TestRegion.center, zoom: Double = 13,
                              drawsCredits: Bool = false) -> MapSnapshotRequest {
-            MapSnapshotRequest(frame: .center(center, zoom: zoom), size: Self.size, drawsCredits: drawsCredits)
+            var request = MapSnapshotRequest(frame: .center(center, zoom: zoom), size: Self.size,
+                                             drawsCredits: drawsCredits)
+            // The first picture of a process has taken over 12 seconds on a CI runner. No test waits this out.
+            request.timeout = .seconds(60)
+            return request
         }
 
         private var styleFolderIsGone: Bool {
@@ -188,6 +191,27 @@ extension SharedGatewaySuite {
             #expect(try Pixels(dark.image).brightness < 85)
         }
 
+        /// MapLibre draws while it still reads the style. The labels need the address of their letters by then, or the
+        /// first tile that has any costs the picture: here thousands of layers after the labels leave it time to come.
+        @Test func aStyleThatTakesLongToReadHasItsLabels() async throws {
+            let hidden = (0..<4_000).map { #"{"id": "hidden \#($0)", "type": "background", "layout": {"visibility": "none"}}"# }
+            let style = """
+                {"version": 8, "sources": {"basemap": {"type": "vector"}}, "layers": [
+                 {"id": "labels", "type": "symbol", "source": "basemap", "source-layer": "street_labels",
+                  "layout": {"text-field": "A", "text-font": ["noto_sans_bold"], "text-size": 30,
+                             "text-allow-overlap": true},
+                  "paint": {"text-color": "#ff0000"}}, \(hidden.joined(separator: ",\n"))]}
+                """
+            let maqs = try await TestRegion.installEveryMapLayer(on: server, in: directory)
+            let snapshotter = try MapSnapshotter(
+                maqs: maqs, configuration: MapConfiguration(style: .custom(light: Data(style.utf8), dark: nil)),
+                seams: seams(.offline))
+            NetworkTripwire.install()
+            let snapshot = try await snapshotter.snapshot(request())
+            try keep(snapshot, "slow style")
+            #expect(try Pixels(snapshot.image).colors.contains(Pixels.Color(red: 255, green: 0, blue: 0)))
+        }
+
         /// The marker's image reaches the style, and a label in letters the bundled glyphs lack is left out, as on a map,
         /// rather than costing the picture.
         @Test(arguments: ["Belluno", "\u{41C}\u{43E}\u{441}\u{43A}\u{432}\u{430}"])
@@ -304,7 +328,9 @@ extension SharedGatewaySuite {
         @Test func tilesThatDoNotComeInTimeAreLeftOut() async throws {
             let snapshotter = try await online { _, _, _, _ in nil }
             try await waitUntil { snapshotter.map.styles != nil }
-            let snapshot = try await snapshotter.snapshot(request())
+            var request = request()
+            request.timeout = .seconds(20)
+            let snapshot = try await snapshotter.snapshot(request)
             #expect(!snapshot.isComplete)
             #expect(AnyTileServer.asked > 0)
         }
@@ -322,6 +348,7 @@ extension SharedGatewaySuite {
             let asked = AnyTileServer.asked
             GatewayState.shared.setOffline(true)
             let again = try await snapshotter.snapshot(request())
+            #expect(again.isComplete)
             #expect(try Pixels(again.image).colors.count > Self.drawnColors)
             #expect(AnyTileServer.asked == asked)
             #expect(try await !snapshotter.snapshot(request(at: Self.elsewhere)).isComplete)
@@ -463,7 +490,8 @@ extension SharedGatewaySuite {
             work.cancel()
             await #expect(throws: MapError.snapshotFailed) { try await work.value }
             #expect(styleFolderIsGone)
-            #expect(AnyTileServer.cancelled > 0)
+            // The gateway cancels its own requests too.
+            for await _ in AnyTileServer.cancellations { break }
             // The turn went on to the next one.
             #expect(await SnapshotQueue.shared.enter())
             SnapshotQueue.shared.leave()

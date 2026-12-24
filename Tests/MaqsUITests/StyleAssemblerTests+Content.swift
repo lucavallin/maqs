@@ -197,15 +197,17 @@ extension StyleAssemblerTests {
         #expect(json(layout["text-field"]) == #"["get","maqs_label"]"#)
     }
 
-    /// A still picture's style: the map's, with the content in it and URLs the gateway knows for a picture's.
+    /// A still picture's style: the map's, with the content in it and URLs the gateway knows for a picture's. MapLibre
+    /// starts from the addresses of its letters and icons alone.
     @Test func aPicturesStyleHoldsTheContentAndMarksItsTiles() throws {
         let style = try StyleAssembler.assemble(try BundledAssets.defaultStyle(dark: false), Self.inputs())
         let before = try #require(JSONSerialization.jsonObject(with: Data(style.utf8)) as? JSON)
         let lines = LineFeatures.geoJSON([], activeID: nil, colors: [:])
         let areas = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":2}]}"#.utf8)
         let markers = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":1}]}"#.utf8)
-        let picture = try #require(JSONSerialization.jsonObject(
-            with: try StyleAssembler.snapshot(style, areas: areas, areaColor: "#123456", lines: lines, markers: markers)) as? JSON)
+        let snapshot = try StyleAssembler.snapshot(
+            style, areas: areas, areaColor: "#123456", lines: lines, markers: markers)
+        let picture = try #require(JSONSerialization.jsonObject(with: Data(snapshot.full.utf8)) as? JSON)
         #expect(ids(picture) == ids(before))
         #expect(json(layers(picture).filter { $0["id"] as? String != "maqs-areas" })
             == json(layers(before).filter { $0["id"] as? String != "maqs-areas" }))
@@ -222,6 +224,12 @@ extension StyleAssemblerTests {
         }
         #expect(picture["glyphs"] as? String == SnapshotGlyphs.template)
         #expect(picture["sprite"] as? String == before["sprite"] as? String)
+        let start = try #require(JSONSerialization.jsonObject(with: snapshot.start) as? JSON)
+        #expect(sources(start).isEmpty && (start["layers"] as? [JSON])?.isEmpty == true)
+        for key in ["version", "glyphs", "sprite"] { #expect(json(start[key]) == json(picture[key])) }
+        // MapLibre would read the credits as HTML on the main thread.
+        #expect(sources(before).values.contains { ($0 as? JSON)?["attribution"] != nil })
+        #expect(sources(picture).values.allSatisfy { ($0 as? JSON)?["attribution"] == nil })
     }
 
     @Test func aStyleThatIsNoJSONGivesNoPicture() {

@@ -1,10 +1,10 @@
 import Foundation
 import os
 
-/// The file a still picture's style goes through: MapLibre's snapshotter takes a URL, never the text. It holds the
-/// coordinates of the app's areas, lines and markers, so it is protected, has a name that says nothing and is removed
-/// when the picture is done, whatever came of it. One picture is drawn at a time, so the folder is its own: what a
-/// process that was killed left behind goes with the next snapshotter or picture.
+/// The file a still picture starts from: MapLibre's snapshotter takes a URL, never the text. It holds
+/// ``SnapshotStyle/start``, nothing of the picture, and is removed when the picture is done, whatever came of it. One
+/// picture is drawn at a time, so the folder is its own: what a process that was killed left behind goes with the next
+/// snapshotter or picture.
 enum SnapshotStyleFile {
     static var directory: URL {
         FileManager.default.temporaryDirectory.appending(path: "maqs-snapshot", directoryHint: .isDirectory)
@@ -12,10 +12,10 @@ enum SnapshotStyleFile {
 
     static func write(_ style: Data) throws(MapError) -> URL {
         remove()
-        let file = directory.appending(path: UUID().uuidString + ".json")
+        let file = directory.appending(path: "start.json")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try style.write(to: file, options: [.atomic, .completeFileProtection])
+            try style.write(to: file, options: .atomic)
         } catch {
             log("written", error)
             remove()

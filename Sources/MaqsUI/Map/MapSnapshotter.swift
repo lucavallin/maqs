@@ -47,6 +47,8 @@ import os
     /// included. Tiles that have not come after four fifths of it are taken from a base pack or the border of an
     /// installed region where one has them, and left out otherwise, so a slow network gives a picture that is not
     /// complete rather than none; ``MapSnapshot/isComplete`` says which.
+    /// The gateway does not see the requests of a custom style's own remote sources: one that fails throws
+    /// ``MapError/snapshotFailed`` where a missing tile of the package's gives a picture that is not complete.
     ///
     /// - Throws: ``MapError/invalidSnapshotRequest`` at once for a request that cannot be drawn: a side outside 1 to
     ///   4,096 pixels, a scale outside 1 to 3, a place off the earth, an inverted box or insets that leave it no room.
@@ -102,8 +104,9 @@ import os
             of: request.areas, accent: map.accentColor(dark: request.dark).sRGBValue ?? 0, dark: request.dark)
         let colors = LineFeatures.colors(of: request.lines, dark: request.dark)
         defer { SnapshotStyleFile.remove() }
-        let file = try await Self.write(style, areas: request.areas, areaColors: areaColors, lines: request.lines,
-                                        colors: colors, markers: markers.keys)
+        let (file, full) = try await Self.write(
+            style, areas: request.areas, areaColors: areaColors, lines: request.lines, colors: colors,
+            markers: markers.keys)
         guard !Task.isCancelled else { throw .snapshotFailed }
 
         SnapshotTiles.shared.begin()
@@ -116,7 +119,7 @@ import os
             SnapshotTiles.shared.stopWaiting()
         }
         defer { settling.cancel() }
-        let drawing = SnapshotDrawing(style: file, camera: camera, images: markers.images, stages: stages)
+        let drawing = SnapshotDrawing(start: file, style: full, camera: camera, images: markers.images, stages: stages)
         guard let drawn = await drawing.image() else { throw .snapshotFailed }
         let missing = SnapshotTiles.shared.missing
         logger.info("map snapshot drawn: \(missing, privacy: .public) tiles missing")
@@ -159,16 +162,18 @@ import os
         return (keys, images)
     }
 
-    /// Builds the style and writes it off the main actor: a long line or many areas are megabytes of GeoJSON.
+    /// Builds the style, and writes the file MapLibre starts from, off the main actor: a long line or many areas are
+    /// megabytes of GeoJSON.
     @concurrent private nonisolated static func write(
         _ style: String, areas: [MapArea], areaColors: [MapArea.ID: String], lines: [MapLine],
         colors: [MapLine.ID: String], markers: [MarkerKey]
-    ) async throws(MapError) -> URL {
-        try SnapshotStyleFile.write(StyleAssembler.snapshot(
+    ) async throws(MapError) -> (start: URL, style: String) {
+        let style = try StyleAssembler.snapshot(
             style, areas: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas)),
             areaColor: AreaFeatures.fillColor(areaColors),
             lines: LineFeatures.geoJSON(lines, activeID: nil, colors: colors),
-            markers: MarkerFeatures.geoJSON(markers, selectedID: nil)))
+            markers: MarkerFeatures.geoJSON(markers, selectedID: nil))
+        return (try SnapshotStyleFile.write(style.start), style.full)
     }
 
     /// Cuts the picture out of what MapLibre drew and writes the credits on it, when they fit; off the main actor,
@@ -192,14 +197,17 @@ import os
 /// One run of MapLibre's snapshotter, which calls its delegate and its completion on the main thread.
 @MainActor private final class SnapshotDrawing: NSObject, @preconcurrency MLNMapSnapshotterDelegate {
     private let snapshotter: MLNMapSnapshotter
+    /// The picture's style, until MapLibre has it.
+    private var style: String?
     private let images: [String: UIImage]
     private let stages: SnapshotStages
     private let drawn = OneValue<UIImage>()
 
-    init(style: URL, camera: SnapshotCamera, images: [String: UIImage], stages: SnapshotStages) {
+    init(start: URL, style: String, camera: SnapshotCamera, images: [String: UIImage], stages: SnapshotStages) {
+        self.style = style
         self.stages = stages
         let options = MLNMapSnapshotOptions(
-            styleURL: style,
+            styleURL: start,
             camera: MLNMapCamera(lookingAtCenter: camera.center, acrossDistance: 1, pitch: 0, heading: 0),
             size: camera.renderSize)
         // The zoom replaces the camera's distance.
@@ -232,6 +240,12 @@ import os
     }
 
     func mapSnapshotter(_ snapshotter: MLNMapSnapshotter, didFinishLoading style: MLNStyle) {
+        if let full = self.style {
+            // Calls back here when it has been read. Set at once, or MapLibre could take the start for the picture.
+            self.style = nil
+            style.styleJSON = full
+            return
+        }
         stages.pass("loaded")
         for (name, image) in images { style.setImage(image, forName: name) }
     }

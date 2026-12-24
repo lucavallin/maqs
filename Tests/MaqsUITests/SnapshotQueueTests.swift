@@ -70,7 +70,8 @@ extension SharedGatewaySuite {
 
         /// What a killed process left behind goes with the next picture.
         @Test func aNewFileReplacesWhatWasLeftBehind() throws {
-            let left = try SnapshotStyleFile.write(Data("{}".utf8))
+            let left = try SnapshotStyleFile.write(Data("{}".utf8)).deletingLastPathComponent().appending(path: "left")
+            try Data().write(to: left)
             let file = try SnapshotStyleFile.write(Data("{}".utf8))
             defer { SnapshotStyleFile.remove() }
             #expect(!FileManager.default.fileExists(atPath: left.path))

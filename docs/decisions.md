@@ -1822,6 +1822,8 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - The snapshotter uses the process's one network session, so its tile requests reach the gateway. A picture inside the installed test region came from the archives, with nothing sent.
 - One request that fails makes the whole picture fail: `Map::Impl::onResourceError` hands the first error to the still's callback. A tile offline outside every region did this, and so did a label in Cyrillic, whose glyph range the bundle lacks. A map view draws on in both cases.
 - It takes a tile from its cache at once, also an expired one, and asks for the newer one beside it, unless the cached answer said `must-revalidate` (`TileLoader`). Tried on the simulator with a kept tile whose newer answer was empty, the picture then never finished. A kept empty tile did no harm: the new one was drawn.
+- It draws while it still reads the style, layer by layer, and sets the style's glyph address last (`Style::Impl::parse`). When a tile with a label is there before that, MapLibre asks for the letters at an empty address, which fails, and with it the picture. That happened now and then on GitHub's slow runners; a style with thousands of layers does it every time.
+- It reads every source's `attribution` as HTML with `NSAttributedString`, also when it is told not to show it. That starts WebKit on the main thread.
 - It takes the style as a URL only, whole points of at least 64 a side, and no room round a box.
 
 **Decision.**
@@ -1833,7 +1835,8 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - **One picture at a time in the process,** in the order asked. Each takes about what a map view takes, and the count of missing tiles is for one.
 - **The timeout covers the whole call, the wait for a turn included.** An app that asks for a picture wants to know how long it can take, and a timeout that starts later would leave a call behind a long queue without an end. An app that asks for many at once gives them more time. After four fifths of the time the gateway stops waiting for the network and asks it nothing more. The tiles that are left come from the phone, a region's border or a base pack, as they do for a map whose request failed, so a slow network gives a picture with holes at worst rather than none.
 - **Cancelling throws `snapshotFailed`.** The call throws `MapError` only, and `CancellationError` is none; `Task.isCancelled` tells the two apart.
-- **The style file is protected and short-lived.** It holds the coordinates of the app's lines. Its name is random, its protection complete, and its folder is removed when the call ends in any way. For what a killed process left, it is also removed before each picture and when a snapshotter is created while no picture is being drawn.
+- **The style comes in two steps.** The file the snapshotter is given has the glyph and sprite addresses and no source or layer. MapLibre keeps the glyph address of the style before, so when the style callback then sets the whole style (`MLNStyle.styleJSON`), the address is right from the first tile. The whole style, with the coordinates of the app's areas, lines and markers, never reaches the disk. It has no `attribution`: the credits are the package's own.
+- **The style file is short-lived.** Its folder is removed when the call ends in any way. For what a killed process left, it is also removed before each picture and when a snapshotter is created while no picture is being drawn.
 - **The picture is composed by the package:** cut to the exact pixels asked, and the credits written along the bottom at 9 points. MapLibre's own attribution would write the style's text, not the credits an installed pack provides. Credits that would take more than a third of the height, or whose words are wider than the picture, are not written: cut off or over the whole map they serve nobody. `MapSnapshot.drawsCredits` is then false, and the app shows `credits` beside the picture. Smaller type was rejected, because 9 points is already small.
 
 **Consequences.**
@@ -1843,7 +1846,6 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - A box is fitted no closer than zoom 17, and a single point gets 15: a recording of a few metres would otherwise fill the picture at zoom 22, with nothing to tell the place by.
 - A picture at the largest size, 4,096 pixels a side, takes up to three times 64 MB while it is made, besides the graphics memory. A widget's extension has not that much, so the app draws the picture for it.
 - A `MapLine` has one colour, so a track coloured by speed is several lines end to end, on a map and on a picture alike.
-- The simulator does not store a file's protection class, so the style file's is not checked by a test.
 - iOS gives an app in the background no graphics time, so pictures are for the foreground.
 
 **Rejected.**
