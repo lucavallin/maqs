@@ -186,17 +186,15 @@ def write_poly(features: Iterable[dict[str, Any]], path: Path, name: str) -> int
     return count
 
 
-def read_poly(path: Path) -> list[tuple[list[tuple[float, float]], bool]]:
-    """The rings of a .poly that `write_poly` wrote, each with whether it is an inner one."""
-    rings: list[tuple[list[tuple[float, float]], bool]] = []
-    ring: list[tuple[float, float]] = []
+def read_poly(path: Path) -> list[list[tuple[float, float]]]:
+    """The rings of a .poly that `write_poly` wrote, outer and inner alike."""
+    rings: list[list[tuple[float, float]]] = []
     for line in path.read_text(encoding="utf-8").splitlines()[1:]:
         if line.startswith(" "):
             lon, lat = line.split()
-            ring.append((float(lon), float(lat)))
+            rings[-1].append((float(lon), float(lat)))
         elif line != "END":
-            ring = []
-            rings.append((ring, line.startswith("!")))
+            rings.append([])
     return rings
 
 

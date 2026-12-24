@@ -270,15 +270,17 @@ CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_
 | `parent_relation_id` | the smallest area of a larger level, in this file, that holds at least 99 % of this one's land. A municipality without a district has its region; null when the file has no such area |
 | `min_lon` … `max_lat` | the bounds of `outline` |
 | `outline` | the area's land, every point of it |
-| `outline_simple` | the same for drawing: simplified with a tolerance of 50 m |
+| `outline_simple` | the same for drawing, with fewer points; it can be some hundred metres off (below) |
 
 **Which areas.** An area is in the file when at least 99 % of its land lies inside the region's clip, and then it is there whole. A region without `clip.admin` (only `test`) holds every area that meets its box, whole too.
 
 **Outlines.** A ring is an encoded polyline with six decimals, in the encoding the trails and segments use, closed (its last point repeats its first). `;` separates the rings of one polygon, the outer ring first and then its holes; `,` separates polygons. Neither character is in the polyline alphabet. Rounding to six decimals can make a ring touch or cross itself by about 0.1 m at a very narrow tip, so a reader must not require a strictly valid polygon; an even-odd point test works on all of them.
 
-**Land only.** An outline ends at the shore: the part of an area seaward of OSM's `natural=coastline` is cut off, harbour basins included, and islands stay. A lake is not sea, so an area that reaches into a lake keeps that part. OSM's coastline runs outside the lagoons of Venice, Marano and Grado, so they count as land. An area the coastline does not meet keeps its border as mapped.
+**Land only.** An outline ends at the shore: the part of an area seaward of OSM's `natural=coastline` is cut off, harbour basins included, and islands stay. A lake is not sea, so an area that reaches into a lake keeps that part. OSM's coastline runs outside the lagoons of Venice, Marano and Grado, so they count as land. An area the coastline does not meet keeps its border as mapped, and so does any part of the sea that no coastline in the area touches: nothing there tells it from land.
 
-**Simplified outlines.** Each level is simplified as one coverage, so two neighbours of one level keep the same line between them, without gaps or overlaps. Lines of different levels are simplified apart and can differ by some tens of metres.
+**Simplified outlines.** Each level is simplified as one coverage, so two neighbours of one level keep the same line between them, without gaps or overlaps. Lines of different levels are simplified apart, so a municipality's border and its district's can differ along the same stretch.
+
+The tolerance of 50 m is not the furthest a line can move. A point is dropped when the triangle it makes with its two neighbours is smaller than about 50 m × 50 m, and a long, narrow triangle is small too. At its furthest point the median area moves by 34 to 59 m, depending on the region, but a narrow spit, pier or breakwater can disappear: 375 m in Toulon, 357 m in Vado Ligure and 604 m in Trieste, the most in the twelve regions measured. Inland the most is 303 m. For the question which area a point is in, use `outline`.
 
 Areas of one level can overlap where OSM's do. In the regions checked this happens once, between two districts in the canton of Neuchâtel.
 
@@ -553,6 +555,7 @@ A skipped or reused step builds nothing, so it reports no anomalies; they are in
 | boundaries | `open_outline` | an area whose border ways are all there and do not close, skipped |
 | boundaries | `unnamed` | an area without a `name`, skipped |
 | boundaries | `open_coast` | an area in which the coastline does not separate land from sea, for example because it ends inside the area; kept uncut |
+| boundaries | `coast_direction` | an area where a coastline looks drawn the wrong way round: one stretch of the shore has the land on the other side from the rest, or a closed coastline has the sea inside. The longer side decides; check the outline |
 | boundaries | `no_land` | an area with no land on its side of the coastline, skipped |
 
 Compatibility rule: readers ignore unknown fields. A new `report_version` means a field changed meaning or was removed. `maqs manifest` reads `layer`, `layer_schema_version` and `data_date`; a report written before outputs had them is refused (below).

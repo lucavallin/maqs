@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 def _clip_polygon(poly: Path) -> BaseGeometry:
     """The .poly as one geometry. A point inside two rings is outside, as osmium reads the file."""
-    rings = [shapely.Polygon(ring) for ring, _ in extract.read_poly(poly)]
+    rings = [shapely.Polygon(ring) for ring in extract.read_poly(poly)]
     return functools.reduce(shapely.symmetric_difference, rings)
 
 

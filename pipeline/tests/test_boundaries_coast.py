@@ -128,3 +128,43 @@ def test_an_area_without_land_is_dropped_and_reported(tmp_path):
     cut, anomalies = cut_at_shore([at_sea], coast(tmp_path, SHORE))
     assert cut == []
     assert [(a.kind, a.id) for a in anomalies] == [("no_land", "relation/1")]
+
+
+REVERSED_ISLAND = [(12.02, 46.06), (12.02, 46.08), (12.04, 46.08), (12.04, 46.06), (12.02, 46.06)]
+
+
+def test_a_shore_with_one_way_reversed_is_reported(tmp_path):
+    # Two ways meet inside the area; the shorter one is drawn with the sea on its left.
+    right_way, wrong_way = [(12.3, 46.04), (12.03, 46.04)], [(11.8, 46.04), (12.03, 46.04)]
+    cut, anomalies = cut_at_shore([area(1, COASTAL)], coast(tmp_path, right_way, wrong_way))
+    assert [(a.kind, a.id) for a in anomalies] == [("coast_direction", "relation/1")]
+    assert "Area" not in anomalies[0].message
+    # The longer way decides.
+    assert same(cut[0].geometry, box(12.0, 46.0, 12.1, 46.04))
+
+
+def test_a_reversed_island_beside_a_correct_shore_is_reported(tmp_path):
+    _, anomalies = cut_at_shore([area(1, COASTAL)], coast(tmp_path, SHORE, REVERSED_ISLAND))
+    assert [(a.kind, a.id) for a in anomalies] == [("coast_direction", "relation/1")]
+
+
+def test_a_reversed_island_alone_is_reported(tmp_path):
+    # Nothing contradicts it, but the sea inside a closed coastline is an island drawn backwards.
+    _, anomalies = cut_at_shore([area(1, COASTAL)], coast(tmp_path, REVERSED_ISLAND))
+    assert [(a.kind, a.id) for a in anomalies] == [("coast_direction", "relation/1")]
+
+
+def test_a_narrow_spit_does_not_contradict_itself(tmp_path):
+    # Its two shores are 1e-7 degrees apart, so each lies within reach of the other one's middle.
+    spit = [(12.05, 46.04), (12.05, 46.07), (12.0499999, 46.07), (12.0499999, 46.04)]
+    _, anomalies = cut_at_shore([area(1, COASTAL)], coast(tmp_path, [SHORE[0], *spit, SHORE[2]]))
+    assert anomalies == []
+
+
+def test_a_border_drawn_beside_the_shore_does_not_contradict_it(tmp_path):
+    # The border strays 3e-7 degrees out to sea: both sides of that sliver are within reach of the
+    # shore, and only one of them is the shore.
+    border = [(12.1, 46.04), (12.05, 46.0400003), (12.0, 46.04)]
+    one = area(1, Polygon([(12.0, 46.0), (12.1, 46.0), *border]))
+    _, anomalies = cut_at_shore([one], coast(tmp_path, SHORE))
+    assert anomalies == []
