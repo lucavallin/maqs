@@ -27,7 +27,7 @@ def polygons(text):
     )
 
 
-def write_curvature(path, roads):
+def write_curvature(path, roads, stamp=STAMP):
     """A curvature file with these ways: (way id, highway, points)."""
 
     def fill(conn):
@@ -38,16 +38,24 @@ def write_curvature(path, roads):
                 (row_id, way_id, highway, line_length_m(points), encode_polyline(points)),
             )
 
-    write_sqlite(path, "curvature", Metadata("curvature", "test", "2026-12-24", STAMP), fill)
+    write_sqlite(path, "curvature", Metadata("curvature", "test", "2026-12-24", stamp), fill)
 
 
 @pytest.fixture
 def build(ctx, tmp_path, monkeypatch):
     """Runs the step for a region over a drawn map and the curvature layer's `roads`; `clip` is the
-    region's clip, as a ring."""
+    region's clip, as a ring. With `error` the step must fail with that message."""
     seen = stub_tags_filter(monkeypatch)
 
-    def run(osm, *, bbox=(12.0, 46.0, 12.4, 46.4), clip=None, roads=()):
+    def run(
+        osm,
+        *,
+        bbox=(12.0, 46.0, 12.4, 46.4),
+        clip=None,
+        roads=(),
+        curvature_stamp=STAMP,
+        error=None,
+    ):
         pbf = osm.write(tmp_path / "source.osm.pbf", timestamp=STAMP)
         monkeypatch.setattr(extract, "geofabrik_pbf", lambda c: pbf)
         monkeypatch.setattr(extract, "osm_timestamp", lambda p: STAMP)
@@ -59,8 +67,12 @@ def build(ctx, tmp_path, monkeypatch):
         monkeypatch.setattr(extract, "clip_poly", lambda c: poly)
         region = dataclasses.replace(ctx.config.region("test"), bbox=bbox)
         own = BuildContext(ctx.config, ctx.dist, ctx.cache, force=True, region=region)
-        write_curvature(own.out_dir / "test-curvature.v1.sqlite", roads)
+        write_curvature(own.out_dir / "test-curvature.v1.sqlite", roads, curvature_stamp)
         result = run_step(BoundariesStep(), own)
+        if error is not None:
+            assert (result.status, result.error) == ("failed", error)
+            assert not (own.out_dir / "test-boundaries.v1.sqlite").exists()
+            return None
         assert result.status == "built", result.error
         assert seen["expressions"] == ["r/boundary=administrative", "w/natural=coastline"]
         return result, open_readonly(own.out_dir / "test-boundaries.v1.sqlite")
@@ -183,6 +195,22 @@ def test_the_step_fails_without_the_curvature_layer(ctx):
     assert list(ctx.out_dir.iterdir()) == []
 
 
+def test_the_step_fails_on_a_curvature_file_from_another_extract(build):
+    message = (
+        "test-curvature.v1.sqlite was made from the OSM data of 2026-11-30T20:21:06Z, and this"
+        f" build reads that of {STAMP}: rebuild curvature and boundaries together with --force"
+    )
+    build(nested(), curvature_stamp="2026-11-30T20:21:06Z", error=message)
+
+
+def test_the_step_fails_when_no_road_lies_in_any_area(build):
+    beyond = [(9, "primary", [(12.5, 46.05), (12.6, 46.05)])]
+    build(nested(), roads=beyond, error="1 roads and 4 areas, but no road lies in an area")
+    # Without areas there is nothing to lie in.
+    result, _ = build(nested(), clip=rectangle(12.3, 46.1, 12.35, 46.2), roads=beyond)
+    assert result.outputs[0].rows == {"areas": 0, "road_pieces": 0, "area_roads": 0}
+
+
 def test_outputs_and_expectation(ctx):
     step = BoundariesStep()
     (sqlite,) = step.outputs(ctx)
@@ -193,9 +221,14 @@ def test_outputs_and_expectation(ctx):
     areas = {"areas", "areas_rtree", "areas_fts"}
     assert expected.tables == {"metadata", "road_pieces", "area_roads"} | areas
     assert expected.row_ranges == {}
-    region = dataclasses.replace(ctx.config.region("test"), expect={"areas": RowRange(1, 9)})
+    region = dataclasses.replace(
+        ctx.config.region("test"), expect={"areas": RowRange(1, 9), "road_pieces": RowRange(2, 8)}
+    )
     ranged = BuildContext(ctx.config, ctx.dist, ctx.cache, force=False, region=region)
-    assert step.expectation(ranged, sqlite).row_ranges == {"areas": RowRange(1, 9)}
+    assert step.expectation(ranged, sqlite).row_ranges == {
+        "areas": RowRange(1, 9),
+        "road_pieces": RowRange(2, 8),
+    }
 
 
 def test_a_region_without_areas_gives_an_empty_layer(build):

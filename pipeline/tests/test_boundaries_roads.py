@@ -10,12 +10,20 @@ import shapely
 from shapely.geometry import LineString, Polygon, box
 
 from maqs.boundaries.areas import Area, parent_ids
-from maqs.boundaries.roads import Road, RoadPiece, length_by_area, read_segments, road_pieces
+from maqs.boundaries.roads import (
+    Road,
+    RoadPiece,
+    length_by_area,
+    read_segments,
+    require_same_extract,
+    road_pieces,
+)
 from maqs.geometry import M_PER_DEG_LAT, encode_polyline, haversine_m, line_length_m
 from maqs.sqlite_out import Metadata, write_sqlite
 from maqs.steps.base import StepError
 
 METRE_NORTH = 1 / M_PER_DEG_LAT
+STAMP = "2026-12-21T20:21:06Z"
 
 
 def area(relation_id, geometry, level="municipality"):
@@ -72,6 +80,45 @@ def test_a_way_that_runs_along_a_border_goes_to_one_area(metres):
     points = [(12.01 + i / 500, 46.0 + (-1) ** i * metres * METRE_NORTH) for i in range(41)]
     (piece,) = road_pieces([road(7, *points)], [WEST, SOUTH])
     assert (piece.from_m, piece.to_m) == (0.0, line_length_m(points))
+
+
+@pytest.mark.parametrize("backwards", [False, True], ids=["forwards", "backwards"])
+def test_a_way_that_starts_a_hair_across_a_border_goes_to_the_area_it_follows(backwards):
+    points = [(12.02, 46.0 - 0.1 * METRE_NORTH)]
+    points += [(12.02 + i / 500, 46.0 + 3 * METRE_NORTH) for i in range(6)]
+    way = road(7, *(reversed(points) if backwards else points))
+    assert road_pieces([way], [WEST, SOUTH]) == [RoadPiece(7, 0.0, way.length_m, 1, "primary")]
+
+
+def test_an_excursion_over_five_metres_is_cut():
+    for metres, owners in ((4.0, [1]), (6.0, [1, 3, 1])):
+        out = 46.0 - metres * METRE_NORTH
+        way = road(7, (12.02, 46.001), (12.021, out), (12.023, out), (12.024, 46.001))
+        pieces = road_pieces([way], [WEST, SOUTH])
+        assert [p.area_relation_id for p in pieces] == owners
+
+
+def test_a_closed_loop_across_a_border_is_cut_twice():
+    loop = [(12.09, 46.04), (12.11, 46.04), (12.11, 46.05), (12.09, 46.05), (12.09, 46.04)]
+    way = road(7, *loop)
+    west, east, back = road_pieces([way], [WEST, EAST])
+    assert [p.area_relation_id for p in (west, east, back)] == [1, 2, 1]
+    assert (west.from_m, west.to_m, east.to_m) == (0.0, east.from_m, back.from_m)
+    assert back.to_m == way.length_m
+    # Half of the loop lies on either side of the border.
+    assert east.to_m - east.from_m == pytest.approx(way.length_m / 2, abs=0.1)
+
+
+def test_an_enclave_has_the_roads_inside_it():
+    town = box(12.04, 46.04, 12.06, 46.06)
+    around = area(1, WEST.geometry.difference(town))
+    way = road(7, (12.02, 46.05), (12.08, 46.05))
+    inside = road(8, (12.045, 46.05), (12.055, 46.055))
+    pieces = road_pieces([way, inside], [around, area(2, town)])
+    assert [(p.osm_way_id, p.area_relation_id) for p in pieces] == [(7, 1), (7, 2), (7, 1), (8, 2)]
+    third = way.length_m / 3
+    assert pieces[1].from_m == pytest.approx(third, abs=0.1)
+    assert pieces[1].to_m == pytest.approx(2 * third, abs=0.1)
 
 
 def test_a_way_that_leaves_a_border_changes_area_where_it_last_crosses():
@@ -270,8 +317,35 @@ def test_segments_are_read_from_the_curvature_file(tmp_path):
                 (row_id, r.osm_way_id, r.highway, r.length_m, r.geometry),
             )
 
-    write_sqlite(path, "curvature", Metadata("curvature", "x", "2026-12-24", None), fill)
+    write_sqlite(path, "curvature", Metadata("curvature", "x", "2026-12-24", STAMP), fill)
     assert read_segments(path) == [first, second]
+
+
+@pytest.mark.parametrize("stored", ["2026-12-14T20:21:06Z", None])
+def test_a_curvature_file_from_another_extract_stops_the_step(tmp_path, stored):
+    path = tmp_path / "x-curvature.v1.sqlite"
+    meta = Metadata("curvature", "x", "2026-12-24", stored)
+    write_sqlite(path, "curvature", meta, lambda conn: None)
+    with pytest.raises(StepError) as error:
+        require_same_extract(path, STAMP)
+    assert str(error.value) == (
+        f"x-curvature.v1.sqlite was made from the OSM data of {stored or 'an unknown time'}, and"
+        f" this build reads that of {STAMP}: rebuild curvature and boundaries together with --force"
+    )
+
+
+def test_a_curvature_file_from_the_same_extract_is_taken(tmp_path):
+    path = tmp_path / "x-curvature.v1.sqlite"
+    meta = Metadata("curvature", "x", "2026-12-24", STAMP)
+    write_sqlite(path, "curvature", meta, lambda conn: None)
+    require_same_extract(path, STAMP)
+
+
+def test_two_extracts_without_a_date_are_taken_as_the_same(tmp_path):
+    path = tmp_path / "x-curvature.v1.sqlite"
+    meta = Metadata("curvature", "x", "2026-12-24", None)
+    write_sqlite(path, "curvature", meta, lambda conn: None)
+    require_same_extract(path, None)
 
 
 def test_a_missing_or_unreadable_curvature_file_stops_the_step(tmp_path):

@@ -66,9 +66,26 @@ def read_segments(path: Path) -> list[Road]:
     if not path.exists():
         raise StepError(f"{path.name} is not there: build the curvature layer first")
     query = "SELECT osm_way_id, highway, length_m, geometry FROM segments ORDER BY osm_way_id"
+    return [Road(*row) for row in _rows(path, query)]
+
+
+def require_same_extract(path: Path, osm_timestamp: str | None) -> None:
+    """StepError unless the curvature file was made from OSM data of this time: a road moved or
+    split since then would lie in the wrong place, and its way id could be gone."""
+    stored = [row[0] for row in _rows(path, "SELECT osm_timestamp FROM metadata")]
+    if stored != [osm_timestamp]:
+        theirs = (stored[0] if stored else None) or "an unknown time"
+        raise StepError(
+            f"{path.name} was made from the OSM data of {theirs}, and this build reads that of"
+            f" {osm_timestamp or 'an unknown time'}: rebuild curvature and boundaries together"
+            " with --force"
+        )
+
+
+def _rows(path: Path, query: str) -> list[tuple]:
     try:
         with closing(open_readonly(path)) as conn:
-            return [Road(*row) for row in conn.execute(query)]
+            return conn.execute(query).fetchall()
     except sqlite3.DatabaseError as exc:
         raise StepError(f"cannot read {path.name}: {exc}") from exc
 
@@ -109,7 +126,7 @@ def road_pieces(roads: Sequence[Road], areas: Sequence[Area]) -> list[RoadPiece]
             points = shapely.get_coordinates(lines[index])
             distances = _distances(r)
             stretches = _cut(points, distances, ground, sorted(near[index]))
-            stretches = _settled(stretches, points, distances, ground)
+            stretches = _settled(_without_slivers(stretches), points, distances, ground)
         else:
             continue
         pieces.extend(
@@ -203,14 +220,32 @@ def _cut(
     return stretches
 
 
+def _without_slivers(stretches: Sequence[_Stretch]) -> list[_Stretch]:
+    """The stretches with each one shorter than MIN_PIECE_M joined to the one before it, or to the
+    one after it at the start of the way."""
+    long: list[_Stretch] = []
+    for stretch in stretches:
+        if stretch.to_m - stretch.from_m >= MIN_PIECE_M:
+            _append(long, stretch)
+        elif long:
+            _append(long, replace(stretch, owner=long[-1].owner))
+    if not long:
+        # A way of a metre or two, or one with nothing but slivers.
+        longest = max(stretches, key=lambda s: s.to_m - s.from_m)
+        long = [replace(longest, to_m=stretches[-1].to_m)]
+    long[0] = replace(long[0], from_m=stretches[0].from_m)
+    return long
+
+
 def _settled(
     stretches: Sequence[_Stretch], points: np.ndarray, distances: np.ndarray, ground: np.ndarray
 ) -> list[_Stretch]:
-    """The stretches without those that only follow a border, and without slivers.
+    """The stretches without those that only follow a border.
 
     A stretch that stays within BESIDE_BORDER_M of the area the way is in joins it. When the way
-    does leave, it changes area where it last crossed the border, not where it got that far. One
-    shorter than MIN_PIECE_M joins the stretch before it, or after it at the start of the way.
+    does leave, it changes area where it last crossed the border, not where it got that far. The
+    slivers must be gone: a way that starts a hair inside an area would otherwise stay in it for
+    as long as it follows the border on the other side.
     """
     settled: list[_Stretch] = []
     for stretch in stretches:
@@ -222,18 +257,7 @@ def _settled(
             if shapely.dwithin(ground[inside], samples, BESIDE_BORDER_M).all():
                 stretch = replace(stretch, owner=inside)
         _append(settled, stretch)
-    long: list[_Stretch] = []
-    for stretch in settled:
-        if stretch.to_m - stretch.from_m >= MIN_PIECE_M or len(settled) == 1:
-            _append(long, stretch)
-        elif long:
-            _append(long, replace(stretch, owner=long[-1].owner))
-    if not long:
-        # A way of a metre or two, cut into slivers only.
-        long = [max(settled, key=lambda s: s.to_m - s.from_m)]
-        long[0] = replace(long[0], to_m=settled[-1].to_m)
-    long[0] = replace(long[0], from_m=settled[0].from_m)
-    return long
+    return settled
 
 
 def _at(along: np.ndarray, points: np.ndarray, distances: np.ndarray) -> np.ndarray:

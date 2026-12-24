@@ -19,13 +19,18 @@ from maqs.boundaries.areas import (
     simplified,
 )
 from maqs.boundaries.coast import cut_at_shore, read_coastline
-from maqs.boundaries.roads import length_by_area, read_segments, road_pieces
+from maqs.boundaries.roads import (
+    length_by_area,
+    read_segments,
+    require_same_extract,
+    road_pieces,
+)
 from maqs.config import AREA_LEVEL_NAMES
 from maqs.context import BuildContext
 from maqs.layers import output_name
 from maqs.osm import extract
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
-from maqs.steps.base import Step, StepOutcome
+from maqs.steps.base import Step, StepError, StepOutcome
 from maqs.steps.data import metadata_for
 from maqs.validate import Expectation, SqliteExpectation
 
@@ -49,10 +54,10 @@ class BoundariesStep(Step):
         return [ctx.out_dir / output_name(ctx.label, "boundaries", "sqlite")]
 
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation | SqliteExpectation:
-        """The boundaries tables, `areas` within `expect.areas` when set."""
+        """The boundaries tables, `areas` and `road_pieces` within their `expect` ranges when
+        set."""
         region = ctx.require_region()
-        areas_range = region.expect.get("areas")
-        ranges = {} if areas_range is None else {"areas": areas_range}
+        ranges = {t: region.expect[t] for t in ("areas", "road_pieces") if t in region.expect}
         return SqliteExpectation(
             "boundaries", region.id, TABLES["boundaries"], COUNT_TABLES["boundaries"], ranges
         )
@@ -61,14 +66,17 @@ class BoundariesStep(Step):
         """Read the source's areas, cut them at the shore, keep the region's, divide the curvature
         layer's roads among them and write both.
 
-        Without a readable curvature file in the output directory the step fails: road tables left
-        empty would say that the areas have no roads.
+        The step fails without a readable curvature file from the same extract in the output
+        directory, and when none of its roads lies in an area: road tables left empty would say
+        that the areas have no roads.
         """
         region = ctx.require_region()
-        roads = read_segments(ctx.out_dir / output_name(ctx.label, "curvature", "sqlite"))
+        curvature = ctx.out_dir / output_name(ctx.label, "curvature", "sqlite")
+        roads = read_segments(curvature)
         pbf = extract.boundaries_pbf(ctx)
         poly = extract.clip_poly(ctx)
         meta = metadata_for(ctx, "boundaries")
+        require_same_extract(curvature, meta.osm_timestamp)
         clip = _clip_polygon(poly) if poly is not None else shapely.box(*region.bbox)
         found, anomalies = read_areas(pbf, region.area_levels)
         # Cutting at the shore and measuring are for the areas that can be in the file.
@@ -82,6 +90,9 @@ class BoundariesStep(Step):
         parents = parent_ids(areas)
         simple = simplified(areas)
         pieces = road_pieces(roads, areas)
+        if roads and areas and not pieces:
+            message = f"{len(roads)} roads and {len(areas)} areas, but no road lies in an area"
+            raise StepError(message)
         lengths = length_by_area(pieces, parents)
         log.info("%s: %d roads give %d pieces", self.name, len(roads), len(pieces))
 

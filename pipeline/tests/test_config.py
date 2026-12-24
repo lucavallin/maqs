@@ -523,9 +523,15 @@ def test_trail_sources_rejects_unknown_and_empty(tmp_path):
 
 
 def test_expect_ranges(tmp_path):
-    text = with_region_key("expect: { trails: [10, 20], curvature_segments: [1, 5] }")
+    text = with_region_key(
+        "expect: { trails: [10, 20], curvature_segments: [1, 5], road_pieces: [2, 6] }"
+    )
     r = load_config(write(tmp_path, text)).region("a")
-    assert r.expect == {"trails": RowRange(10, 20), "curvature_segments": RowRange(1, 5)}
+    assert r.expect == {
+        "trails": RowRange(10, 20),
+        "curvature_segments": RowRange(1, 5),
+        "road_pieces": RowRange(2, 6),
+    }
     assert load_config(write(tmp_path, MINIMAL)).region("a").expect == {}
 
 
