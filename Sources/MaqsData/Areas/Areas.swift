@@ -11,7 +11,7 @@ import Foundation
 /// Areas form a tree: a municipality's ``Area/parent`` is its district, or its region where there is no district. An
 /// area whose file holds nothing larger has no parent, so there can be several roots, at any level.
 public actor Areas {
-    private var files: [LayerFile]
+    private(set) var files: [LayerFile]
 
     /// Opens every file or none.
     ///
@@ -238,7 +238,7 @@ public actor Areas {
 
     /// Whether no file before the one at `index` holds area `id`. It asks the files, not the results so far: an earlier
     /// file's copy may have another name, parent or place, and then it still answers for the area.
-    private func isFirst(_ index: Int, toHold id: Area.ID) throws(QueryError) -> Bool {
+    func isFirst(_ index: Int, toHold id: Area.ID) throws(QueryError) -> Bool {
         for file in files.prefix(index) {
             if try AreaRows.holds(id, in: file) { return false }
         }

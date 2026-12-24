@@ -30,6 +30,8 @@ public enum QueryError: Error, Equatable, LocalizedError {
     case invalidInput(String)
     /// The road segment (an OSM way id) is in none of the open curvature files.
     case unknownSegment(RoadSegment.ID)
+    /// The task that asked was cancelled before the answer was ready.
+    case cancelled
 
     /// A message for the user that says what to do.
     public var errorDescription: String? {
@@ -52,6 +54,8 @@ public enum QueryError: Error, Equatable, LocalizedError {
             "The query was rejected (\(detail)). Adjust the input and try again."
         case .unknownSegment(let id):
             "Road segment \(id) is in none of the installed regions. Look up the road again near the current position."
+        case .cancelled:
+            "The query was stopped before it finished. Start it again to get an answer."
         }
     }
 

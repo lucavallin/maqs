@@ -7,7 +7,9 @@ import Foundation
 /// Several files are read together (Triveneto and Veneto may both be installed); a way found in more than one
 /// comes back once, from the first file in the order given. With no files every query answers empty.
 public actor Roads {
-    private var files: [LayerFile]
+    private(set) var files: [LayerFile]
+    /// How often the files were replaced, for work that lets other calls in between.
+    private(set) var filesVersion = 0
     /// The roads the matchers have read.
     private var graph: RoadGraph
 
@@ -39,6 +41,7 @@ public actor Roads {
     public func setFiles(_ urls: [URL]) throws(QueryError) {
         files = try LayerFile.openAll(urls, as: .curvature)
         graph = RoadGraph(files: files)
+        filesVersion += 1
     }
 
     /// The segments within `within` metres of `position`, nearest first.

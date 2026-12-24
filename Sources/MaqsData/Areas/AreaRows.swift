@@ -27,6 +27,12 @@ enum AreaRows {
         """
     /// Parameter 1 is the relation id.
     static let roadLengthsSQL = "SELECT highway, length_m FROM area_roads WHERE area_relation_id = ?1"
+    /// Parameter 1 is the relation id.
+    static let parentSQL = "SELECT parent_relation_id FROM areas WHERE osm_relation_id = ?1"
+    /// Parameter 1 is the way id. Pieces of one way don't overlap.
+    static let piecesSQL = """
+        SELECT from_m, to_m, area_relation_id, highway FROM road_pieces WHERE osm_way_id = ?1 ORDER BY from_m
+        """
 
     /// Parameter 1 is the relation id; column 0 is the outline.
     static func outlineSQL(simplified: Bool) -> String {

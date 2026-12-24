@@ -189,6 +189,13 @@ struct RoadGraph {
         return try keep(stored)
     }
 
+    /// Makes sure that road `id`, on which a place near `fix` was found before, is kept: ``road(_:)`` would read the
+    /// whole table for one that was dropped.
+    mutating func hold(_ id: RoadSegment.ID, near fix: PositionFix) throws(QueryError) {
+        if roads[id] != nil { return }
+        _ = try places(near: fix, holding: [id])
+    }
+
     /// The roads that lead on from `point`, the one it lies on included, without those against a one-way.
     mutating func branches(at point: LookaheadWalk.JunctionPoint) throws(QueryError) -> [Branch] {
         if let node = point.nodes.first, let known = branches[node] { return known }

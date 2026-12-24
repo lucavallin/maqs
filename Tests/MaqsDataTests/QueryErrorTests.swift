@@ -22,6 +22,7 @@ import Testing
          "The query was rejected (limit must be within 1...500). Adjust the input and try again."),
         (.unknownSegment(123_456_789),
          "Road segment 123456789 is in none of the installed regions. Look up the road again near the current position."),
+        (.cancelled, "The query was stopped before it finished. Start it again to get an answer."),
     ]
 
     @Test("every message says what went wrong, then what to do", arguments: messages)
@@ -32,7 +33,7 @@ import Testing
     /// Every case of `QueryError`, as the oracle below names it.
     enum Case: CaseIterable {
         case cannotOpen, wrongLayer, unsupportedSchemaVersion, incompatibleFile, duplicateRegion, corruptData,
-             unreadable, invalidInput, unknownSegment
+             unreadable, invalidInput, unknownSegment, cancelled
     }
 
     /// The oracle: it switches over every case with no `default`, so a case added to `QueryError` does not compile here
@@ -48,6 +49,7 @@ import Testing
         case .unreadable: .unreadable
         case .invalidInput: .invalidInput
         case .unknownSegment: .unknownSegment
+        case .cancelled: .cancelled
         }
     }
 

@@ -137,6 +137,13 @@ struct LayerFile {
                          hasJunctionColumn: hasJunctionColumn, hasFrenchNames: hasFrenchNames)
     }
 
+    /// `metadata.data_date`, the day the file was built from its sources (`YYYY-MM-DD`).
+    func dataDate() throws(QueryError) -> String? {
+        let statement = try connection.prepare("SELECT data_date FROM metadata")
+        defer { statement.reset() }
+        return try statement.step() ? statement.text(at: 0) : nil
+    }
+
     /// Opens every file or none. Each rejection is logged with the file name and the error case before it is thrown;
     /// each file is logged once the whole set has opened. Values read from the file (a `layer` or `region` in an
     /// error, the region opened) are logged private: the file is untrusted, so they are not a package-defined domain.
@@ -182,6 +189,7 @@ struct LayerFile {
         case .unreadable: "unreadable"
         case .invalidInput: "invalidInput"
         case .unknownSegment: "unknownSegment"
+        case .cancelled: "cancelled"
         }
     }
 

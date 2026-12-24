@@ -85,7 +85,7 @@ The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. 
 |---|---|---|
 | `MaqsCore` | the region catalog from the latest manifest, verified downloads and installs, the online tile sources | built and tested, unreleased |
 | `MaqsTerrain` | elevation at a point, along a route, on a grid or along a profile, and line of sight, from installed packs or online tiles | built and tested, unreleased |
-| `MaqsData` | trail search, places along a bearing, road segments and the corners ahead, administrative areas and their outlines, from the installed files | built and tested, unreleased |
+| `MaqsData` | trail search, places along a bearing, the road a user is on and the corners ahead, the roads a recorded track covered, administrative areas and their outlines, from the installed files | built and tested, unreleased |
 | `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks, markers and filled areas, the trails and places overlays and the credits, and still pictures of it; iOS only | built and tested, unreleased |
 
 The package's versions are the `v` tags among [the repository's tags](https://github.com/lucavallin/maqs/tags), the first one `v0.1.0`; the `data-` tags are data releases. While there is no `v` tag, pin a revision. From `v0.1.0` on, depend on it like this:
@@ -218,9 +218,21 @@ if let area = try await areas.search("belluno").first {
     let metres = try await areas.roadLengths(in: area.id)        // by highway class, the areas below included
     print(outline?.polygons.count ?? 0, metres["secondary"] ?? 0)
 }
+
+// Which roads a recorded track followed, and how much of each area's road that is.
+let track: [PositionFix] = []                                    // every fix of the track, in the order recorded
+let matched = try await roads.match(track)
+print(matched.matchedLength, matched.offRoadLength, matched.unsureLength, matched.dataDate)
+// The stretches are Codable: store them, and pass those of many tracks. Road travelled twice counts once.
+let covered = try await areas.coveredRoads(by: matched.stretches)
+for (area, metres) in covered.lengths {
+    let total = try await areas.roadLengths(in: area)
+    print(area, metres.values.reduce(0, +), "of", total.values.reduce(0, +))
+}
+print(covered.unknownWays.count, "ways are not in the installed files any more")
 ```
 
-`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
+`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. `match(_:)` counts a tunnel or another gap in a track only when the road through it is the plain connection; what else it can't tell is in `unsureLength`. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
 
 `MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` and `areas` from the `MaqsData` one):
 
@@ -574,6 +586,7 @@ MaqsData/
 ├── Places/Places.swift            # places in a bearing cone, in an area, by name (FTS5), by id
 ├── Roads/
 │   ├── Roads.swift                # segments near a position, by way id, and the corners ahead
+│   ├── Roads+Track.swift          # the roads a recorded track followed, in pieces that let other calls in between
 │   ├── SegmentRows.swift          # the segments SQL and row decoding
 │   ├── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
 │   ├── LookaheadWalk+Branches.swift # the junction points on a segment and the branches found at each
@@ -582,10 +595,12 @@ MaqsData/
 │   ├── MatchModel.swift           # what makes a road likely: the formulas and their weights
 │   ├── RoadGraph.swift            # the roads near a fix and those that meet at a junction, kept between fixes
 │   ├── ReadBudget.swift           # the most one step may read and follow, whatever a file holds
-│   ├── RoadGraphSearch.swift      # the distance along the roads from one place to another
-│   └── MatchState.swift           # what the fixes so far say, one step per fix, and the answer
+│   ├── RoadGraphSearch.swift      # the way along the roads from one place to another, and how long it is
+│   ├── MatchState.swift           # what the fixes so far say, one step per fix, and the answer
+│   └── TrackMatcher.swift         # the likeliest way through a whole track, and the stretches of road on it
 ├── Areas/
 │   ├── Areas.swift                # the areas a position is in, by id, level or name; outlines, road lengths
+│   ├── Areas+Covered.swift        # how much of each area's road a set of stretches covers
 │   └── AreaRows.swift             # the boundaries SQL, row and outline decoding, and the order of areas
 ├── Curvature/Curvature.swift      # the pipeline's corner formula, for a recorded track
 ├── Geometry/
@@ -604,6 +619,7 @@ MaqsData/
     ├── RoadSegment.swift · NearbySegment.swift · RoadPosition.swift · RoadBranch.swift · OneWay.swift
     ├── TravelDirection.swift · Lookahead.swift · PathStep.swift · Fork.swift · UpcomingCorner.swift
     ├── RoadMatcher.swift · PositionFix.swift · RoadMatch.swift
+    ├── MatchedTrack.swift · RoadStretch.swift · CoveredRoads.swift
     ├── Area.swift · AreaOutline.swift
     ├── Corner.swift · Turn.swift · CurvatureAnalysis.swift
     └── QueryError.swift           # why a reader could not open its files or answer; names files, never paths
@@ -730,8 +746,8 @@ Tests/
 │   │                               #   prints timings
 │   └── Support/                    # SyntheticTerrain, GatedTerrain, Golden
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
-│   │                               #   kinds, roads, the lookahead and the matcher, areas and the
-│   │                               #   point-in-outline test, curvature, polylines, geodesy, files
+│   │                               #   kinds, roads, the lookahead and both matchers, areas, the
+│   │                               #   point-in-outline test, covered roads, curvature, polylines, geodesy, files
 │   │                               #   removed under an open reader, errors, the synthetic files' schema
 │   │                               #   against the fixtures; QueryMeasurement prints timings
 │   └── Support/                    # LayerFileWriter (+Database) and LayerFileRows, RoadNetwork,

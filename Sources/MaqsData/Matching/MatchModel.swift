@@ -107,6 +107,35 @@ enum MatchModel {
         min(maximumRoute, straight + (leaving + joining) * stepTolerance * deviation)
     }
 
+    // MARK: Which fixes connect
+
+    /// Whether `next` can continue from `fix`: later, by at most ``maximumGap``, and no further away than
+    /// ``maximumSpeed`` allows once both fixes' accuracies are taken off.
+    static func leads(from fix: PositionFix, to next: PositionFix) -> Bool {
+        let seconds = next.time.timeIntervalSince(fix.time)
+        let distance = Geodesy.distance(fix.coordinate, next.coordinate) - fix.accuracy - next.accuracy
+        return seconds > 0 && seconds <= maximumGap && distance <= maximumSpeed * seconds
+    }
+
+    /// Whether `next` repeats `fix`, the last one that counted, because the rider stands still there.
+    static func isStanding(_ next: PositionFix, since fix: PositionFix) -> Bool {
+        guard let speed = next.speed, speed >= 0, speed < standingSpeed, next.accuracy >= fix.accuracy else {
+            return false
+        }
+        return Geodesy.distance(fix.coordinate, next.coordinate) <= standingReach(accuracy: next.accuracy)
+            && leads(from: fix, to: next)
+    }
+
+    // MARK: A gap in a recorded track
+
+    /// How much longer than the straight line the way along the roads can be and still be the plain connection.
+    static let plainDetour = 1.2
+    /// Metres per second along the roads above which nobody travelled them.
+    static let plainSpeed = 70.0
+    /// The longest gap a road can bridge, in metres in a straight line: a little more than the longest road tunnel,
+    /// 24.5 km. It bounds the search, which grows with the square of the distance.
+    static let longestPlainGap = 25_000.0
+
     // MARK: Standing still
 
     /// Metres per second below which the user stands still.

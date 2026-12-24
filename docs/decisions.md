@@ -1946,7 +1946,7 @@ Simplifying leaves between an eighth and just over a third of the municipalities
 - **A road on a border counted for both sides:** the parent's total would count it twice, or stop being the sum of its parts.
 - **The outlines as a tile overlay:** the outlines are few and answer questions beside being drawn. One file does both.
 
-## 0041 — Which road a position is on
+## 0041 — Which road a position is on, and which roads a track covered
 
 **Date:** 2026-12-24 · **Status:** accepted; amends ADR 0016 (decision 8, matching stays with the app)
 
@@ -1963,10 +1963,20 @@ Simplifying leaves between an eighth and just over a third of the municipalities
 - **An answer must be clear.** The best place has to beat every other place and the off-road state by a margin of 1.5, about 9 to 2; otherwise the answer is `unsure`. Places within 20 m of road of each other, one ahead of the other, count together, so passing from one way of a road to the next is not a doubt. At a fork the roads compete until they part.
 - **A fresh start** after 30 s without a fix or a jump faster than 100 m/s. A fix without a real coordinate or accuracy is treated like one that is too vague. One without a real date changes nothing either and is answered `unsure`, because it can't show whether the 30 s are over.
 - **Dates can be wrong.** A fix up to 30 s before the last one used is late and ignored. One from further back means that the clock was set back or that the last date was wrong, so the matcher starts afresh; waiting for a later date would freeze it, for an hour or for good.
-- **The weights are constants in `MatchModel`,** in one place for this pass and for matching a recorded track later. They are not public: an app has no way to choose better ones.
+- **The weights are constants in `MatchModel`,** in one place for this pass and for a recorded track. They are not public: an app has no way to choose better ones.
 - **The matcher runs on its reader's executor** (`unownedExecutor`), so a step reads the files without suspending and two overlapping calls can't continue from the same state. `Roads` keeps the roads and junctions it has read, up to 100,000 vertices, junction points and branches, a few megabytes, and then drops them all; `setFiles(_:)` drops them too. A ride goes on across it, because the state holds way ids and no row ids.
-- **One step has a budget.** A layer file is untrusted (ADR 0026), and a crafted one could put a million roads round one position or at one junction. What a step reads and follows is counted (`ReadBudget`), about a unit for each byte in memory, and past 128 million units the step fails with `corruptData`: an answer from part of the roads could be a wrong one. On the made-up trips below a position took 1.4 million at most, and 1.7 million on fast, coarse positions round Geneva, Zürich, Basel, Lausanne, Bologna, Modena and Parma. Of the roads whose box holds the position, only those the position is really near are kept.
+- **One step has a budget.** A layer file is untrusted (ADR 0026), and a crafted one could put a million roads round one position or at one junction. What a step reads and follows is counted (`ReadBudget`), about a unit for each byte in memory, and past 128 million units the step fails with `corruptData`: an answer from part of the roads could be a wrong one. On the made-up trips below a position took 1.4 million at most, and 1.7 million on fast, coarse positions round Geneva, Zürich, Basel, Lausanne, Bologna, Modena and Parma. A search over a gap of 24 km across Bologna took 8.6 million. Of the roads whose box holds the position, only those the position is really near are kept.
 - **Roads are known by their way id,** so a way that two regions' files share is one road, read from the first file.
+
+**A recorded track.** `Roads.match(_:)` takes all fixes at once and returns the stretches of road, in the order travelled, as a way id with metres from and to. `Areas.coveredRoads(by:)` says how much of each area's road such stretches cover.
+
+- **The same model over the whole track.** `TrackMatcher` uses the places, the costs and the search above, but keeps for every state the likeliest way to it (Viterbi) and follows the best one back from the end. So a later fix settles an earlier doubt, and no margin is asked for. The roads between two places are the ones the search went along.
+- **Three lengths** add up to the track's: on known roads, on none, and unknown. What the track doesn't show is never counted as road.
+- **Gaps.** After a fresh start the road between counts when it is the plain connection: at most 20 % longer than the straight line, travelled at less than 70 m/s, both ends on known roads. A tunnel is like that, and so is a straight road. The search over a gap goes 25 km at most, a little more than the longest road tunnel, and follows only roads that can still lead to the other end in time.
+- **Which fixes count.** As above, but with the whole track at hand a single wrong date, also one in the future, is recognised by the fixes after it and left out.
+- **In pieces.** The work is done in pieces of about 10 ms. Between them the reader answers others, a cancelled task ends with `QueryError.cancelled`, and when `setFiles(_:)` replaced the files the match starts again, so one answer never mixes two releases. The roads it keeps are its own and bounded like the matcher's.
+- **Covered lengths are interval sums** against `road_pieces` (ADR 0040), without geometry: stretches of one way are joined first, so road travelled twice counts once, then cut at the pieces. A stretch beyond the end of a way that is shorter now counts for nothing, and every sum is capped at the area's total, because the same numbers added in another order can differ in the last digit. A way in no open file is reported, not guessed.
+- **What counts as covered or visited stays with the app.** There is no threshold here.
 
 **The weights.** Costs are negative logarithms of likelihoods.
 
@@ -1996,14 +2006,32 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - The same trips moved 20 m to the right, as on a street that runs beside a road all the way: a road is named for 0.7 % of the distance at 5 m and 4.3 % at 10 m, and the answer is `unsure` for 0.3 % and 5.7 %.
 - An update takes 0.03 to 0.06 ms on average in a release build on a Mac at 5 to 15 m, 0.5 ms or less for 99 in 100, and 14 ms at the longest. At 30 and 50 m, the vaguest that still counts, more roads are near and the search goes further: 0.11 ms on average, 1.5 ms for 99 in 100, 27 ms at the longest. On a phone it is not measured, and neither is a real ride.
 
+**How the recorded track was measured.** On the same trips, the weights unchanged. The numbers are for the 200 trips of seed `eval-1`, looked at once, after everything was final. They compare the metres of each way that a trip really rode, 3,203 km when road ridden twice counts once, with the metres the answer covers:
+
+| Share of the road ridden | Target | Error 5 m | Error 10 m | For comparison, 15 m | 10 m, drifting |
+|---|---|---|---|---|---|
+| covered, and not ridden within 30 m along the same way | under 0.3 % | 0.05 % | **0.47 %** | 0.95 % | 0.44 % |
+| covered and not ridden, every metre, streets included | | 0.09 % | 0.60 % | 1.17 % | 0.54 % |
+| ridden and not covered | under 3 % | 0.24 % | 0.52 % | 2.42 % | 2.08 % |
+
+- The first target is met at 5 m and missed at 10 m. On the 48 tuning trips it is 0.06 % and 0.35 %. Nearly nine tenths of it are whole short ways between two junctions, beside the one ridden, and four fifths come in pieces of less than 50 m. The weights stay as they are: they serve the live matcher too, and setting them by this number would only fit these trips.
+- On the streets the layer leaves out, a road is named for 0.05 % of the distance at 5 m and 0.23 % at 10 m. With the trips moved 20 m to the right, it is 0.8 % and 2.7 %.
+- With two minutes of fixes missing from every trip, 4.1 % (5 m) and 4.5 % (10 m) of the road is not covered, and no more is wrong than before. Of the 200 gaps 61 were bridged at 5 m, 126 of 320 km; the others don't meet the rule and stay unknown.
+- Straight lines between fixes add up their errors. At an error of 10 m that is new each second, 268 km of streets come to 795 km off the known roads; at 5 m to 437 km, and drifting to 377 km. The error of a real receiver drifts, and the matched length doesn't have this fault.
+- Eight hours at one fix a second (28,800 fixes) take 0.8 s in a release build on a Mac, with 40 MB in use at most; the targets were 20 s and 200 MB. A live matcher on the same reader waited 13 ms at the longest. A search over a gap of 24 km across Zürich or Bologna takes less than 0.1 s on average, in pieces. Adding up the eight-hour track's 1,997 stretches by area takes 57 ms the first time and 7 ms after that, 61,417 stretches of 800 tracks 86 ms. On a phone none of this is measured, and neither is a real track.
+
 **Consequences.**
 - An app gets the corners ahead from its positions with two calls and no geometry of its own.
 - On a street the layer leaves out, close beside a road and in the same direction, a fix can't tell the two apart when its error is as large as the gap. The numbers above show how often.
 - Around a junction with a street the layer leaves out, the road is still named for a few fixes after the rider turned off it, and it is named again a few fixes after they are back.
+- A recorded track names a road where the live matcher is still unsure, so the two can differ about the same ride.
+- Covered lengths can be worked out again from stored stretches after every data update, without the track.
 - `segments(near:)` stays, for apps that match in another way or only want the roads around a point.
 
 **Rejected.**
 - **The nearest road, or the nearest that fits the course:** it changes road at every junction and can't say that the rider is on none.
 - **A map-matching library** (Valhalla's Meili and others): each brings its own road graph in its own format, beside the file that already has the roads, and is a dependency far larger than the few hundred lines here.
 - **Adding residential streets to the curvature layer,** so that every road is known: the file is over its size target already (ADR 0011), and nobody asks for the corners of a residential street.
+- **Running `RoadMatcher` over the track and joining its answers:** it leaves a hole at every doubt and says nothing about the road between two fixes.
+- **Bridging every gap with the shortest way:** it would count road that nobody is known to have travelled.
 - **A distance limit instead of an off-road state:** a street 20 m beside a road passes every limit that a normal position error passes.

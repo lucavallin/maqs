@@ -51,6 +51,39 @@ import Testing
         #expect(abs(next - 210) < 0.5)
     }
 
+    @Test func theLegsAreTheRoadsOnTheWay() throws {
+        var graph = try graph(Self.roads)
+        let search = try RoadGraphSearch(from: place(100, .forward, 40), within: 500, in: &graph)
+        #expect(search.legs(to: place(100, .forward, 90)) == [.init(road: 100, direction: .forward, from: 40, to: 90)])
+        let legs = try #require(search.legs(to: place(300, .forward, 50)))
+        #expect(legs.map(\.road) == [100, 300])
+        #expect(legs[0].from == 40)
+        // The first road to its very end, the next from its start.
+        #expect(legs[0].to == (try graph.road(100)?.segment.length))
+        #expect(legs[1] == .init(road: 300, direction: .forward, from: 0, to: 50))
+        #expect(abs(legs.reduce(0) { $0 + $1.to - $1.from } - (search.distance(to: place(300, .forward, 50)) ?? 0)) < 1e-9)
+        let back = try RoadGraphSearch(from: place(300, .backward, 50), within: 500, in: &graph)
+        #expect(back.legs(to: place(200, .forward, 30))?.map(\.direction) == [.backward, .backward, .forward])
+        #expect(back.legs(to: place(100, .forward, 150)) == nil)
+    }
+
+    @Test func aTargetNarrowsTheSearchAndFindsTheSameWay() throws {
+        var graph = try graph(Self.roads)
+        let target = RoadNetwork.coordinate(x: 250, y: 0)
+        let start = place(100, .forward, 40)
+        let wide = try RoadGraphSearch(from: start, within: 220, in: &graph)
+        var narrow = RoadGraphSearch(from: start, within: 220, towards: target)
+        while try narrow.advance(in: &graph) {}
+        #expect(narrow.legs(to: place(300, .forward, 50)) == wide.legs(to: place(300, .forward, 50)))
+        #expect(narrow.legs(to: place(300, .forward, 50)) != nil)
+        // The side road's far end is within the limit and too far from the target.
+        #expect(wide.distance(to: place(200, .backward, 50)) == nil)
+        #expect(wide.distance(to: place(200, .forward, 50)) != nil)
+        var far = RoadGraphSearch(from: start, within: 220, towards: RoadNetwork.coordinate(x: 100, y: 400))
+        while try far.advance(in: &graph) {}
+        #expect(far.distance(to: place(300, .forward, 0)) == nil)
+    }
+
     @Test func theSearchNeverTurnsRound() throws {
         var graph = try graph(Self.roads)
         let search = try RoadGraphSearch(from: place(100, .forward, 40), within: 500, in: &graph)

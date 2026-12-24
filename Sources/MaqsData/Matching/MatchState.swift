@@ -25,7 +25,7 @@ struct MatchState: Sendable {
     ///
     /// - Precondition: `fix` is a real position and not too coarse (``MatchModel/isTooCoarse(_:)``).
     init(_ fix: PositionFix, after previous: MatchState?, in graph: inout RoadGraph) throws(QueryError) {
-        let previous = previous.flatMap { $0.leads(to: fix) ? $0 : nil }
+        let previous = previous.flatMap { MatchModel.leads(from: $0.fix, to: fix) ? $0 : nil }
         var places = try graph.places(near: fix, holding: Set((previous?.places ?? []).map(\.road)))
         var offRoad = MatchModel.offRoadCost(fix)
         if let previous {
@@ -58,20 +58,10 @@ struct MatchState: Sendable {
     /// The fixes of a user who waits at a light repeat one position, each with another error. Counted one by one, their
     /// jumping back and forth would first turn the user round and then take them off the road.
     func resting(at next: PositionFix) -> MatchState? {
-        guard let speed = next.speed, speed >= 0, speed < MatchModel.standingSpeed, next.accuracy >= fix.accuracy,
-              Geodesy.distance(fix.coordinate, next.coordinate) <= MatchModel.standingReach(accuracy: next.accuracy),
-              leads(to: next) else { return nil }
+        guard MatchModel.isStanding(next, since: fix) else { return nil }
         var state = self
         state.fix.time = next.time
         return state
-    }
-
-    /// Whether `next` can continue this state: later, by at most ``MatchModel/maximumGap``, and no further away than
-    /// ``MatchModel/maximumSpeed`` allows once both fixes' accuracies are taken off.
-    private func leads(to next: PositionFix) -> Bool {
-        let seconds = next.time.timeIntervalSince(fix.time)
-        let distance = Geodesy.distance(fix.coordinate, next.coordinate) - fix.accuracy - next.accuracy
-        return seconds > 0 && seconds <= MatchModel.maximumGap && distance <= MatchModel.maximumSpeed * seconds
     }
 
     /// The answer: the likeliest place when it beats every other place, and being on no known road, by
