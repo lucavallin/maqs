@@ -16,4 +16,7 @@ public enum Layer: String, Codable, Sendable, CaseIterable, Hashable, CodingKeyR
     case places
     /// Road curvature segments and corners (SQLite).
     case curvature
+    /// Administrative areas with their outlines, and the roads in each (SQLite). Releases up to `data-2026-12` have
+    /// none; a pack from one of them installs without the layer.
+    case boundaries
 }

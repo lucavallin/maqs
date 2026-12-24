@@ -24,6 +24,12 @@ enum Polyline6Encoder {
         legs.map { encode($0) }.joined(separator: ";")
     }
 
+    /// Polygons of closed rings, joined by `;` within a polygon and by `,` between them, as the boundaries layer
+    /// stores them.
+    static func encode(polygons: [[[CLLocationCoordinate2D]]]) -> String {
+        polygons.map { encode(legs: $0) }.joined(separator: ",")
+    }
+
     private static func value(_ value: Int64) -> String {
         var remaining = value < 0 ? ~(value << 1) : value << 1
         var text = ""

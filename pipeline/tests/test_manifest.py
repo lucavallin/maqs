@@ -227,6 +227,14 @@ def test_build_manifest_applies_previous(cfg, full_dist):
     assert all(len(r["layers"]["trails"]) == 2 for r in m["regions"])
 
 
+def test_a_previous_release_from_before_the_boundaries_layer_is_accepted(cfg, full_dist):
+    previous = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    for region in previous["regions"]:
+        del region["layers"]["boundaries"]
+    m = build_manifest(cfg, full_dist, "data-2026-11", previous=previous, now=NOW)
+    assert all(len(r["layers"]["boundaries"]) == 1 for r in m["regions"])
+
+
 def test_write_manifest_is_atomic_and_pretty(tmp_path, cfg, full_dist):
     m = build_manifest(cfg, full_dist, "data-2026-11", now=NOW)
     out = tmp_path / "out" / "manifest.json"

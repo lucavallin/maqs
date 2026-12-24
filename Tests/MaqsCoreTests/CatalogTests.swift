@@ -74,6 +74,55 @@ import MaqsTestSupport
         #expect(test.status == .notInstalled)
     }
 
+    @Test("a manifest with boundaries lists them for an app that asks for the layer")
+    func aManifestWithBoundariesListsThem() throws {
+        let catalog = build(layers: [.curvature, .boundaries])
+        let test = try #require(catalog.pack(.region("test")))
+        let file = try manifest.testEntry(.boundaries)
+        #expect(file.file == "test-boundaries.v1.sqlite")
+        #expect(test.layers[.boundaries] == .available(
+            bytes: file.bytes, schemaVersion: 1, dataDate: file.dataDate, osmTimestamp: file.osmTimestamp))
+        #expect(test.totalBytes == file.bytes + (try manifest.testEntry(.curvature).bytes))
+        #expect(catalog.attribution[0].layers.contains(.boundaries))
+    }
+
+    @Test("an app that does not ask for boundaries is not offered them, and its pack is whole without them")
+    func anAppThatDoesNotAskIsNotOfferedThem() throws {
+        let id = PackID.region("test")
+        let installed = try installedFromManifest(id, layers: [.curvature])
+        let test = try #require(build(layers: [.curvature], installed: [id: installed]).pack(id))
+        #expect(Set(test.layers.keys) == [.curvature])
+        #expect(test.totalBytes == (try manifest.testEntry(.curvature).bytes))
+        #expect(test.status == .installed(release: "data-ci"))
+    }
+
+    @Test("a layer the package does not know is ignored, and the known ones stay as they were")
+    func aLayerThePackageDoesNotKnowIsIgnored() throws {
+        let data = try Fixtures.manifestJSON { object in
+            try editLayers(of: &object) { layers in
+                var entry = try #require(layers["curvature"]?.first)
+                entry["file"] = "test-roads.v1.sqlite"
+                layers["roads"] = [entry]
+            }
+        }
+        let altered = try Manifest.decode(data, manifestHost: "github.com")
+        #expect(altered.regions[0].layers["roads"]?.count == 1)
+        #expect(build(layers: Set(Layer.allCases), manifest: altered) == build(layers: Set(Layer.allCases)))
+    }
+
+    @Test("a pack of a release without boundaries is whole, and only that layer is missing once a release has it")
+    func releaseWithoutBoundaries() throws {
+        let id = PackID.region("test")
+        let layers: Set<Layer> = [.curvature, .boundaries]
+        let installed = try installedFromManifest(id, layers: [.curvature])
+        let older = try Manifest.decode(try manifestWithoutBoundaries(), manifestHost: "github.com")
+        let before = try #require(build(layers: layers, installed: [id: installed], manifest: older).pack(id))
+        #expect(Set(before.layers.keys) == [.curvature])
+        #expect(before.status == .installed(release: "data-ci"))
+        let after = try #require(build(layers: layers, installed: [id: installed]).pack(id))
+        #expect(after.status == .partiallyInstalled(missing: [.boundaries]))
+    }
+
     @Test("an unreadable layer is reported with the versions offered")
     func unreadable() throws {
         let data = try Fixtures.manifestJSON { object in

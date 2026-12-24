@@ -85,6 +85,33 @@ enum LayerFileWriter {
         CREATE VIRTUAL TABLE corners_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
         """
 
+    private static let boundariesDDL = metadataDDL + """
+
+        CREATE TABLE areas (
+          id INTEGER PRIMARY KEY, osm_relation_id INTEGER NOT NULL UNIQUE,
+          level TEXT NOT NULL,              -- region | district | municipality
+          name TEXT NOT NULL, name_it TEXT, name_de TEXT, name_fr TEXT, name_fur TEXT, name_sl TEXT,
+          name_en TEXT,
+          parent_relation_id INTEGER,       -- the smallest larger area that holds it, in this file
+          min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
+          -- polyline6 rings: ';' between the rings of a polygon (outer first), ',' between polygons
+          outline TEXT NOT NULL, outline_simple TEXT NOT NULL
+        );
+        CREATE INDEX areas_parent ON areas(parent_relation_id);
+        CREATE VIRTUAL TABLE areas_rtree USING rtree(id, min_lon, max_lon, min_lat, max_lat);
+        CREATE VIRTUAL TABLE areas_fts USING fts5(name, name_it, name_de, name_fr, name_fur, name_sl,
+          name_en, content='areas', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+        CREATE TABLE road_pieces (
+          osm_way_id INTEGER NOT NULL, from_m REAL NOT NULL, to_m REAL NOT NULL,
+          area_relation_id INTEGER NOT NULL     -- the smallest area that holds the piece
+        );
+        CREATE INDEX road_pieces_way ON road_pieces(osm_way_id, from_m);
+        CREATE TABLE area_roads (
+          area_relation_id INTEGER NOT NULL, highway TEXT NOT NULL, length_m REAL NOT NULL,
+          PRIMARY KEY (area_relation_id, highway)
+        ) WITHOUT ROWID;                        -- the whole subtree
+        """
+
     /// The last column of `segments`, cut from the DDL for a file built before it.
     private static let junctionColumnDDL = ",\n  junction TEXT\n"
 
@@ -213,6 +240,45 @@ enum LayerFileWriter {
             }
             if junctions == nil {
                 try database.execute("DROP TABLE junctions")
+            }
+        }
+    }
+
+    /// Writes a boundaries file.
+    static func boundaries(
+        areas: [AreaRow], pieces: [RoadPieceRow] = [], roads: [AreaRoadsRow] = [], to url: URL, schemaVersion: Int = 1,
+        layer: String? = nil, metadataRows: Int = 1, region: String = "synthetic", dropping: String? = nil
+    ) throws {
+        let metadata = Metadata(
+            schemaVersion: schemaVersion, layer: layer ?? "boundaries", rows: metadataRows, region: region)
+        try write(
+            to: url, ddl: boundariesDDL, metadata: metadata, ftsTables: ["areas_fts"], dropping: dropping
+        ) { database in
+            for row in areas {
+                try database.insert(into: "areas", [
+                    ("id", .integer(row.id)), ("osm_relation_id", .integer(row.relationID)), ("level", .text(row.level)),
+                    ("name", .text(row.name)), ("name_it", .text(row.nameIT)), ("name_de", .text(row.nameDE)),
+                    ("name_fr", .text(row.nameFR)), ("name_fur", .text(row.nameFUR)), ("name_sl", .text(row.nameSL)),
+                    ("name_en", .text(row.nameEN)), ("parent_relation_id", .integer(row.parent)),
+                    ("min_lon", .real(row.bbox?.minLon)), ("min_lat", .real(row.bbox?.minLat)),
+                    ("max_lon", .real(row.bbox?.maxLon)), ("max_lat", .real(row.bbox?.maxLat)),
+                    ("outline", .text(row.outline)), ("outline_simple", .text(row.simpleOutline)),
+                ])
+                if let box = row.bbox {
+                    try database.insertBox(into: "areas_rtree", id: row.id, box)
+                }
+            }
+            for row in pieces {
+                try database.insert(into: "road_pieces", [
+                    ("osm_way_id", .integer(row.wayID)), ("from_m", .real(row.from)), ("to_m", .real(row.to)),
+                    ("area_relation_id", .integer(row.area)),
+                ])
+            }
+            for row in roads {
+                try database.insert(into: "area_roads", [
+                    ("area_relation_id", .integer(row.area)), ("highway", .text(row.highway)),
+                    ("length_m", .real(row.length)),
+                ])
             }
         }
     }

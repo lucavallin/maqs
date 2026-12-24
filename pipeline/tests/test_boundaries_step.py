@@ -198,7 +198,8 @@ def test_the_step_fails_without_the_curvature_layer(ctx):
 def test_the_step_fails_on_a_curvature_file_from_another_extract(build):
     message = (
         "test-curvature.v1.sqlite was made from the OSM data of 2026-11-30T20:21:06Z, and this"
-        f" build reads that of {STAMP}: rebuild curvature and boundaries together with --force"
+        f" build reads that of {STAMP}: rebuild them together with"
+        " --layers curvature,boundaries --force"
     )
     build(nested(), curvature_stamp="2026-11-30T20:21:06Z", error=message)
 

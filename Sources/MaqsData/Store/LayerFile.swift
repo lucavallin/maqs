@@ -3,7 +3,7 @@ import os
 
 /// The SQLite layers `MaqsData` reads, by their `metadata.layer` value.
 enum Layer: String, Sendable {
-    case trails, places, curvature
+    case trails, places, curvature, boundaries
 
     /// Every table this module reads, in check order, with the columns it selects by name. A virtual table lists no
     /// columns: it only has to exist. The curvature `junctions` table and `segments.junction` column and the
@@ -41,6 +41,18 @@ enum Layer: String, Sendable {
                     "apex_m", "exit_m",
                 ]),
                 ("segments_rtree", []),
+            ]
+        case .boundaries:
+            [
+                ("areas", [
+                    "id", "osm_relation_id", "level", "name", "name_it", "name_de", "name_fr", "name_fur", "name_sl",
+                    "name_en", "parent_relation_id", "min_lon", "min_lat", "max_lon", "max_lat", "outline",
+                    "outline_simple",
+                ]),
+                ("areas_fts", []),
+                ("areas_rtree", []),
+                ("road_pieces", ["osm_way_id", "from_m", "to_m", "area_relation_id"]),
+                ("area_roads", ["area_relation_id", "highway", "length_m"]),
             ]
         }
     }

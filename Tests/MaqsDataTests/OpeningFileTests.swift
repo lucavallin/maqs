@@ -73,6 +73,8 @@ extension OpeningTests {
             let trails = try LayerFile.open(copy(.trails, to: directory.url, as: "region-trails.v1.sqlite"), as: .trails)
             let places = try LayerFile.open(copy(.places, to: directory.url, as: "region-places.v1.sqlite"), as: .places)
             let roads = try LayerFile.open(copy(.curvature, to: directory.url, as: "region-curvature.v1.sqlite"), as: .curvature)
+            let areas = try LayerFile.open(
+                copy(.boundaries, to: directory.url, as: "region-boundaries.v1.sqlite"), as: .boundaries)
             let search = try trails.connection.prepare("SELECT rowid FROM trails_fts WHERE trails_fts MATCH ?1")
             try search.bind("dolo*", at: 1)
             while try search.step() {}
@@ -84,6 +86,7 @@ extension OpeningTests {
             while try area.step() {}
             #expect(try count("corners", in: roads) > 0)
             #expect(try count("junctions", in: roads) > 0)
+            #expect(try count("road_pieces", in: areas) > 0)
             #expect(try listing(directory.url) == names)
         }
         #expect(try listing(directory.url) == names)

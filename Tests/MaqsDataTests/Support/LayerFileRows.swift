@@ -197,6 +197,64 @@ struct CornerRow {
     var exit: Double
 }
 
+/// One `areas` row. Its bounds and R*Tree row are the box around `polygons`, as the columns are NOT NULL.
+struct AreaRow {
+    var id: Int64
+    var relationID: Int64
+    /// `region`, `district` or `municipality`.
+    var level: String
+    var name: String
+    var nameIT: String?
+    var nameDE: String?
+    var nameFR: String?
+    var nameFUR: String?
+    var nameSL: String?
+    var nameEN: String?
+    var parent: Int64?
+    var bbox: RowBox?
+    var outline: String
+    var simpleOutline: String
+
+    /// `relationID` defaults to `id` and `simplePolygons` to `polygons`. A polygon is its closed rings, the outer one
+    /// first.
+    init(
+        id: Int64, relationID: Int64? = nil, level: String = "municipality", name: String, nameIT: String? = nil,
+        nameDE: String? = nil, nameFR: String? = nil, nameFUR: String? = nil, nameSL: String? = nil,
+        nameEN: String? = nil, parent: Int64? = nil, polygons: [[[CLLocationCoordinate2D]]],
+        simplePolygons: [[[CLLocationCoordinate2D]]]? = nil
+    ) {
+        self.id = id
+        self.relationID = relationID ?? id
+        self.level = level
+        self.name = name
+        self.nameIT = nameIT
+        self.nameDE = nameDE
+        self.nameFR = nameFR
+        self.nameFUR = nameFUR
+        self.nameSL = nameSL
+        self.nameEN = nameEN
+        self.parent = parent
+        self.bbox = RowBox(around: polygons.flatMap { $0 }.flatMap { $0 })
+        self.outline = Polyline6Encoder.encode(polygons: polygons)
+        self.simpleOutline = Polyline6Encoder.encode(polygons: simplePolygons ?? polygons)
+    }
+}
+
+/// One `road_pieces` row: the stretch of a way that lies in an area.
+struct RoadPieceRow {
+    var wayID: Int64
+    var from: Double
+    var to: Double
+    var area: Int64
+}
+
+/// One `area_roads` row: the length of road of one class in an area and the areas below it.
+struct AreaRoadsRow {
+    var area: Int64
+    var highway: String
+    var length: Double
+}
+
 /// One `junctions` row: a node of another way met by the segment at `along` metres from its first vertex.
 struct JunctionRow {
     var segmentID: Int64

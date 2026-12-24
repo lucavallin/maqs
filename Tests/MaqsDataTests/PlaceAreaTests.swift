@@ -22,16 +22,16 @@ import Testing
     @Test("the fixture's places come highest rank_score first, ties by feature id")
     func fixtureOrder() async throws {
         let found = try await fixturePlaces().places(in: wholeFixture(), limit: 5_000)
-        #expect(found.count == 22)
+        #expect(found.count == 32)
         #expect(found.map(\.rankScore) == found.map(\.rankScore).sorted(by: >))
-        #expect(found.first?.featureID == 22)
-        #expect(found.prefix(4).map(\.featureID) == [22, 1, 2, 3])
+        #expect(found.first?.featureID == 24)
+        #expect(found.prefix(7).map(\.featureID) == [24, 23, 15, 27, 1, 2, 3])
     }
 
     @Test("kinds keeps only those kinds")
     func fixtureKinds() async throws {
         let found = try await fixturePlaces().places(in: wholeFixture(), kinds: [.peak])
-        #expect(found.map(\.featureID) == [22, 19, 15])
+        #expect(found.map(\.featureID) == [24, 23, 15, 27, 20, 16, 26])
         let settlements = try await fixturePlaces().places(in: wholeFixture(), kinds: [.village])
         #expect(Set(settlements.map(\.featureID)) == [1, 2, 6, 11])
         #expect(try await fixturePlaces().places(in: wholeFixture(), kinds: []).isEmpty)
@@ -41,7 +41,7 @@ import Testing
     func fixtureSmallArea() async throws {
         let area = try QueryArea(minLongitude: 12.27, minLatitude: 46.08, maxLongitude: 12.29, maxLatitude: 46.13)
         let found = try await fixturePlaces().places(in: area)
-        #expect(Set(found.map(\.featureID)) == [12, 17, 19, 20, 22])
+        #expect(Set(found.map(\.featureID)) == [12, 15, 18, 20, 21, 23, 26, 27])
     }
 
     @Test("an area that meets nothing gives an empty list")
@@ -53,7 +53,7 @@ import Testing
     @Test("limit keeps the highest ranked places")
     func fixtureLimit() async throws {
         let found = try await fixturePlaces().places(in: wholeFixture(), limit: 2)
-        #expect(found.map(\.featureID) == [22, 1])
+        #expect(found.map(\.featureID) == [24, 23])
     }
 
     @Test("a limit outside 1 to 5000 is invalidInput", arguments: [0, -1, 5_001])
@@ -70,7 +70,7 @@ import Testing
         let places = try fixturePlaces()
         let area = try wholeFixture()
         #expect(try await places.places(in: area, limit: 1).count == 1)
-        #expect(try await places.places(in: area, limit: 5_000).count == 22)
+        #expect(try await places.places(in: area, limit: 5_000).count == 32)
     }
 
     // MARK: Lookup
@@ -79,14 +79,14 @@ import Testing
     func fixtureLookup() async throws {
         let places = try fixturePlaces()
         let byID = try await places.place(PlaceID(osmType: "node", osmID: 12_168_904_789))
-        let byRow = try await places.place(region: "test", featureID: 19)
+        let byRow = try await places.place(region: "test", featureID: 20)
         #expect(byID == byRow)
         let panada = try #require(byID)
         #expect(panada.name == "Col Panada")
         #expect(panada.kind == .peak)
         #expect(panada.elevation == 921)
         #expect(panada.region == "test")
-        #expect(panada.featureID == 19)
+        #expect(panada.featureID == 20)
         #expect(panada.rankScore == 921)
         #expect(panada.coordinate.longitude == 12.27967)
         #expect(panada.coordinate.latitude == 46.1231389)
@@ -98,7 +98,7 @@ import Testing
         #expect(try await places.place(PlaceID(osmType: "node", osmID: 999_999)) == nil)
         #expect(try await places.place(PlaceID(osmType: "way", osmID: 12_168_904_789)) == nil)
         #expect(try await places.place(region: "test", featureID: 999_999) == nil)
-        #expect(try await places.place(region: "veneto", featureID: 19) == nil)
+        #expect(try await places.place(region: "veneto", featureID: 20) == nil)
         #expect(try await Places(files: []).place(PlaceID(osmType: "node", osmID: 1)) == nil)
     }
 

@@ -21,18 +21,17 @@ import Testing
         return rows
     }
 
-    @Test("a synthetic file has the schema of the test region's file", arguments: [Layer.trails, .places, .curvature])
+    @Test("a synthetic file has the schema of the test region's file",
+          arguments: [Layer.trails, .places, .curvature, .boundaries])
     func schemaMatchesFixture(layer: Layer) throws {
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "synthetic.sqlite")
         let released = try Fixtures.url("test/test-\(layer.rawValue).v1.sqlite")
         switch layer {
         case .trails: try LayerFileWriter.trails([], to: url)
-        case .places:
-            // The fixture has `name_fr` only once it is built again, and is a valid file either way.
-            let hasFrenchNames = try LayerFile.open(released, as: .places).hasFrenchNames
-            try LayerFileWriter.places([], frenchNames: hasFrenchNames, to: url)
+        case .places: try LayerFileWriter.places([], to: url)
         case .curvature: try LayerFileWriter.curvature(segments: [], to: url)
+        case .boundaries: try LayerFileWriter.boundaries(areas: [], to: url)
         }
         let fixture = try schema(of: released, as: layer)
         #expect(!fixture.isEmpty)

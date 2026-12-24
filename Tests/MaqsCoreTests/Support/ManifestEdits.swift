@@ -40,6 +40,16 @@ func editEntry(of manifest: inout [String: Any], _ layer: String, _ index: Int =
     }
 }
 
+/// The fixture manifest as a release from before the boundaries layer lists it.
+func manifestWithoutBoundaries(sourceLocation: SourceLocation = #_sourceLocation) throws -> Data {
+    try Fixtures.manifestJSON { object in
+        try editLayers(of: &object, sourceLocation: sourceLocation) { layers in
+            let removed = layers.removeValue(forKey: "boundaries")
+            try #require(removed != nil, sourceLocation: sourceLocation)
+        }
+    }
+}
+
 /// The fixture manifest with entry `index` of `layer` in the first pack of `list` changed by `change`.
 func mutatingEntry(_ layer: String, _ index: Int = 0, in list: String = "regions",
                    sourceLocation: SourceLocation = #_sourceLocation,

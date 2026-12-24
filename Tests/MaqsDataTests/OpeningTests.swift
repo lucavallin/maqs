@@ -11,12 +11,13 @@ extension Layer {
         case .trails: "trails"
         case .places: "places"
         case .curvature: "segments"
+        case .boundaries: "areas"
         }
     }
 }
 
 @Suite struct OpeningTests {
-    static let layers: [Layer] = [.trails, .places, .curvature]
+    static let layers: [Layer] = [.trails, .places, .curvature, .boundaries]
 
     func fixture(_ layer: Layer) throws -> URL {
         try Fixtures.url("test/test-\(layer.rawValue).v1.sqlite")
@@ -52,6 +53,7 @@ extension Layer {
         case .trails: 2
         case .places: 3
         case .curvature: 2
+        case .boundaries: 2
         }
     }
 
@@ -87,12 +89,24 @@ extension Layer {
                 ],
                 junctions: [JunctionRow(segmentID: 1, node: 20, along: 150)],
                 to: url, schemaVersion: schemaVersion, metadataRows: metadataRows, region: region, dropping: dropping)
+        case .boundaries:
+            let square = [Self.point(12.2, 46), Self.point(12.3, 46), Self.point(12.3, 46.1), Self.point(12.2, 46.1),
+                          Self.point(12.2, 46)]
+            try LayerFileWriter.boundaries(
+                areas: [
+                    AreaRow(id: 1, relationID: 100, level: "region", name: "Veneto", polygons: [[square]]),
+                    AreaRow(id: 2, relationID: 200, name: "Belluno", parent: 100, polygons: [[square]]),
+                ],
+                pieces: [RoadPieceRow(wayID: 7, from: 0, to: 400, area: 200)],
+                roads: [AreaRoadsRow(area: 100, highway: "secondary", length: 400),
+                        AreaRoadsRow(area: 200, highway: "secondary", length: 400)],
+                to: url, schemaVersion: schemaVersion, metadataRows: metadataRows, region: region, dropping: dropping)
         }
     }
 
     // MARK: Layers and versions
 
-    @Test("each fixture opens as its layer and is rejected as the other two", arguments: layers)
+    @Test("each fixture opens as its layer and is rejected as every other", arguments: layers)
     func fixtureLayers(layer: Layer) throws {
         let url = try fixture(layer)
         let file = try LayerFile.open(url, as: layer)
@@ -135,6 +149,8 @@ extension Layer {
         (Layer.trails, "trails"), (.trails, "trails_fts"), (.trails, "trails_rtree"),
         (.places, "places"), (.places, "places_fts"), (.places, "places_rtree"),
         (.curvature, "segments"), (.curvature, "corners"), (.curvature, "segments_rtree"),
+        (.boundaries, "areas"), (.boundaries, "areas_fts"), (.boundaries, "areas_rtree"),
+        (.boundaries, "road_pieces"), (.boundaries, "area_roads"),
     ])
     func missingTable(layer: Layer, table: String) throws {
         let directory = try TemporaryDirectory()
@@ -196,6 +212,7 @@ extension Layer {
         (Layer.trails, "metadata.region"), (.places, "metadata.layer"), (.curvature, "metadata.schema_version"),
         (.trails, "trails.ref_rei"), (.trails, "trails.secondary_of"), (.places, "places.rank_score"),
         (.curvature, "segments.start_node"), (.curvature, "corners.exit_m"), (.curvature, "junctions.along_m"),
+        (.boundaries, "areas.outline_simple"), (.boundaries, "road_pieces.to_m"), (.boundaries, "area_roads.highway"),
     ])
     func missingColumn(layer: Layer, column: String) throws {
         let directory = try TemporaryDirectory()

@@ -89,6 +89,29 @@ import MaqsTestSupport
         #expect(try store.record(for: id) == plan.record)
     }
 
+    @Test("boundaries are downloaded only once the app asks for them, and then alone")
+    func boundariesOnlyWhenAsked() async throws {
+        let boundaries = try manifest.testEntry(.boundaries)
+        let without = try plan([.curvature])
+        #expect(without.totalBytes == (try manifest.testEntry(.curvature).bytes))
+        try await run(without)
+        #expect(!server.requests.contains { $0.url == boundaries.url })
+        #expect(try store.record(for: id).map { Set($0.files.keys) } == [.curvature])
+
+        let with = try plan([.curvature, .boundaries], existing: without.record)
+        #expect(with.jobs.map(\.entry) == [boundaries])
+        try await run(with)
+        #expect(try FileHash.sha256(of: installedURL(.boundaries, boundaries)) == boundaries.sha256)
+        #expect(try store.record(for: id).map { Set($0.files.keys) } == [.curvature, .boundaries])
+    }
+
+    @Test("a release without boundaries installs the other layers of an app that asks for them")
+    func releaseWithoutBoundaries() async throws {
+        let older = try Manifest.decode(try manifestWithoutBoundaries(), manifestHost: "github.com")
+        try await run(try plan([.curvature, .boundaries], manifest: older))
+        #expect(try store.record(for: id).map { Set($0.files.keys) } == [.curvature])
+    }
+
     @Test("at most two downloads run at once")
     func boundedConcurrency() async throws {
         let plan = try plan([.trails, .places])

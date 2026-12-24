@@ -330,7 +330,8 @@ def test_a_curvature_file_from_another_extract_stops_the_step(tmp_path, stored):
         require_same_extract(path, STAMP)
     assert str(error.value) == (
         f"x-curvature.v1.sqlite was made from the OSM data of {stored or 'an unknown time'}, and"
-        f" this build reads that of {STAMP}: rebuild curvature and boundaries together with --force"
+        f" this build reads that of {STAMP}: rebuild them together with"
+        " --layers curvature,boundaries --force"
     )
 
 

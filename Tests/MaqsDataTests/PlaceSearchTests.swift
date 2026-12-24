@@ -34,7 +34,7 @@ import Testing
 
     @Test("case is ignored")
     func caseIgnored() async throws {
-        #expect(try await fixturePlaces().search("COL CANIL").map(\.featureID) == [22])
+        #expect(try await fixturePlaces().search("COL CANIL").map(\.featureID) == [23])
     }
 
     @Test("accents are ignored, in the text and in the names")
@@ -106,28 +106,29 @@ import Testing
     @Test("results come highest rank_score first, ties by feature id")
     func order() async throws {
         let found = try await fixturePlaces().search("col")
-        #expect(found.map(\.featureID) == [22, 19, 15])
-        #expect(try await fixturePlaces().search("nevegal").map(\.featureID) == [12, 20])
+        #expect(found.map(\.featureID) == [23, 15, 20, 16, 26])
+        #expect(try await fixturePlaces().search("nevegal").map(\.featureID) == [12, 21])
     }
 
     @Test("kinds keeps only those kinds; an empty set finds nothing")
     func kinds() async throws {
         let places = try fixturePlaces()
         #expect(try await places.search("c", kinds: [.village]).map(\.featureID) == [1, 2, 11, 6])
-        #expect(try await places.search("c", kinds: [.peak, .village]).map(\.featureID) == [22, 1, 2, 11, 19, 15, 6])
+        #expect(try await places.search("c", kinds: [.peak, .village]).map(\.featureID)
+            == [23, 15, 1, 2, 11, 20, 16, 6, 26])
         #expect(try await places.search("c", kinds: []).isEmpty)
     }
 
     @Test("the limit keeps the most notable")
     func limit() async throws {
-        #expect(try await fixturePlaces().search("c", limit: 2).map(\.featureID) == [22, 1])
+        #expect(try await fixturePlaces().search("c", limit: 2).map(\.featureID) == [23, 15])
     }
 
     @Test("a limit of 1 or 500 is accepted")
     func limitRange() async throws {
         let places = try fixturePlaces()
         #expect(try await places.search("col", limit: 1).count == 1)
-        #expect(try await places.search("col", limit: 500).count == 3)
+        #expect(try await places.search("col", limit: 500).count == 5)
     }
 
     @Test("a limit outside 1...500 throws before any file is read", arguments: [0, -1, 501])

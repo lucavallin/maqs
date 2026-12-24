@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "created_at": "2026-11-26T10:01:25Z",
+  "created_at": "2026-12-24T01:11:36Z",
   "release": "data-ci",
   "shortbread_version": "1.1",
   "attribution": [
@@ -13,7 +13,8 @@
         "landcover",
         "trails",
         "places",
-        "curvature"
+        "curvature",
+        "boundaries"
       ]
     },
     {
@@ -55,9 +56,10 @@
             "file": "test-basemap.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-basemap.v1.pmtiles",
             "bytes": 1544912,
-            "sha256": "cd0090583b12c0eee5057324f79153bc22b3171626a30afca8fc36755b2597f0",
-            "data_date": "2026-11-26",
-            "osm_timestamp": "2026-10-19T00:00:04Z"
+            "sha256": "c331838c0b4e44f17662fc80d6ce7ddcf9b5abf35d52ad3973e6009af56dcbdc",
+            "data_date": "2026-12-24",
+            "osm_timestamp": "2026-10-19T00:00:04Z",
+            "build_key": "5801ad31e8359184d906822b5c2447cca47535b5766548ff9d2e0c6722cc31c6"
           }
         ],
         "landcover": [
@@ -66,9 +68,10 @@
             "file": "test-landcover.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-landcover.v1.pmtiles",
             "bytes": 331355,
-            "sha256": "2c4ebeabd59573169197adc4f14ff3075368a282efdcf1f7577fb6d8b9898584",
-            "data_date": "2026-11-26",
-            "osm_timestamp": null
+            "sha256": "8ea28ff0cdb656a840de4f02a43f5c9f232e8a2f6bbdfef0a6be12e31d40916b",
+            "data_date": "2026-12-24",
+            "osm_timestamp": null,
+            "build_key": "354dc0147a484b70bbfc7ad7ca35d9b613ec9745bfc7d4f97509b7c29d1726af"
           }
         ],
         "terrain": [
@@ -77,9 +80,10 @@
             "file": "test-terrain.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-terrain.v1.pmtiles",
             "bytes": 2498557,
-            "sha256": "a94d82103ee4410d85e1660067d8ec3c56ea13c7d6f2b1d19f16ffb45c34cd42",
-            "data_date": "2026-11-26",
-            "osm_timestamp": null
+            "sha256": "8c7627a6e0dd785ed01c0a95f8b173030606efabd32b00b8d5eeb208281340f5",
+            "data_date": "2026-12-24",
+            "osm_timestamp": null,
+            "build_key": "e8d5c1731ace0804c607befed897b7f2690de049b445fbc0a95528853a7828c2"
           }
         ],
         "trails": [
@@ -88,17 +92,17 @@
             "file": "test-trails.v1.sqlite",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-trails.v1.sqlite",
             "bytes": 126976,
-            "sha256": "71240c422bcabde13b781c835fa8e8c17caf5750c9fb3801a70c37305f2eb1fc",
-            "data_date": "2026-11-26",
-            "osm_timestamp": "2026-11-24T21:21:23Z"
+            "sha256": "04b31249e96cfcc2d0ec596acd907f84038de5bbb1a1e7d83a4725acd300b3ae",
+            "data_date": "2026-12-24",
+            "osm_timestamp": "2026-12-22T21:21:12Z"
           },
           {
             "layer_schema_version": 1,
             "file": "test-trails.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-trails.v1.pmtiles",
-            "bytes": 191208,
-            "sha256": "e44ffcc5684007b728600b91913f6522a0443a1cb67bd4d87b66471223908dec",
-            "data_date": "2026-11-26",
+            "bytes": 191719,
+            "sha256": "eb15a1ac4ffda07af44d89f87eac92714a0da497bc701f66d02bff008dcadc6f",
+            "data_date": "2026-12-24",
             "osm_timestamp": null,
             "role": "overlay"
           }
@@ -109,17 +113,17 @@
             "file": "test-places.v1.sqlite",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-places.v1.sqlite",
             "bytes": 40960,
-            "sha256": "dae9b58e13cf4b626647798b58004a3f4087bcc9d22ab4c8fa6e844ff57296db",
-            "data_date": "2026-11-26",
-            "osm_timestamp": "2026-11-24T21:21:23Z"
+            "sha256": "b55d70f259bb804d1529188cf1251861e96aade6b70b06673b94cbcd7018e844",
+            "data_date": "2026-12-24",
+            "osm_timestamp": "2026-12-22T21:21:12Z"
           },
           {
             "layer_schema_version": 1,
             "file": "test-places.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-places.v1.pmtiles",
-            "bytes": 7037,
-            "sha256": "c9c0eb6fd92176fbfa5337d084371298903d63faf6206b4e6edbe2e261cc3018",
-            "data_date": "2026-11-26",
+            "bytes": 9723,
+            "sha256": "0c78ab23e1367e595924eb6ade6a800850e501317ad48836f3b7e1efc54472dc",
+            "data_date": "2026-12-24",
             "osm_timestamp": null,
             "role": "overlay"
           }
@@ -129,10 +133,21 @@
             "layer_schema_version": 1,
             "file": "test-curvature.v1.sqlite",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-curvature.v1.sqlite",
-            "bytes": 188416,
-            "sha256": "0a186b23528f7ae7b68322d181c2f3dcb2db5376e1fc28c0ea722d9d672e021f",
-            "data_date": "2026-11-26",
-            "osm_timestamp": "2026-11-24T21:21:23Z"
+            "bytes": 184320,
+            "sha256": "a06a98e4a3b6f1fe80c019032543755c123590b45b5025404e6f30af9237ffb5",
+            "data_date": "2026-12-24",
+            "osm_timestamp": "2026-12-22T21:21:12Z"
+          }
+        ],
+        "boundaries": [
+          {
+            "layer_schema_version": 1,
+            "file": "test-boundaries.v1.sqlite",
+            "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-boundaries.v1.sqlite",
+            "bytes": 307200,
+            "sha256": "f24c068fbe0cd6211f2f171192d5dc1fb2497084cafebb2a22317c91c2b4ee12",
+            "data_date": "2026-12-24",
+            "osm_timestamp": "2026-12-22T21:21:12Z"
           }
         ]
       }
@@ -152,9 +167,10 @@
             "file": "base-triveneto-basemap.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/base-triveneto-basemap.v1.pmtiles",
             "bytes": 11775130,
-            "sha256": "7b13c898e5cd3bb2b2ca0fda117a7dcd43cf9372de3de84f6ba5756376406aa1",
-            "data_date": "2026-11-26",
-            "osm_timestamp": "2026-10-19T00:00:04Z"
+            "sha256": "332e7bdd20d2c7c23fb1d370f2adbe08386c80d455bb62ed58a58a4071d131e9",
+            "data_date": "2026-12-24",
+            "osm_timestamp": "2026-10-19T00:00:04Z",
+            "build_key": "383c016cf9c4d7764a43abd4d1484055289f6fad616d8d89aad2a2f3145d6eae"
           }
         ]
       }

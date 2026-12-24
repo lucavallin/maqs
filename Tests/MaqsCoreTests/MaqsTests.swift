@@ -102,7 +102,7 @@ import MaqsTestSupport
         let first = Task { try await maqs.refreshCatalog(policy: .always) }
         await waitForRequests([reached])
         // A data release is published while the first answer is held.
-        let newer = try Fixtures.manifestJSON { $0["created_at"] = "2026-12-01T00:00:00Z" }
+        let newer = try Fixtures.manifestJSON { $0["created_at"] = "2099-01-01T00:00:00Z" }
         server.route(Fixtures.manifestURL, headers: ["ETag": "\"newer\""], body: newer)
         let second = Task { try await maqs.refreshCatalog(policy: .always) }
         gate.release()

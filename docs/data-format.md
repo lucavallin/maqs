@@ -424,7 +424,7 @@ The top level has exactly these fields. The schema sets `additionalProperties: f
 
 **Attribution.** Each entry has `text`, the display string verbatim from [`DATA_LICENSE.md`](../DATA_LICENSE.md) (a test checks that they agree); `licence`; `url`, an HTTPS link; and `layers`, the layers that need the credit (at least one, no repeats). The three entries are constants in `manifest.py` and are the same in every manifest: OpenStreetMap for basemap, landcover, trails, places, curvature and boundaries, ESA WorldCover for basemap and landcover, Mapterhorn for terrain and terrain-hd.
 
-**Region.** `id`, lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`) of at most 64 characters; `name`, with non-empty `it` and `en` (the schema allows further language keys, the pipeline writes these two); `bbox`, the four numbers `[lon_min, lat_min, lon_max, lat_max]` from `regions.yaml`; `layers`, with a non-empty list of entries for each of `basemap`, `terrain`, `trails`, `places` and `curvature`, plus `landcover` (every region the pipeline builds since November 2026; optional in the schema, so the releases before validate) and `terrain-hd` when the region was built with them, and no other key.
+**Region.** `id`, lowercase kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`) of at most 64 characters; `name`, with non-empty `it` and `en` (the schema allows further language keys, the pipeline writes these two); `bbox`, the four numbers `[lon_min, lat_min, lon_max, lat_max]` from `regions.yaml`; `layers`, with a non-empty list of entries for each of `basemap`, `terrain`, `trails`, `places` and `curvature`, plus `landcover` (every region the pipeline builds since November 2026), `boundaries` (from the release after `data-2026-12` on; both are optional in the schema, so the releases before validate) and `terrain-hd` when the region was built with them, and no other key.
 
 A `data-YYYY-MM` manifest lists every region in `regions.yaml` that is not `fixture: true`, and `maqs manifest` refuses `--regions` for such a tag. `data-ci` exists so that CI can assemble and validate a manifest from the `test` build. The `release` and `url` patterns accept it, and `maqs manifest --release data-ci` requires `--regions <ids>` and lists exactly those regions, fixtures included. Its URLs point at a release that does not exist, so a `data-ci` manifest is never published.
 
@@ -435,7 +435,7 @@ A `data-YYYY-MM` manifest lists every region in `regions.yaml` that is not `fixt
 | Field | Rule |
 |---|---|
 | `layer_schema_version` | integer ≥ 1, the version in the file name |
-| `file` | the asset name, `<label>-<layer>.v<N>.<ext>`, matching `^[a-z0-9]+(-[a-z0-9]+)*-(basemap\|landcover\|terrain\|terrain-hd\|trails\|places\|curvature)\.v[1-9][0-9]*\.(pmtiles\|sqlite)$` (no `.v0.`) |
+| `file` | the asset name, `<label>-<layer>.v<N>.<ext>`, matching `^[a-z0-9]+(-[a-z0-9]+)*-(basemap\|landcover\|terrain\|terrain-hd\|trails\|places\|curvature\|boundaries)\.v[1-9][0-9]*\.(pmtiles\|sqlite)$` (no `.v0.`) |
 | `url` | `https://github.com/lucavallin/maqs/releases/download/<tag>/<asset>`, where `<tag>` is `data-YYYY-MM` (month 01 to 12) or `data-ci` and `<asset>` matches the `file` pattern; never `latest`. The schema cannot tie `url` to the entry's `file` or to `release`, so `maqs manifest` checks that the last path segment is `file`. It builds each new URL from `release` and `file`, and an entry carried over from the previous release keeps that release's tag |
 | `bytes` | the file size, from 1 to 2,040,109,465 (1.9 GiB) |
 | `sha256` | 64 lowercase hex digits |
@@ -609,7 +609,7 @@ Every SQLite file:
 
 - smaller than 1.9 GiB;
 - opens read-only and `PRAGMA integrity_check` answers `ok`;
-- every table of its layer exists: `metadata`, `trails`, `trails_fts`, `trails_rtree`; `metadata`, `places`, `places_fts`, `places_rtree`; `metadata`, `segments`, `corners`, `junctions`, `segments_rtree`, `corners_rtree`; `metadata`, `areas`, `areas_fts`, `areas_rtree`;
+- every table of its layer exists: `metadata`, `trails`, `trails_fts`, `trails_rtree`; `metadata`, `places`, `places_fts`, `places_rtree`; `metadata`, `segments`, `corners`, `junctions`, `segments_rtree`, `corners_rtree`; `metadata`, `areas`, `areas_fts`, `areas_rtree`, `road_pieces`, `area_roads`;
 - `metadata` has exactly one row, its `layer` and `region` match the step and the region, and its `schema_version` is the layer's `layer_schema_version` (1 for all four today);
 - the row counts of the counted tables are recorded, and a count outside the region's `expect` range in `config/regions.yaml` fails the step (`trails` for the `trails` table, `places` for `places`, `curvature_segments` for `segments`, `areas` for `areas`, `road_pieces` for `road_pieces`; `corners`, `junctions` and `area_roads` have no range). A region without an `expect` entry records its counts unchecked. A table with zero rows logs a warning, also when zero is inside the range. The boundaries step fails before it writes a file when there are roads and areas and no road lies in an area;
 - its SHA-256 recorded.

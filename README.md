@@ -109,6 +109,8 @@ if let pack = await maqs.installedPack(.region("veneto")) {
 }
 ```
 
+`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks.
+
 The `userAgent` names your app, because the free tile providers ask for an identifying User-Agent. On iOS, forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` to `maqs.handleEventsForBackgroundURLSession(identifier:completionHandler:)`. After a relaunch, call `install` again for the packs the user had asked for, because the package does not remember them; the call joins a download that is still running, or reuses one that finished after a size and hash check, instead of downloading it again. Set `onlineTiles` to `false` and the package hands out no online tile source, so no position leaves the device through it. [`docs/architecture.md`](docs/architecture.md#swift-package) explains discovery and installs, and ADR 0014 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
 
 `MaqsTerrain` also uses system frameworks only, and it never imports `MaqsCore`: the app hands it the terrain files of the installed packs and, for everywhere else, the online terrain source. Continuing the example:
@@ -632,8 +634,8 @@ Tests/
 │   ├── Sources/                    # Fixtures (the committed outputs), StubServer (scripted HTTP),
 │   │                               #   StubGate (a held response), PMTilesWriter, GzipMember, SHA256Hex,
 │   │                               #   TemporaryDirectory
-│   └── Fixtures/                   # the test region: basemap, land cover, terrain, trails, places and
-│                                   #   curvature files, manifest.json (the data-ci manifest), and the
+│   └── Fixtures/                   # the test region: basemap, land cover, terrain, trails, places,
+│                                   #   curvature and boundaries files, manifest.json (the data-ci manifest), and the
 │                                   #   pipeline's golden values (terrain-golden.json, data-golden.json)
 ├── MaqsCoreTests/                  # manifest and compatibility, catalog, base packs, storage and the goldens
 │   │                               #   of every pack.json and .meta.json shape, downloads, installs (bad

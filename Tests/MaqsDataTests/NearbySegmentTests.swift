@@ -27,7 +27,7 @@ import Testing
     func midpoints() async throws {
         let roads = try fixtureRoads()
         let golden = try DataGolden.load()
-        #expect(golden.segments.count == 136)
+        #expect(golden.segments.count == 141)
         var firstCount = 0
         for entry in golden.segments {
             let line = entry.coordinates.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }

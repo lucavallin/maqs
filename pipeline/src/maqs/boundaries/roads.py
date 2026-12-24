@@ -77,8 +77,8 @@ def require_same_extract(path: Path, osm_timestamp: str | None) -> None:
         theirs = (stored[0] if stored else None) or "an unknown time"
         raise StepError(
             f"{path.name} was made from the OSM data of {theirs}, and this build reads that of"
-            f" {osm_timestamp or 'an unknown time'}: rebuild curvature and boundaries together"
-            " with --force"
+            f" {osm_timestamp or 'an unknown time'}: rebuild them together with"
+            " --layers curvature,boundaries --force"
         )
 
 
