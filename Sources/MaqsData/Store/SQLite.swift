@@ -21,8 +21,9 @@ final class Connection {
 
     /// The file's last path component, the only name an error or a log line carries.
     let fileName: String
-    /// Counts what is read and the work inside each query. SQLite's handler points to it without retaining it.
+    /// Counts what is read and the work inside each query.
     let budget: ReadBudget
+    private let work: WorkLimit
     private let handle: OpaquePointer
     private var statements: [String: Statement] = [:]
 
@@ -48,13 +49,20 @@ final class Connection {
         sqlite3_extended_result_codes(handle, 1)
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Self.maximumValueBytes)
         // A query that filters rows out gives none to count, so SQLite counts its own work, and ends it over the limit.
+        let work = WorkLimit(handle: handle, budget: budget)
         sqlite3_progress_handler(handle, Int32(Self.instructionsPerCheck), { context in
             guard let context else { return 0 }
-            let budget = Unmanaged<ReadBudget>.fromOpaque(context).takeUnretainedValue()
-            budget.count(Connection.instructionsPerCheck * ReadBudget.instruction)
-            return budget.isExceeded ? 1 : 0
-        }, Unmanaged.passUnretained(budget).toOpaque())
+            let work = Unmanaged<WorkLimit>.fromOpaque(context).takeUnretainedValue()
+            work.budget.count(Connection.instructionsPerCheck * ReadBudget.instruction)
+            guard work.budget.isExceeded else { return 0 }
+            // An R*Tree reads its nodes through small statements of its own. The result below ends only the one that
+            // runs now, and the R*Tree tries again. The interrupt holds for every statement of the connection until none
+            // runs any more, and each reader resets its own before a call returns, so the next call starts without it.
+            sqlite3_interrupt(work.handle)
+            return 1
+        }, Unmanaged.passUnretained(work).toOpaque())
         self.budget = budget
+        self.work = work
         self.handle = handle
         self.fileName = fileName
     }
@@ -91,7 +99,7 @@ final class Connection {
             // SQL with no statement in it prepares to nothing with SQLITE_OK; that is a misuse, not a damaged file.
             throw .sqlite(code == SQLITE_OK ? SQLITE_MISUSE : code, file: fileName)
         }
-        return Statement(handle: pointer, fileName: fileName, budget: budget)
+        return Statement(handle: pointer, fileName: fileName, work: work)
     }
 
     /// The column names of `table` (`PRAGMA table_info`); empty when the file has no such table.
@@ -118,20 +126,32 @@ final class Connection {
     }
 }
 
+/// What SQLite's progress handler works with. SQLite points to it without retaining it, so the connection and each of
+/// its statements hold it: a statement can outlive its connection, and SQLite then still counts in it.
+private final class WorkLimit {
+    let handle: OpaquePointer
+    let budget: ReadBudget
+
+    init(handle: OpaquePointer, budget: ReadBudget) {
+        self.handle = handle
+        self.budget = budget
+    }
+}
+
 /// One prepared statement of a ``Connection``. Bind indexes start at 1 and column indexes at 0, as in SQLite.
 final class Statement {
     private let handle: OpaquePointer
     private let fileName: String
-    /// Held here too, because a statement can outlive its connection and SQLite then still counts in it.
-    private let budget: ReadBudget
+    private let work: WorkLimit
+    private var budget: ReadBudget { work.budget }
     /// The result code (extended codes are on) of the last `step` that failed; `SQLITE_OK` after ``reset()``.
     /// Its low byte is the primary code: `SQLITE_ERROR` for an FTS5 syntax error, never for a damaged file.
     private(set) var failureCode: Int32 = SQLITE_OK
 
-    fileprivate init(handle: OpaquePointer, fileName: String, budget: ReadBudget) {
+    fileprivate init(handle: OpaquePointer, fileName: String, work: WorkLimit) {
         self.handle = handle
         self.fileName = fileName
-        self.budget = budget
+        self.work = work
     }
 
     deinit { sqlite3_finalize(handle) }

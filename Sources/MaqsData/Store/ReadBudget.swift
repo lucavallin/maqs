@@ -4,8 +4,8 @@
 /// a million roads under one position or at one junction, and a call that read them all would hold the reader for
 /// minutes and fill the memory. So everything is counted here in one unit, about a byte of memory or a nanosecond of
 /// work, whichever is more: each value read, each row, what is kept of it, each step of a search, and, through
-/// SQLite's progress handler, the work inside a query that gives no row. A call over the limit fails with
-/// ``QueryError/corruptData(file:detail:)``: an answer from part of the data could be a wrong one.
+/// SQLite's progress handler, the work inside a query that gives no row, the search of an R*Tree included. A call over
+/// the limit fails with ``QueryError/corruptData(file:detail:)``: an answer from part of the data could be a wrong one.
 ///
 /// The files of one reader share a budget. A call about one place, as every one of ``Roads`` is, starts it once: the
 /// roads there are the same few whether one region is open or twenty. The searches and lists of ``Trails``, ``Places``
