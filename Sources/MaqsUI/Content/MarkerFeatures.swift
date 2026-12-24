@@ -22,6 +22,17 @@ struct MarkerKey: Equatable {
     }
 }
 
+#if canImport(UIKit)
+extension MarkerKey {
+    /// `marker`, drawn with the image called `imageName`.
+    init(_ marker: MapMarker, imageName: String) {
+        self.init(id: marker.id, coordinate: marker.coordinate, imageName: imageName, label: marker.label,
+                  isHidden: marker.isHidden, rank: marker.rank,
+                  accessibilityLabel: MarkerAccessibility.spokenLabel(for: marker))
+    }
+}
+#endif
+
 /// Builds the GeoJSON of the `maqs-markers` source.
 enum MarkerFeatures {
     /// One `Point` feature per marker with `maqs_id`, `maqs_image`, `maqs_label` (omitted without a label),

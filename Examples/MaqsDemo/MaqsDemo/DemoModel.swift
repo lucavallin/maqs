@@ -20,6 +20,10 @@ final class DemoModel {
 
     let maqs: Maqs
     let map: MaqsMap
+    /// Draws the pictures to share, with the same packs and look as the map.
+    private let snapshotter: MapSnapshotter
+    /// Whether a picture to share is being drawn.
+    private(set) var isDrawingPicture = false
     /// The synthetic recording the map can show.
     let growingTrack: GrowingTrack
     private let location: LocationPermission
@@ -55,6 +59,7 @@ final class DemoModel {
     init(maqs: Maqs) throws {
         self.maqs = maqs
         map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(accent: .orange))
+        snapshotter = try MapSnapshotter(maqs: maqs, configuration: MapConfiguration(accent: .orange))
         growingTrack = GrowingTrack(map: map)
         location = LocationPermission(manager: CLLocationManager())
         trails = try Trails(files: [])
@@ -241,6 +246,24 @@ final class DemoModel {
             report("The terrain files could not be opened", error)
         }
         logger.info("readers: \(trailFiles.count, privacy: .public) trails, \(placeFiles.count, privacy: .public) places, \(archives.count, privacy: .public) terrain files")
+    }
+
+    // MARK: Pictures
+
+    /// Draws what the middle of the map shows as a still picture and opens it in a sheet with a share button.
+    func sharePicture(dark: Bool) async {
+        guard !isDrawingPicture else { return }
+        isDrawingPicture = true
+        defer { isDrawingPicture = false }
+        let request = SharePicture.request(camera: map.camera, lines: map.lines, tracks: map.tracks, markers: map.markers,
+                                           accent: .orange, dark: dark)
+        do {
+            let snapshot = try await snapshotter.snapshot(request)
+            logger.info("picture drawn, \(snapshot.isComplete ? "complete" : "with tiles missing", privacy: .public)")
+            sheet = .picture(SharePicture(snapshot: snapshot))
+        } catch {
+            report("The picture could not be drawn", error)
+        }
     }
 
     // MARK: Location

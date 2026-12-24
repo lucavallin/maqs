@@ -9,6 +9,7 @@ Create a ``MaqsMap`` for the app's `Maqs` instance and show it with ``MaqsMapVie
 the app's chrome, because the data's licences require the credits on screen. The map is the model: the app sets its
 ``MapConfiguration``, lines, tracks, markers and overlays, moves its camera, follows the user's location, and reads what it
 reports, such as the camera, the connectivity, the credits and the last error. The map draws no controls of its own.
+``MapSnapshotter`` draws the same map as a still picture, with no view.
 
 The style is built at run time from the style the app chooses (``MapStyle``), the online sources in `sources.json` and
 the PMTiles archives of the installed regions. Every tile request of the map goes through the module's tile gateway.
@@ -22,7 +23,8 @@ position.
 The module is the only one in the package that links MapLibre Native, and no public declaration names a MapLibre
 type. MapLibre's binary is iOS-only, so the map draws on iOS and iPadOS. On macOS the module still builds, with the
 value types that describe the map's configuration and content, but ``MaqsMap``, ``MaqsMapView``,
-``MapAttributionView``, ``MapMarker`` and ``MarkerContent`` drop out. Error messages are in English; an app that
+``MapAttributionView``, ``MapMarker``, ``MarkerContent``, ``MapSnapshotter``, ``MapSnapshotRequest`` and ``MapSnapshot``
+drop out. Error messages are in English; an app that
 localizes switches on the cases.
 
 ## Topics
@@ -44,6 +46,12 @@ localizes switches on the cases.
 - ``MapOverlays``
 - ``OverlayFeature``
 - ``PointOfInterest``
+
+### Still pictures
+
+- ``MapSnapshotter``
+- ``MapSnapshotRequest``
+- ``MapSnapshot``
 
 ### Camera and location
 

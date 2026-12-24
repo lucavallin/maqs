@@ -164,4 +164,27 @@ extension StyleAssemblerTests {
         #expect(json(layout["icon-image"]) == #"["get","maqs_image"]"#)
         #expect(json(layout["text-field"]) == #"["get","maqs_label"]"#)
     }
+
+    /// A still picture's style: the map's, with the content in it and URLs the gateway knows for a picture's.
+    @Test func aPicturesStyleHoldsTheContentAndMarksItsTiles() throws {
+        let style = try StyleAssembler.assemble(try BundledAssets.defaultStyle(dark: false), Self.inputs())
+        let before = try #require(JSONSerialization.jsonObject(with: Data(style.utf8)) as? JSON)
+        let lines = LineFeatures.geoJSON([], activeID: nil, colors: [:])
+        let markers = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":1}]}"#.utf8)
+        let picture = try #require(JSONSerialization.jsonObject(
+            with: try StyleAssembler.snapshot(style, lines: lines, markers: markers)) as? JSON)
+        #expect(json(picture["layers"]) == json(before["layers"]))
+        #expect(json((sources(picture)["maqs-markers"] as? JSON)?["data"])
+            == #"{"features":[{"id":1,"type":"Feature"}],"type":"FeatureCollection"}"#)
+        #expect((sources(picture)["maqs-lines"] as? JSON)?["type"] as? String == "geojson")
+        for (id, template) in [("basemap", Self.basemap), ("terrain", Self.terrain), ("landcover", Self.landcover)] {
+            #expect((sources(picture)[id] as? JSON)?["tiles"] as? [String] == [template.template + SnapshotTiles.mark])
+        }
+        #expect(picture["glyphs"] as? String == SnapshotGlyphs.template)
+        #expect(picture["sprite"] as? String == before["sprite"] as? String)
+    }
+
+    @Test func aStyleThatIsNoJSONGivesNoPicture() {
+        #expect(throws: MapError.snapshotFailed) { try StyleAssembler.snapshot("{", lines: Data("{}".utf8), markers: Data("{}".utf8)) }
+    }
 }

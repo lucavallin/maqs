@@ -65,7 +65,7 @@ extension SharedGatewaySuite {
         let clock = TestClock()
         let logged = LogRecorder()
         /// MapLibre's side: a session whose tile requests reach the gateway.
-        private let session: URLSession
+        let session: URLSession
 
         init() throws {
             directory = try TemporaryDirectory()

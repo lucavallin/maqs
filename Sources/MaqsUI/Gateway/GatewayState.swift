@@ -47,6 +47,10 @@ struct GatewayCounters: Sendable, Equatable {
 /// What the gateway tells MapLibre for one request.
 enum TileAnswer: Sendable {
     case response(HTTPURLResponse, Data)
+    /// A 204 for a tile nothing could answer for, though there may be one: a base pack covers it and lacks it, or the
+    /// installed archive that should have it cannot be read. A map draws a hole there; a still picture counts it as
+    /// missing.
+    case hole(HTTPURLResponse)
     case failure(any Error)
 }
 
@@ -265,9 +269,9 @@ final class GatewayState: Sendable {
 
     // MARK: Read by TileGateway
 
-    /// Whether `request` asks for a tile of the current templates or of a retired set.
+    /// Whether `request` asks for a tile of the current templates or of a retired set, for a map or a still picture.
     func isTile(_ request: URLRequest) -> Bool {
-        guard let url = request.url else { return false }
+        guard let url = (SnapshotTiles.unmarked(request) ?? request).url else { return false }
         return state.withLock { $0.tile(for: url) } != nil
     }
 
@@ -411,7 +415,7 @@ final class GatewayState: Sendable {
             return .failure(URLError(.notConnectedToInternet))
         }
         count(unreadable ? \.failed : \.empty)
-        return Self.localAnswer(nil, for: url)
+        return Self.hole(for: url)
     }
 
     // MARK: Archives
@@ -430,10 +434,13 @@ final class GatewayState: Sendable {
         case .tile(let data):
             count(\.local)
             return Self.localAnswer(data, for: url)
-        case .absent: count(\.empty)
-        case .unreadable: count(\.failed)
+        case .absent:
+            count(\.empty)
+            return Self.localAnswer(nil, for: url)
+        case .unreadable:
+            count(\.failed)
+            return Self.hole(for: url)
         }
-        return Self.localAnswer(nil, for: url)
     }
 
     /// Looks a tile up in an archive; a read error is logged once per archive.
@@ -518,6 +525,11 @@ final class GatewayState: Sendable {
                                              headerFields: [:])
         else { return .failure(URLError(.badURL)) }
         return .response(response, data ?? Data())
+    }
+
+    private static func hole(for url: URL) -> TileAnswer {
+        if case .response(let response, _) = localAnswer(nil, for: url) { return .hole(response) }
+        return .failure(URLError(.badURL))
     }
 
     /// The network's response for MapLibre's URL. URLSession has already decoded the body but keeps

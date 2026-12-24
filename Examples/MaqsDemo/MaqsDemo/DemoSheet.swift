@@ -9,6 +9,8 @@ enum DemoSheet: Identifiable {
     case trail(Trail)
     /// A place's record, opened by a tap on the map.
     case place(Place)
+    /// The picture of the map just drawn, to share.
+    case picture(SharePicture)
 
     var id: String {
         switch self {
@@ -17,6 +19,7 @@ enum DemoSheet: Identifiable {
         case .sightLine: "sight-line"
         case .trail(let trail): "trail-\(trail.summary.region)-\(trail.summary.featureID)"
         case .place(let place): "place-\(place.region)-\(place.featureID)"
+        case .picture: "picture"
         }
     }
 }

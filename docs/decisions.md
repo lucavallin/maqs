@@ -1790,6 +1790,44 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 - **A source for the finished part and one for the last points:** each time the last points move over, the finished part is set whole, which is a stall that grows with the track.
 - **Building the data off the main actor:** it would hide the cost but not the growth, and an append could then overtake another.
 
+## 0039 — Still pictures through MapLibre's snapshotter and the tile gateway
+
+**Date:** 2026-12-24 · **Status:** accepted; checked on the simulator, not yet on a phone
+
+**Context.** An app wants the map as an image: a route in a list row, a widget, a picture to share. The design of 2026-12-23 ([a fuller map](superpowers/specs/2026-12-23-regions-roads-and-routing-design.md)) asks for one that looks like the map, works offline inside an installed region and says when it is not complete. MapLibre has a snapshotter, `MLNMapSnapshotter`, but the tile gateway sits in front of map views, and nothing said that it also sits in front of the snapshotter.
+
+**What MapLibre does** (read in the source at `ios-v7.1.0` and tried on the simulator):
+- The snapshotter uses the process's one network session, so its tile requests reach the gateway. A picture inside the installed test region came from the archives, with nothing sent.
+- One request that fails makes the whole picture fail: `Map::Impl::onResourceError` hands the first error to the still's callback. A tile offline outside every region did this, and so did a label in Cyrillic, whose glyph range the bundle lacks. A map view draws on in both cases.
+- It draws a tile from its cache at once, also an expired one, and does not wait for the newer copy, unless the cached answer said `must-revalidate`.
+- It takes the style as a URL only, whole points of at least 64 a side, and no room round a box.
+
+**Decision.**
+- **`MapSnapshotter` uses MapLibre's snapshotter,** with a `MaqsMap` of its own that no view shows. The packs, the gateway's set-up, the style and the credits are then the map's by construction, and so are the lines' and markers' data and images: there is no second description of a look.
+- **The gateway gives a picture no errors.** A picture's style ends its tile URLs in `#maqs-snapshot`. A fragment reaches the gateway and is never sent to a server. For such a request a failure or an error status becomes an empty tile.
+- **`isComplete` counts the tiles that could not be had.** Missing is: a failed request or an error status, a 429 and a running pause included; no network, or online tiles off, outside the installed regions; an installed archive that cannot be read; a tile a base pack covers and lacks, because a map shows a hole there too; and a tile that did not come in time. Not missing is: a tile from an archive, a region's border, a base pack or the network; one MapLibre kept from an earlier picture and the network could not renew, which a map draws as well; a tile an installed region has nothing for, a layer the region lacks included; and one the provider answers with 204 or 404. Missing letters do not count.
+- **Every answer to a picture says `must-revalidate`,** beside the provider's own expiry. Without it MapLibre draws an empty tile, given once for want of a network, from its cache the next time, and the picture can be finished before the new answer comes.
+- **Glyphs go through the gateway,** on the reserved host, which answers 204 for a file the bundle lacks. The letters are left out, as on a map.
+- **One picture at a time in the process,** in the order asked. Each takes about what a map view takes, and the count of missing tiles is for one.
+- **The timeout covers the whole call, the wait for a turn included.** An app that asks for a picture wants to know how long it can take, and a timeout that starts later would leave a call behind a long queue without an end. An app that asks for many at once gives them more time. After four fifths of the time the gateway stops waiting for the network, so a slow network gives a picture with holes rather than none.
+- **Cancelling throws `snapshotFailed`.** The call throws `MapError` only, and `CancellationError` is none; `Task.isCancelled` tells the two apart.
+- **The style file is protected and short-lived.** It holds the coordinates of the app's lines. Its name is random, its protection complete, and its folder is removed when the call ends in any way and before each picture, for what a killed process left.
+- **The picture is composed by the package:** cut to the exact pixels asked, and the credits written along the bottom at 9 points. MapLibre's own attribution would write the style's text, not the credits an installed pack provides.
+
+**Consequences.**
+- A picture does not use the tiles a map of the same place has just cached, because the mark makes them other URLs. The first picture of a place online asks for its dozen or so tiles; a later one uses those until the provider's expiry.
+- Offline outside the installed regions a picture has a hole in its basemap where a map would show a coarser tile, of a base pack or of an installed region nearby. MapLibre looks for a coarser vector tile only when the finer one failed, and a failure ends a picture. Hillshade still falls back to its coarser tiles.
+- A custom style with a source of its own that fails still makes the picture fail: the gateway does not see that source.
+- A `MapLine` has one colour, so a track coloured by speed is several lines end to end, on a map and on a picture alike.
+- The simulator does not store a file's protection class, so the style file's is not checked by a test.
+- iOS gives an app in the background no graphics time, so pictures are for the foreground.
+
+**Rejected.**
+- **An offscreen `MLNMapView` as the way to a picture:** it needs a window and a run of frames until the map is idle, and nothing says when the last tile that will come has come.
+- **Letting a picture fail when a tile is missing:** an app would have nothing to show where it has the line and most of the map.
+- **MapLibre's cache for a map's and a picture's tiles together:** the empty tiles given to a picture would land in the map's cache, and a map would draw them.
+- **A query instead of the fragment:** it would reach the provider if the gateway ever let one through.
+
 ## 0040 — Administrative areas as a data layer
 
 **Date:** 2026-12-24 · **Status:** accepted; all eighteen regions built locally, none published yet

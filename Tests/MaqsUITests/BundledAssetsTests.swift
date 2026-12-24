@@ -94,6 +94,8 @@ import Testing
         (.tileCacheNotCleared,
          "The map's tile cache could not be cleared, so the map tiles seen earlier may still be on this device.",
          "Try again."),
+        (.snapshotFailed, "The picture of the map could not be drawn.", "Try again while the app is open."),
+        (.invalidSnapshotRequest, "The picture of the map cannot be drawn as asked.", "Check its size, scale and place."),
     ])
     func everyMapErrorSaysWhatWentWrongThenWhatToDo(error: MapError, wentWrong: String, whatToDo: String) {
         #expect(error.errorDescription == "\(wentWrong) \(whatToDo)")

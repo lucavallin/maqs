@@ -1,0 +1,92 @@
+#if canImport(UIKit)
+import CoreLocation
+import MaqsCore
+import SwiftUI
+import UIKit
+
+/// What a still picture of the map shows, for ``MapSnapshotter/snapshot(_:)``: where it looks, its size, and the lines
+/// and markers on it.
+///
+/// The picture looks straight down with north at the top. The lines and markers look as they do on a ``MaqsMap`` where
+/// none of them is active or selected, so a line without a colour of its own is grey: give the one that matters a
+/// ``MapLine/color``. A ``MapTrack`` goes in as a line of its ``MapTrack/segments``. The trails and places of the
+/// installed regions are not drawn.
+public struct MapSnapshotRequest: Sendable {
+    /// Where the picture looks.
+    public enum Frame: Sendable {
+        /// Centred on a coordinate at a zoom, which is kept within 0…22.
+        case center(CLLocationCoordinate2D, zoom: Double)
+        /// Around a box, as close as it fits inside the insets, for example room for the width of a line along its edge.
+        /// The leading inset is the one on the left. A box of a single point gets zoom 15.
+        case bounds(BoundingBox, insets: EdgeInsets)
+    }
+
+    /// Where the picture looks. Near the poles and at the lowest zooms the picture moves or zooms in until the world
+    /// fills its height, as the map does.
+    public var frame: Frame
+    /// The size of the picture in points.
+    public var size: CGSize
+    /// The pixels per point, 1 to 3: the display's scale for a picture shown at its size.
+    public var scale: Double
+    /// Whether the picture is drawn in the dark style.
+    public var dark: Bool
+    /// The lines on the picture, drawn as ``MaqsMap/lines`` are.
+    public var lines: [MapLine]
+    /// The markers on the picture, drawn as ``MaqsMap/markers`` are, above the lines.
+    public var markers: [MapMarker]
+    /// Whether the credits are written along the bottom of the picture. The data's licences ask for them wherever the
+    /// picture is shown: an app that turns this off, for a thumbnail too small to read them on, shows
+    /// ``MapSnapshot/credits`` beside the picture.
+    public var drawsCredits: Bool
+    /// The longest the whole call may take, the wait behind other pictures included.
+    public var timeout: Duration
+
+    /// Creates a request.
+    ///
+    /// - Parameters:
+    ///   - frame: Where the picture looks.
+    ///   - size: The size of the picture in points.
+    ///   - scale: The pixels per point, 1 to 3.
+    ///   - dark: Whether the picture is drawn in the dark style.
+    ///   - lines: The lines on the picture.
+    ///   - markers: The markers on the picture.
+    ///   - drawsCredits: Whether the credits are written on the picture.
+    ///   - timeout: The longest the whole call may take, the wait behind other pictures included.
+    public init(
+        frame: Frame, size: CGSize, scale: Double = 2, dark: Bool = false, lines: [MapLine] = [],
+        markers: [MapMarker] = [], drawsCredits: Bool = true, timeout: Duration = .seconds(15)
+    ) {
+        self.frame = frame
+        self.size = size
+        self.scale = scale
+        self.dark = dark
+        self.lines = lines
+        self.markers = markers
+        self.drawsCredits = drawsCredits
+        self.timeout = timeout
+    }
+}
+
+/// A still picture of the map, as ``MapSnapshotter/snapshot(_:)`` drew it.
+public struct MapSnapshot: Sendable {
+    /// The picture. It has no accessibility label: the app says what it shows.
+    public let image: UIImage
+    /// Whether every map tile the picture needed is on it.
+    ///
+    /// False when a tile failed or did not come in time, when the device was offline outside the installed regions,
+    /// while online tiles are off or paused, and when a base pack answered for a tile it does not hold, where the map
+    /// has a hole too. True where an installed region, or the provider, says that there is nothing on a tile, and where
+    /// the picture used the copy an earlier one kept. The lines and markers are on the picture either way, so an app can
+    /// show an incomplete one and ask again later. Letters that the bundled fonts lack are left out and do not count.
+    public let isComplete: Bool
+    /// The credits of the sources the picture draws, whether or not they are written on it.
+    public let credits: [MapCredit]
+    let camera: SnapshotCamera
+
+    /// Where `coordinate` is on the picture, in points from its top left corner; outside the picture's bounds for a place
+    /// it does not show. For drawing on top of ``image``.
+    public func point(for coordinate: CLLocationCoordinate2D) -> CGPoint {
+        camera.point(for: coordinate)
+    }
+}
+#endif

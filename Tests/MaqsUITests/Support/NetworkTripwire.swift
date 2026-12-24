@@ -9,6 +9,8 @@ import Synchronization
 /// not a tile of the current templates) lands here instead of on the network, is recorded and fails as not connected.
 /// A test that expects no network then checks that ``requests`` is empty, glyphs, sprites and overlays included.
 final class NetworkTripwire: URLProtocol {
+    /// A host whose requests are never answered, for a source that hangs.
+    static let silentHost = "silent.invalid"
     private static let seen = Mutex<[URL]>([])
     private static let installed = Mutex(false)
 
@@ -37,6 +39,7 @@ final class NetworkTripwire: URLProtocol {
 
     override func startLoading() {
         if let url = request.url { Self.seen.withLock { $0.append(url) } }
+        if request.url?.host() == Self.silentHost { return }
         client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
 

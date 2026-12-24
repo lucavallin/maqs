@@ -1,0 +1,56 @@
+import Foundation
+import Synchronization
+
+/// Stands in for the online provider when a test cannot name every tile URL a picture will ask for. One test at a time
+/// uses it (``SharedGatewaySuite``).
+final class AnyTileServer: URLProtocol {
+    /// The answer for a tile's URL; nil never answers, until the request is cancelled.
+    typealias Handler = @Sendable (_ request: URLRequest, _ z: Int, _ x: Int, _ y: Int)
+        -> (status: Int, headers: [String: String], body: Data)?
+
+    private struct State {
+        var handler: Handler?
+        var asked = 0
+        var cancelled = 0
+    }
+
+    private static let state = Mutex(State())
+    private let isAnswered = Mutex(false)
+
+    /// A session configuration whose every request gets `handler`'s answer; the counts start again.
+    static func configuration(_ handler: @escaping Handler) -> URLSessionConfiguration {
+        state.withLock { $0 = State(handler: handler) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AnyTileServer.self]
+        return configuration
+    }
+
+    static var asked: Int { state.withLock { $0.asked } }
+    /// The requests cancelled before they were answered.
+    static var cancelled: Int { state.withLock { $0.cancelled } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let handler = Self.state.withLock { state in
+            state.asked += 1
+            return state.handler
+        }
+        let numbers = request.url?.pathComponents.suffix(3).compactMap { Int($0) } ?? []
+        guard let url = request.url, numbers.count == 3,
+              let answer = handler?(request, numbers[0], numbers[1], numbers[2]),
+              let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
+                                             headerFields: answer.headers)
+        else { return }
+        isAnswered.withLock { $0 = true }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: answer.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {
+        if !isAnswered.withLock({ $0 }) { Self.state.withLock { $0.cancelled += 1 } }
+    }
+}

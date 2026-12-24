@@ -86,7 +86,7 @@ The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. 
 | `MaqsCore` | the region catalog from the latest manifest, verified downloads and installs, the online tile sources | built and tested, unreleased |
 | `MaqsTerrain` | elevation at a point, along a route, on a grid or along a profile, and line of sight, from installed packs or online tiles | built and tested, unreleased |
 | `MaqsData` | trail search, places along a bearing, road segments and the corners ahead, administrative areas and their outlines, from the installed files | built and tested, unreleased |
-| `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks and markers, the trails and places overlays and the credits; iOS only | built and tested, unreleased |
+| `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks and markers, the trails and places overlays and the credits, and still pictures of it; iOS only | built and tested, unreleased |
 
 No package version is tagged yet.
 
@@ -252,6 +252,16 @@ thumbnail.show(here, zoom: 12)
 map.zoom(by: 1)                                               // one level in; keeps following the location
 map.pan(by: CGSize(width: 100, height: 0))                    // shows 100 points more to the right; stops following
 
+// A still picture for a list row or to share: the map's style, tiles and credits, with no view.
+let snapshotter = try MapSnapshotter(maqs: maqs)              // keep one; pictures are drawn one at a time
+let valley = BoundingBox(minLon: 12.21, minLat: 46.08, maxLon: 12.29, maxLat: 46.13)
+let around = EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
+Task {
+    let picture = try await snapshotter.snapshot(MapSnapshotRequest(
+        frame: .bounds(valley, insets: around), size: CGSize(width: 320, height: 200), scale: 3, lines: map.lines))
+    print(picture.image.size, picture.isComplete)             // false: some tiles could not be had; ask again later
+}
+
 // When the user erases the app's data: MapLibre's tile cache, which every map of the process shares.
 Task { try await map.clearTileCache() }                       // throws MapError.tileCacheNotCleared if MapLibre fails
 
@@ -276,6 +286,8 @@ A `MapTrack` is for a line that grows, such as a recording: give it to `map.trac
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 `isInteractive = false` makes a map nobody can move, for a list row for example: touches go to what lies behind it, `onTap` and `onLongPress` stay silent, VoiceOver reads its markers as text, and the app's calls still move it. The licences ask for the credits on that map too. `MapAttributionView` still takes taps there, as a view of its own; where touches can't reach it either, under `allowsHitTesting(false)` for example, show every one of `credits` or put them one tap away.
+
+`MapSnapshotter` draws still pictures: a `MapSnapshotRequest` says where to look (a centre and a zoom, or a box with room around it), the size in points and pixels per point, light or dark, and which lines and markers to draw. They look as on a map where none is active or selected, so give the line that matters a `color`; a track goes in as a `MapLine` of its `segments`, and a line in several colours as several lines end to end. The trails and places of the installed regions are not drawn. The credits are written along the bottom; turn them off with `drawsCredits` only where `credits` shows beside the picture. `point(for:)` says where a coordinate is, for drawing on top. A picture inside an installed region needs no network. Where a tile could not be had the picture is still drawn, with a hole and `isComplete` false. A call never takes longer than its `timeout` (15 s), the wait behind other pictures included. Ask while the app is in the foreground.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
@@ -302,7 +314,8 @@ Before a package release, walk through it by hand on a simulator and on a device
 6. Places along a bearing. Sight line starts at the map's centre. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
 7. Elevation profile. The same sheet charts the ground along the line.
 8. Growing track. The round record button at the top right starts a synthetic recording that gets a point every tenth of a second, with a gap every 150 points; switch between light and dark while it runs. Launched with `-trackPoints 30000`, the demo starts with that many points already there. In Instruments, the `track append` interval (os_signpost, subsystem `com.lucavallin.maqs`) shows what each point costs.
-9. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
+9. Share picture. The button under the round record button draws the middle of the map as a still picture, with the lines, the growing track and the credits on it, and opens it with a share button; do it in light and in dark, and once in airplane mode outside the installed region, where the sheet says that parts are empty.
+10. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
 
 ## Architecture
 
@@ -614,6 +627,10 @@ MaqsUI/
 │   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
 │   ├── MaqsMapView+ZoomPan.swift  # moves the camera for them, quick calls adding up
 │   ├── CameraTarget.swift         # where a zoom or a pan ends: the maths of a pan in points
+│   ├── MapSnapshotter.swift       # still pictures: MapLibre's snapshotter with a map's style, one at a time
+│   ├── SnapshotCamera.swift       # where a still picture looks: fitting a box, a coordinate's place on it
+│   ├── SnapshotQueue.swift        # the turns of the pictures of the process; a value waited for once
+│   ├── SnapshotStyleFile.swift    # the protected temporary file a picture's style goes through
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
@@ -629,12 +646,15 @@ MaqsUI/
 │   ├── TileGateway.swift          # answers MapLibre's tile requests: an installed archive, the network, or,
 │   │                              #   when that cannot answer, a region's border or a base pack
 │   ├── GatewayState.swift         # the decisions: templates, whether online is allowed, the pause
+│   ├── SnapshotTiles.swift        # what a still picture is told for a tile or a glyph file that cannot be had, and
+│   │                              #   how many tiles it is missing
 │   ├── TileRouter.swift           # which installed file serves a tile, and which to try without a network
 │   ├── TileTemplates.swift        # which requests are tiles, of which layer, by exact template match; each
 │   │                              #   tile's URL
 │   └── RateLimitPause.swift       # the pause after a 429
 ├── Style/
 │   ├── StyleAssembler.swift       # the one style JSON the map loads: base style, sources, overlays, content
+│   ├── StyleAssembler+Snapshot.swift # that style for a still picture: the content in it, its URLs marked
 │   ├── MapPalette.swift           # the package's own colours, light and dark, for the style and the markers
 │   ├── StyleInputs.swift          # what the assembler takes besides the base style: tile templates, overlay
 │   │                              #   files, the content style
@@ -650,11 +670,13 @@ MaqsUI/
 │   └── GeoJSONInput.swift         # input hygiene for lines and markers; the one coordinate check
 ├── Attribution/
 │   ├── Credits.swift              # the credits for the layers being drawn
+│   ├── CreditsLabel.swift         # the credits written on a still picture
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
 ├── Public/                        # MapConfiguration, MapStyle, MapLine, MapTrack, MapMarker,
 │                                  #   MarkerContent, MapOverlays, OverlayFeature, MapTap, MapHit, MapCamera, FollowMode,
-│                                  #   UserLocationMode, Connectivity, MapCredit, MapError, PointOfInterest
+│                                  #   UserLocationMode, Connectivity, MapCredit, MapError, PointOfInterest,
+│                                  #   MapSnapshotRequest and MapSnapshot
 ├── Logging.swift
 └── MapAssets/                     # generated by scripts/update-map-assets.sh from pinned VersaTiles releases
     ├── glyphs/noto_sans_{regular,bold}/ # the label glyph ranges the styles use
@@ -699,11 +721,13 @@ Tests/
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines,
     │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
-    │                               #   templates, the pause, region offers, style loads, tap runs, pans; on the
+    │                               #   templates, the pause, region offers, style loads, tap runs, pans, the camera,
+    │                               #   tiles and queue of still pictures; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
-    │                               #   behind a network tripwire, and MapLibre's tile cache cleared;
+    │                               #   and still pictures behind a network tripwire, and MapLibre's tile cache cleared;
     │                               #   TrackAppendMeasurement prints timings
-    └── Support/                    # MapHost, TestRegion, NetworkTripwire, AccessibilityTree, Waiting
+    └── Support/                    # MapHost, TestRegion, NetworkTripwire, AnyTileServer, Pixels,
+                                    #   AccessibilityTree, Waiting
 ```
 
 ### `Examples/MaqsDemo/` — the demo app
@@ -728,6 +752,7 @@ Examples/MaqsDemo/
 │   ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
 │   ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
 │   ├── GrowingTrack.swift         # a synthetic recording, a point every 0.1 s, with gaps; -trackPoints <n> starts it
+│   ├── SharePicture.swift · SharePictureSheet.swift # a still picture of the map, with a share button
 │   ├── ProfileChart.swift         # the ground along the line
 │   ├── LocationPermission.swift   # the app asks for location; the map never does
 │   ├── LocationButton.swift       # the location button: show, follow the position, the heading, stop
@@ -736,6 +761,7 @@ Examples/MaqsDemo/
 │   ├── PackSummary+DisplayName.swift · PlaceKind+DisplayName.swift
 │   └── Logging.swift
 └── MaqsDemoTests/
+    ├── SharePictureTests.swift    # what a picture to share is asked for with
     ├── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
     └── RequestedPacksTests.swift  # the stored pack strings: the format, malformed entries, duplicates; which install drops a pack
 ```
@@ -1073,7 +1099,7 @@ can read and ignores what it does not know (the compatibility rule in
 
 Before a version is tagged:
 
-1. Walk through the demo app by hand, steps 1–8 of [Demo app](#demo-app), on a
+1. Walk through the demo app by hand, steps 1–9 of [Demo app](#demo-app), on a
    simulator and on a device.
 2. Profile a Release build of the demo on a physical iPhone: Time Profiler with
    its Hangs instrument and the SwiftUI instrument over the walk's map steps;
@@ -1095,7 +1121,7 @@ The package makes these requests, and nothing else:
 | `manifest.json` via `releases/latest/download/` | `MaqsCore` | no position |
 | `config/sources.json` from `main` | `MaqsCore` | no position |
 | region-pack files from a release | `MaqsCore`, when the app installs a pack | no position |
-| map tiles from the `sources.json` provider | `MaqsUI`, outside installed regions | the area on screen |
+| map tiles from the `sources.json` provider | `MaqsUI`, outside installed regions | the area on screen, or in a still picture |
 | terrain tiles from the `sources.json` provider | `MaqsTerrain`, outside installed regions | for a line-of-sight look, the observer's position to about 500 m |
 
 Every request names the app (`userAgent`) and the package version. Inside an
@@ -1168,6 +1194,8 @@ Recorded where they are decided; collected here.
   roads only at way ends, so the lookahead stops at many ordinary junctions.
 - **The overlay fixtures carry absolute local paths** in their PMTiles
   metadata (tippecanoe's), found while designing `MaqsData` (ADR 0016).
+- **A still picture offline outside the installed regions has holes** where a
+  map would show a coarser tile of a base pack or a region nearby (ADR 0039).
 - **The online tiles come from a free demo server** with a per-IP rate limit
   and no guarantee; a 429 pauses online requests, and an installed region is
   the remedy.

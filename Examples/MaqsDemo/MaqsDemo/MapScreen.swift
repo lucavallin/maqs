@@ -40,6 +40,7 @@ struct MapScreen: View {
             case .sightLine: SightLineSheet(model: model, height: $sheetHeight)
             case .trail(let trail): TrailRecordSheet(model: model, trail: trail)
             case .place(let place): PlaceRecordSheet(place: place)
+            case .picture(let picture): SharePictureSheet(picture: picture)
             }
         }
     }
@@ -76,10 +77,11 @@ private struct BottomBar: View {
     }
 }
 
-/// The app's own camera buttons, since the map draws no compass and no location button, and the one that starts and stops
-/// a growing track.
+/// The app's own camera buttons, since the map draws no compass and no location button, the one that starts and stops a
+/// growing track, and the one that makes a picture of the map to share.
 private struct MapButtons: View {
     let model: DemoModel
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 8) {
@@ -105,6 +107,17 @@ private struct MapButtons: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel(model.growingTrack.isRunning ? "Stop the growing track" : "Growing track")
+            Button {
+                // Not stored: the model lives as long as the app, and the picture has its own time limit.
+                Task { await model.sharePicture(dark: colorScheme == .dark) }
+            } label: {
+                Image(systemName: "photo")
+                    .opacity(model.isDrawingPicture ? 0 : 1)
+                    .overlay { if model.isDrawingPicture { ProgressView() } }
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .disabled(model.isDrawingPicture)
+            .accessibilityLabel("Share picture")
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
     }

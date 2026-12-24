@@ -270,9 +270,7 @@ extension MaqsMapView {
                         for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark)
                     style.setImage(image, forName: name)
                 }
-                return MarkerKey(id: marker.id, coordinate: marker.coordinate, imageName: name, label: marker.label,
-                                 isHidden: marker.isHidden, rank: marker.rank,
-                                 accessibilityLabel: MarkerAccessibility.spokenLabel(for: marker))
+                return MarkerKey(marker, imageName: name)
             }
             // The GeoJSON and MapLibre's parse of it grow with the markers. Equal keys name the images already set, so
             // none was added above and none has gone out of use.

@@ -1,6 +1,7 @@
 import Foundation
 
-/// What can go wrong when the map prepares its style, reads its bundled resources or clears its tile cache.
+/// What can go wrong when the map prepares its style, reads its bundled resources, clears its tile cache or draws a
+/// still picture.
 ///
 /// Messages are in English. An app that localizes switches on the cases and supplies its own text.
 public enum MapError: Error, Equatable, LocalizedError {
@@ -15,6 +16,11 @@ public enum MapError: Error, Equatable, LocalizedError {
     /// MapLibre reported that it could not clear its tile cache (`MaqsMap.clearTileCache()`), so the tiles may still
     /// be on the device.
     case tileCacheNotCleared
+    /// There is no still picture: MapLibre could not draw it, its time ran out, or the task that asked was cancelled.
+    case snapshotFailed
+    /// The still picture asked for cannot be drawn: its size or scale is out of range, its place is off the earth, or its
+    /// insets leave no room (`MapSnapshotter.snapshot(_:)`).
+    case invalidSnapshotRequest
 
     /// A message for the user that says what to do.
     public var errorDescription: String? {
@@ -29,6 +35,10 @@ public enum MapError: Error, Equatable, LocalizedError {
             "The map resource \(name) is missing from the app bundle. Rebuild the app and make sure the Maqs package resources are included."
         case .tileCacheNotCleared:
             "The map's tile cache could not be cleared, so the map tiles seen earlier may still be on this device. Try again."
+        case .snapshotFailed:
+            "The picture of the map could not be drawn. Try again while the app is open."
+        case .invalidSnapshotRequest:
+            "The picture of the map cannot be drawn as asked. Check its size, scale and place."
         }
     }
 }

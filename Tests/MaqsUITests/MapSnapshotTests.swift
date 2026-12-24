@@ -1,0 +1,350 @@
+#if canImport(MapLibre)
+import CoreLocation
+import Foundation
+import MapLibre
+import MaqsCore
+import MaqsPMTiles
+import MaqsTestSupport
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import MaqsUI
+
+extension SharedGatewaySuite {
+    /// Still pictures drawn by MapLibre's snapshotter through the gateway.
+    @MainActor @Suite(.timeLimit(.minutes(2))) struct MapSnapshotTests {
+        /// Farther than the ring of tiles round the installed region at every zoom used here.
+        private static let elsewhere = CLLocationCoordinate2D(latitude: 46.6, longitude: 13.2)
+        private static let size = CGSize(width: 300, height: 200)
+        /// A map drawn has roads, areas and smooth edges in many colours; an empty one has its background.
+        private static let drawnColors = 50
+
+        private let server = StubServer()
+        private let directory: TemporaryDirectory
+
+        init() throws {
+            directory = try TemporaryDirectory()
+            GatewayState.shared.resetForTesting()
+            NetworkTripwire.reset()
+        }
+
+        // MARK: Helpers
+
+        private func seams(_ connectivity: Connectivity, _ session: URLSessionConfiguration? = nil) -> MapSeams {
+            MapSeams(gatewaySession: session ?? server.configuration,
+                     connectivity: { AsyncStream { $0.yield(connectivity) } })
+        }
+
+        /// A snapshotter over `maqs`, with MapLibre's network and its tile cache as in a fresh process.
+        private func snapshotter(_ maqs: Maqs, _ seams: MapSeams) async throws -> MapSnapshotter {
+            let snapshotter = try MapSnapshotter(maqs: maqs, configuration: MapConfiguration(), seams: seams)
+            NetworkTripwire.install()
+            let error: (any Error)? = try await waitForCallback {
+                MLNOfflineStorage.shared.clearAmbientCache(completionHandler: $0)
+            }
+            if let error { throw error }
+            return snapshotter
+        }
+
+        private func offlineInTheRegion() async throws -> MapSnapshotter {
+            try await snapshotter(try await TestRegion.installEveryMapLayer(on: server, in: directory), seams(.offline))
+        }
+
+        /// A snapshotter with nothing installed whose basemap tiles come from `handler`.
+        private func online(_ handler: @escaping AnyTileServer.Handler) async throws -> MapSnapshotter {
+            try await snapshotter(try TestRegion.maqs(on: server, layers: [.basemap], in: directory),
+                                  seams(.online, AnyTileServer.configuration(handler)))
+        }
+
+        private func request(at center: CLLocationCoordinate2D = TestRegion.center, zoom: Double = 13,
+                             drawsCredits: Bool = false) -> MapSnapshotRequest {
+            MapSnapshotRequest(frame: .center(center, zoom: zoom), size: Self.size, drawsCredits: drawsCredits)
+        }
+
+        private var styleFolderIsGone: Bool {
+            !FileManager.default.fileExists(atPath: SnapshotStyleFile.directory.path)
+        }
+
+        /// Keeps a picture with the test's results, to look at.
+        private func keep(_ snapshot: MapSnapshot, _ name: String) throws {
+            Attachment.record(try #require(snapshot.image.pngData()), named: name + ".png")
+        }
+
+        private func line(_ id: String, _ longitudes: ClosedRange<Double>, _ color: Color?) -> MapLine {
+            MapLine(id: id, coordinates: [longitudes.lowerBound, longitudes.upperBound].map {
+                CLLocationCoordinate2D(latitude: 46.105, longitude: $0)
+            }, color: color, width: 8)
+        }
+
+        // MARK: What is drawn
+
+        @Test func anInstalledRegionDrawsWithoutTheNetwork() async throws {
+            let snapshotter = try await offlineInTheRegion()
+            let requests = server.requests.count
+            let snapshot = try await snapshotter.snapshot(request())
+            try keep(snapshot, "light")
+            #expect(snapshot.isComplete)
+            #expect(try Pixels(snapshot.image).colors.count > Self.drawnColors)
+            #expect(GatewayState.shared.counters.local > 0)
+            #expect(GatewayState.shared.counters.failed == 0)
+            #expect(server.requests.count == requests)
+            #expect(NetworkTripwire.requests.isEmpty)
+        }
+
+        @Test(arguments: [(300.0, 200.0, 3.0), (40, 40, 2), (100.5, 65, 2)])
+        func theImageHasTheSizeAndScaleAsked(_ width: Double, _ height: Double, _ scale: Double) async throws {
+            var request = request()
+            request.size = CGSize(width: width, height: height)
+            request.scale = scale
+            let image = try await offlineInTheRegion().snapshot(request).image
+            #expect(image.size == request.size)
+            #expect(Double(image.scale) == scale)
+            let pixels = try Pixels(image)
+            #expect(pixels.width == Int(width * scale) && pixels.height == Int(height * scale))
+        }
+
+        /// One line, and several of different colours end to end, as a track coloured by speed is drawn: each colour is
+        /// where its part of the track is.
+        @Test(arguments: [CGSize(width: 300, height: 200), CGSize(width: 60, height: 50)])
+        func aLinesEndsFallOnItsPoints(_ size: CGSize) async throws {
+            let parts: [(ClosedRange<Double>, Color, Pixels.Color)] = [
+                (12.235...12.245, Color(.sRGB, red: 1, green: 0, blue: 0), Pixels.Color(red: 255, green: 0, blue: 0)),
+                (12.245...12.255, Color(.sRGB, red: 0, green: 0, blue: 1), Pixels.Color(red: 0, green: 0, blue: 255)),
+                (12.255...12.265, Color(.sRGB, red: 1, green: 0, blue: 1), Pixels.Color(red: 255, green: 0, blue: 255)),
+            ]
+            let box = BoundingBox(minLon: 12.235, minLat: 46.105, maxLon: 12.265, maxLat: 46.105)
+            let snapshot = try await offlineInTheRegion().snapshot(MapSnapshotRequest(
+                frame: .bounds(box, insets: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 5)), size: size,
+                lines: parts.enumerated().map { line("part \($0.offset)", $0.element.0, $0.element.1) }, drawsCredits: false))
+            try keep(snapshot, "colours-\(Int(size.width))")
+            let pixels = try Pixels(snapshot.image)
+            for (longitudes, _, expected) in parts {
+                let middle = (longitudes.lowerBound + longitudes.upperBound) / 2
+                let point = snapshot.point(for: CLLocationCoordinate2D(latitude: 46.105, longitude: middle))
+                #expect(try pixels.color(at: point) == expected)
+            }
+            // The ends are on the insets, and past them there is no line: round caps and the casing add 6 points.
+            let start = snapshot.point(for: CLLocationCoordinate2D(latitude: 46.105, longitude: 12.235))
+            let end = snapshot.point(for: CLLocationCoordinate2D(latitude: 46.105, longitude: 12.265))
+            #expect(abs(start.x - 10) < 0.01 && abs(end.x - (size.width - 5)) < 0.01)
+            #expect(try pixels.color(at: CGPoint(x: start.x + 1, y: start.y)) == parts[0].2)
+            #expect(try pixels.color(at: CGPoint(x: start.x - 8, y: start.y)) != parts[0].2)
+        }
+
+        @Test func aLineWithoutAColourIsGreyAsOnAMap() async throws {
+            var request = request()
+            request.lines = [line("plain", 12.24...12.26, nil)]
+            let snapshot = try await offlineInTheRegion().snapshot(request)
+            let color = try Pixels(snapshot.image).color(at: snapshot.point(for: TestRegion.center))
+            #expect(color == Pixels.Color(red: 0x8A, green: 0x8F, blue: 0x96))
+        }
+
+        @Test func lightAndDarkDiffer() async throws {
+            let snapshotter = try await offlineInTheRegion()
+            var request = request()
+            let light = try Pixels(try await snapshotter.snapshot(request).image)
+            request.dark = true
+            let dark = try await snapshotter.snapshot(request)
+            try keep(dark, "dark")
+            #expect(light.brightness > 170)
+            #expect(try Pixels(dark.image).brightness < 85)
+        }
+
+        /// The marker's image reaches the style, and a label in letters the bundled glyphs lack is left out, as on a map,
+        /// rather than costing the picture.
+        @Test(arguments: ["Belluno", "\u{41C}\u{43E}\u{441}\u{43A}\u{432}\u{430}"])
+        func aMarkerIsDrawn(_ label: String) async throws {
+            var request = request()
+            request.markers = [MapMarker(id: "here", coordinate: TestRegion.center, content: .count(7), label: label)]
+            let snapshotter = try await offlineInTheRegion()
+            let snapshot = try await snapshotter.snapshot(request)
+            try keep(snapshot, "marker")
+            #expect(snapshot.isComplete)
+            let accent = try #require(MapConfiguration().accent.resolved(dark: false).sRGBValue)
+            let center = snapshot.point(for: TestRegion.center)
+            // Beside the figure, inside the disc.
+            let color = try Pixels(snapshot.image).color(at: CGPoint(x: center.x - 9, y: center.y))
+            #expect(UInt32(color.red) << 16 | UInt32(color.green) << 8 | UInt32(color.blue) == accent)
+        }
+
+        @Test func theCreditsAreInTheImageUnlessTurnedOff() async throws {
+            let snapshotter = try await offlineInTheRegion()
+            let with = try await snapshotter.snapshot(request(drawsCredits: true))
+            let without = try await snapshotter.snapshot(request())
+            try keep(with, "credits")
+            #expect(!with.credits.isEmpty)
+            #expect(with.credits == without.credits)
+            let (drawn, plain) = (try Pixels(with.image), try Pixels(without.image))
+            let corner = CGPoint(x: 1, y: Self.size.height - 1)
+            #expect(try drawn.color(at: corner) != plain.color(at: corner))
+            // Only along the bottom: the top half is the same map, but for the GPU's rounding.
+            #expect(try drawn.largestDifference(from: plain, aboveRow: 200) <= 2)
+        }
+
+        // MARK: Missing tiles
+
+        @Test func missingTilesGiveAnIncompleteImage() async throws {
+            let snapshotter = try await offlineInTheRegion()
+            var request = request(at: Self.elsewhere)
+            request.lines = [MapLine(id: "red", coordinates: [
+                CLLocationCoordinate2D(latitude: 46.6, longitude: 13.19), CLLocationCoordinate2D(latitude: 46.6, longitude: 13.21),
+            ], color: Color(.sRGB, red: 1, green: 0, blue: 0), width: 8)]
+            let snapshot = try await snapshotter.snapshot(request)
+            try keep(snapshot, "incomplete")
+            #expect(!snapshot.isComplete)
+            #expect(try Pixels(snapshot.image).color(at: snapshot.point(for: Self.elsewhere))
+                == Pixels.Color(red: 255, green: 0, blue: 0))
+            #expect(NetworkTripwire.requests.isEmpty)
+            // The empty tiles MapLibre has cached by now do not pass for the map.
+            #expect(try await !snapshotter.snapshot(request).isComplete)
+            // One that misses nothing after one that did.
+            #expect(try await snapshotter.snapshot(self.request()).isComplete)
+        }
+
+        /// The provider never answers: the picture stops waiting before its time is up, and the requests go.
+        @Test func tilesThatDoNotComeInTimeAreLeftOut() async throws {
+            let snapshotter = try await online { _, _, _, _ in nil }
+            try await waitUntil { snapshotter.map.styles != nil }
+            var request = request()
+            request.timeout = .seconds(5)
+            let start = ContinuousClock.now
+            let snapshot = try await snapshotter.snapshot(request)
+            #expect(ContinuousClock.now - start < .seconds(5))
+            #expect(!snapshot.isComplete)
+            #expect(AnyTileServer.asked > 0)
+        }
+
+        /// A tile that came with an earlier picture is on the next one with no network; the rest still are not.
+        @Test func anEarlierPicturesTilesAreDrawnOffline() async throws {
+            let archive = try PMTilesArchive(url: Fixtures.url("test/test-basemap.v1.pmtiles"))
+            let snapshotter = try await online { request, z, x, y in
+                guard let tile = try? archive.tile(z: z, x: x, y: y) else { return (204, [:], Data()) }
+                return (200, ["ETag": "\"\(z)-\(x)-\(y)\""], tile)
+            }
+            let first = try await snapshotter.snapshot(request())
+            #expect(first.isComplete)
+            #expect(try Pixels(first.image).colors.count > Self.drawnColors)
+            let asked = AnyTileServer.asked
+            GatewayState.shared.setOffline(true)
+            let again = try await snapshotter.snapshot(request())
+            #expect(try Pixels(again.image).colors.count > Self.drawnColors)
+            #expect(AnyTileServer.asked == asked)
+            #expect(try await !snapshotter.snapshot(request(at: Self.elsewhere)).isComplete)
+        }
+
+        // MARK: The call
+
+        @Test func aRequestThatCannotBeDrawnIsRefusedAtOnce() async throws {
+            let snapshotter = try await offlineInTheRegion()
+            var request = request()
+            request.size = .zero
+            // Nothing is waited for: the queue is held.
+            #expect(await SnapshotQueue.shared.enter())
+            defer { SnapshotQueue.shared.leave() }
+            await #expect(throws: MapError.invalidSnapshotRequest) { try await snapshotter.snapshot(request) }
+        }
+
+        @Test func aStyleThatIsNotValidIsItsOwnError() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let snapshotter = try MapSnapshotter(
+                maqs: maqs, configuration: MapConfiguration(style: .custom(light: Data("{".utf8), dark: nil)), seams: seams(.offline))
+            await #expect(throws: MapError.invalidStyle("the style is not valid JSON")) {
+                try await snapshotter.snapshot(request())
+            }
+        }
+
+        /// A source of the style's own is out of the gateway's hands. One that fails costs the picture; one that never
+        /// answers costs the time given and no more. Either way the file goes, and the next picture has its turn.
+        @Test(arguments: ["failing.invalid", NetworkTripwire.silentHost])
+        func aSourceOfTheStylesOwnCanFailThePicture(_ host: String) async throws {
+            let style = """
+                {"version": 8, "sources": {"basemap": {"type": "vector"},
+                 "own": {"type": "vector", "tiles": ["https://\(host)/{z}/{x}/{y}"]}},
+                 "layers": [{"id": "own", "type": "line", "source": "own", "source-layer": "a"}]}
+                """
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let snapshotter = try MapSnapshotter(
+                maqs: maqs, configuration: MapConfiguration(style: .custom(light: Data(style.utf8), dark: nil)),
+                seams: seams(.offline))
+            NetworkTripwire.install()
+            try await waitUntil { snapshotter.map.styles != nil }
+            var request = request()
+            request.timeout = .seconds(1)
+            let start = ContinuousClock.now
+            await #expect(throws: MapError.snapshotFailed) { try await snapshotter.snapshot(request) }
+            #expect((ContinuousClock.now - start >= .seconds(1)) == (host == NetworkTripwire.silentHost))
+            #expect(!NetworkTripwire.requests.isEmpty)
+            #expect(styleFolderIsGone)
+            #expect(await SnapshotQueue.shared.enter())
+            SnapshotQueue.shared.leave()
+        }
+
+        @Test func cancellingStopsTheWork() async throws {
+            let (asked, signal) = AsyncStream<Void>.makeStream()
+            let snapshotter = try await online { _, _, _, _ in
+                signal.yield()
+                return nil
+            }
+            let work = Task { try await snapshotter.snapshot(request()) }
+            for await _ in asked { break }
+            #expect(!styleFolderIsGone)
+            work.cancel()
+            await #expect(throws: MapError.snapshotFailed) { try await work.value }
+            #expect(styleFolderIsGone)
+            #expect(AnyTileServer.cancelled > 0)
+            // The turn went on to the next one.
+            #expect(await SnapshotQueue.shared.enter())
+            SnapshotQueue.shared.leave()
+        }
+
+        @Test func theStyleFileGoesWithThePicture() async throws {
+            _ = try await offlineInTheRegion().snapshot(request())
+            #expect(styleFolderIsGone)
+        }
+
+        @Test func aPictureOutOfTimeFailsAndLeavesNothing() async throws {
+            let (asked, signal) = AsyncStream<Void>.makeStream()
+            let snapshotter = try await online { _, _, _, _ in
+                signal.yield()
+                return nil
+            }
+            var request = request()
+            request.timeout = .zero
+            await #expect(throws: MapError.snapshotFailed) { try await snapshotter.snapshot(request) }
+            #expect(styleFolderIsGone)
+            signal.finish()
+            for await _ in asked { Issue.record("a picture with no time asked the network") }
+        }
+
+        /// The wait for a turn is part of the timeout, so a call never lasts longer than it says.
+        @Test func theTimeoutIncludesTheWaitForATurn() async throws {
+            let snapshotter = try await offlineInTheRegion()
+            #expect(await SnapshotQueue.shared.enter())
+            var request = request()
+            request.timeout = .milliseconds(50)
+            await #expect(throws: MapError.snapshotFailed) { try await snapshotter.snapshot(request) }
+            #expect(SnapshotQueue.shared.waitingCount == 0)
+            SnapshotQueue.shared.leave()
+            #expect(try await snapshotter.snapshot(self.request()).isComplete)
+        }
+
+        /// Ten asked for at once all wait in the one queue, from two snapshotters too, and all are drawn.
+        @Test func tenAtOnceRunOneByOne() async throws {
+            let maqs = try await TestRegion.installEveryMapLayer(on: server, in: directory)
+            let snapshotters = [try await snapshotter(maqs, seams(.offline)), try await snapshotter(maqs, seams(.offline))]
+            #expect(await SnapshotQueue.shared.enter())
+            let work = (0..<10).map { number in
+                Task {
+                    var request = request(zoom: 12 + Double(number) / 10)
+                    request.timeout = .seconds(60)
+                    return try await snapshotters[number % 2].snapshot(request)
+                }
+            }
+            while SnapshotQueue.shared.waitingCount < 10 { await Task.yield() }
+            SnapshotQueue.shared.leave()
+            for task in work { #expect(try await task.value.isComplete) }
+        }
+    }
+}
+#endif

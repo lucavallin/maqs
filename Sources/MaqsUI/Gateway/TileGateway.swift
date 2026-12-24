@@ -20,6 +20,8 @@ internal import Synchronization
 final class TileGateway: URLProtocol, @unchecked Sendable {
     private struct Loading {
         var task: URLSessionDataTask?
+        /// Set when a still picture asks.
+        var tile: SnapshotTile?
         var stopped = false
         /// The run loop of the thread that called `startLoading`, and the modes the answer may run in: the default one
         /// and the one that thread was running in. The client is called there.
@@ -32,7 +34,7 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
     private let loading = Mutex(Loading())
 
     override class func canInit(with request: URLRequest) -> Bool {
-        GatewayState.shared.isTile(request)
+        GatewayState.shared.isTile(request) || SnapshotGlyphs.isGlyphs(request)
     }
 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest {
@@ -40,8 +42,14 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        if let glyphs = SnapshotGlyphs.answer(to: request) {
+            deliver(glyphs)
+            return
+        }
         let gateway = GatewayState.shared
-        switch gateway.start(request) {
+        let tile = SnapshotTiles.shared.tile(for: request)
+        loading.withLock { $0.tile = tile }
+        switch gateway.start(tile?.request ?? request) {
         case .answer(let answer):
             deliver(answer)
         case .online(let online):
@@ -57,6 +65,7 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
             switch gateway.send(online, completion: { answer in self.handOver(answer) }) {
             case .sent(let task):
                 loading.withLock { $0.task = task }
+                tile?.isWaiting(for: task)
             case .answer(let answer):
                 deliver(answer)
             }
@@ -100,11 +109,15 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
     }
 
     private func deliver(_ answer: TileAnswer) {
-        switch answer {
+        let tile = loading.withLock { $0.tile }
+        switch tile?.answer(answer) ?? answer {
         case .response(let response, let body):
             // MapLibre's session has no URL cache; its ambient cache stores what it receives on its own.
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+            client?.urlProtocolDidFinishLoading(self)
+        case .hole(let response):
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         case .failure(let error):
             client?.urlProtocol(self, didFailWithError: error)

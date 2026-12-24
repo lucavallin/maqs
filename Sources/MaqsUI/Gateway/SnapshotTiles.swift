@@ -1,0 +1,147 @@
+import Foundation
+internal import Synchronization
+
+/// The tiles of the still picture being drawn, one picture at a time in the process.
+///
+/// MapLibre gives up a still picture when one of its requests fails, and draws what its cache holds without asking for
+/// a newer copy first. So a picture's style ends its URLs in ``mark``, which tells them from a map's and gives them their
+/// own rows in MapLibre's cache, and the gateway's answers to them are changed here: a tile that cannot be had
+/// becomes an empty one that counts as missing, and every answer says it must be asked for again once it has expired.
+final class SnapshotTiles: Sendable {
+    static let shared = SnapshotTiles()
+    /// What the URLs of a picture end in. A fragment is never sent to a server, and the gateway takes it off before it
+    /// looks at the URL.
+    static let mark = "#maqs-snapshot"
+
+    private struct State {
+        /// The number of the latest picture.
+        var picture = 0
+        var missing = 0
+        /// Whether the picture waits for the network no more.
+        var isLate = false
+        /// The picture's requests that went to the network.
+        var tasks: [URLSessionDataTask] = []
+    }
+
+    private let state = Mutex(State())
+
+    /// Starts the count of a new picture; tiles of an earlier one that still come in no longer count.
+    func begin() {
+        state.withLock { $0 = State(picture: $0.picture + 1) }
+    }
+
+    /// Ends the wait for the network: the tiles still on their way, and every later one the network would have to
+    /// answer, are missing.
+    func stopWaiting() {
+        let tasks = state.withLock { state in
+            state.isLate = true
+            defer { state.tasks = [] }
+            return state.tasks
+        }
+        for task in tasks { task.cancel() }
+    }
+
+    /// How many tiles the picture is missing.
+    var missing: Int { state.withLock { $0.missing } }
+
+    /// The tile `request` asks for on a picture; nil when a map asks.
+    func tile(for request: URLRequest) -> SnapshotTile? {
+        guard let unmarked = Self.unmarked(request) else { return nil }
+        return SnapshotTile(request: unmarked, picture: state.withLock { $0.picture })
+    }
+
+    /// `request` without the mark; nil when it has none.
+    static func unmarked(_ request: URLRequest) -> URLRequest? {
+        guard let url = request.url?.absoluteString, url.hasSuffix(mark) else { return nil }
+        var request = request
+        request.url = URL(string: String(url.dropLast(mark.count)))
+        return request
+    }
+
+    fileprivate func miss(_ tile: SnapshotTile) {
+        state.withLock { if $0.picture == tile.picture { $0.missing += 1 } }
+    }
+
+    fileprivate func wait(for task: URLSessionDataTask, of tile: SnapshotTile) {
+        let isLate = state.withLock { state in
+            // An earlier picture has been given up or drawn: nobody waits for its tile.
+            guard state.picture == tile.picture, !state.isLate else { return true }
+            state.tasks.append(task)
+            return false
+        }
+        if isLate { task.cancel() }
+    }
+}
+
+/// One tile a still picture asks for.
+struct SnapshotTile: Sendable {
+    /// MapLibre's request without the mark.
+    let request: URLRequest
+    fileprivate let picture: Int
+
+    /// What MapLibre is told instead of `answer`. A tile, or the word of an installed region or the provider that there
+    /// is none (204, and the provider's 404), goes on as it is. When neither could be had, MapLibre keeps the copy it
+    /// asked about, as a map does, or gets an empty tile that counts as missing.
+    func answer(_ answer: TileAnswer) -> TileAnswer {
+        if case .response(let response, let body) = answer,
+           (200..<300).contains(response.statusCode) || [304, 404].contains(response.statusCode) {
+            return Self.askedAgain(response.statusCode, response, body) ?? answer
+        }
+        let hasCopy = ["If-None-Match", "If-Modified-Since"].contains { request.value(forHTTPHeaderField: $0) != nil }
+        if !hasCopy { SnapshotTiles.shared.miss(self) }
+        guard let url = request.url,
+              let none = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: [:])
+        else { return answer }
+        return Self.askedAgain(hasCopy ? 304 : 204, none, Data()) ?? answer
+    }
+
+    /// The gateway sent the tile to the network with `task`.
+    func isWaiting(for task: URLSessionDataTask) {
+        SnapshotTiles.shared.wait(for: task, of: self)
+    }
+
+    /// `response` with `must-revalidate`: MapLibre then never draws its copy of an expired tile before it has asked,
+    /// and what the gateway answers itself has no expiry. A map corrects what it drew first when the answer comes; a
+    /// picture is finished by then.
+    private static func askedAgain(_ status: Int, _ response: HTTPURLResponse, _ body: Data) -> TileAnswer? {
+        var headers: [String: String] = [:]
+        for case let (name as String, value as String) in response.allHeaderFields where name.lowercased() != "cache-control" {
+            headers[name] = value
+        }
+        let old = response.value(forHTTPHeaderField: "Cache-Control")
+        headers["Cache-Control"] = [old, "must-revalidate"].compactMap(\.self).joined(separator: ", ")
+        guard let url = response.url,
+              let changed = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
+        else { return nil }
+        return .response(changed, body)
+    }
+}
+
+/// The bundled glyphs as a still picture asks for them. MapLibre gives up a picture when a glyph file is missing, where
+/// a map leaves out the letters, and the bundled files hold only some ranges, no Cyrillic for example. So a picture
+/// asks the gateway, which answers a missing file as an empty one.
+enum SnapshotGlyphs {
+    private static let prefix = "https://\(TileTemplates.reservedHost)/glyphs/"
+    /// The glyph URL template of a picture's style.
+    static let template = prefix + "{fontstack}/{range}.pbf" + SnapshotTiles.mark
+
+    /// Whether `request` asks for a picture's glyphs.
+    static func isGlyphs(_ request: URLRequest) -> Bool {
+        guard let url = request.url?.absoluteString else { return false }
+        return url.hasPrefix(prefix) && url.hasSuffix(SnapshotTiles.mark)
+    }
+
+    /// The bundled file `request` names, or 204 when there is none; nil when it does not ask for a picture's glyphs.
+    static func answer(to request: URLRequest) -> TileAnswer? {
+        guard isGlyphs(request), let url = request.url else { return nil }
+        // The font stack comes from the app's style: only a plain file of a plain folder is read.
+        let names = url.pathComponents.suffix(2)
+        let isPlain = url.pathComponents.count == 4 && !names.contains { $0.contains("/") || $0.hasPrefix(".") }
+        let file = BundledAssets.directory.appending(path: "glyphs/" + names.joined(separator: "/"))
+        let glyphs = isPlain ? try? Data(contentsOf: file) : nil
+        guard let response = HTTPURLResponse(url: url, statusCode: glyphs == nil ? 204 : 200, httpVersion: "HTTP/1.1",
+                                             headerFields: ["Cache-Control": "must-revalidate"])
+        else { return .failure(URLError(.badURL)) }
+        return .response(response, glyphs ?? Data())
+    }
+}
