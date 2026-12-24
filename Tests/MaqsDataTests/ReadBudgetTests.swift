@@ -28,8 +28,10 @@ import Testing
         MatchPlace(road: road, direction: .forward, along: along, cost: 0)
     }
 
-    private func fix(x: Double, y: Double) -> PositionFix {
-        PositionFix(coordinate: RoadNetwork.coordinate(x: x, y: y), accuracy: 5, time: Date(timeIntervalSinceReferenceDate: 0))
+    private func fix(x: Double, y: Double, at second: Double = 0) -> PositionFix {
+        PositionFix(
+            coordinate: RoadNetwork.coordinate(x: x, y: y), accuracy: 5,
+            time: Date(timeIntervalSinceReferenceDate: second))
     }
 
     /// Whether `error` says that a file holds more than one call may read.
@@ -221,8 +223,8 @@ import Testing
         #expect(try await roads.segments(near: RoadNetwork.coordinate(x: 5_000, y: 0)).isEmpty)
     }
 
-    /// The matcher on the same reader has its own count, and so has a match in pieces.
-    @Test func aCallInBetweenDoesNotGiveASearchOverAGapANewBudget() async throws {
+    /// The rest of the track doesn't depend on it. A call in between doesn't give the search a new budget either.
+    @Test func aGapThatAsksForTooMuchIsUnsure() async throws {
         // 5 km of tiny roads in a straight line, and no fix on them but at both ends.
         let url = try file(chain(900))
         func ends(_ x: Double, at second: Double) -> [PositionFix] {
@@ -235,9 +237,15 @@ import Testing
         let whole = try await Roads(files: [url]).match(fixes)
         #expect(whole.matchedLength > 5_000)
         let roads = try Roads(files: [url], limit: 1_000_000)
-        await #expect {
-            _ = try await roads.match(fixes, piece: .zero) { _ = try? await roads.segment(1_000) }
-        } throws: { isOverTheLimit($0) }
+        let matched = try await roads.match(fixes, piece: .zero) { _ = try? await roads.segment(1_000) }
+        #expect(abs(matched.matchedLength - 150) < 1)
+        #expect(abs(matched.unsureLength - 5_115) < 10)
+    }
+
+    @Test func aFixAmongTooManyRoadsFailsTheMatch() async throws {
+        let roads = try Roads(files: [file(Self.roads + roundTheOrigin(200))], limit: 100_000)
+        let fixes = (0..<5).map { fix(x: 30 * Double($0), y: 0, at: Double($0)) }
+        await #expect { _ = try await roads.match(fixes) } throws: { isOverTheLimit($0) }
     }
 
     @Test func manyPiecesOfOneWayAreAnError() async throws {

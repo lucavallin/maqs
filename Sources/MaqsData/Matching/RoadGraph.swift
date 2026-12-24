@@ -55,6 +55,9 @@ struct RoadGraph {
     private var branches: [Int64: [Branch]] = [:]
     /// Roads asked for by id that no open file holds.
     private var missing: Set<RoadSegment.ID> = []
+    /// The files that a road near a fix came from, or one that ``use(_:)`` named, by index. They stay when the roads
+    /// are dropped.
+    private(set) var filesUsed: Set<Int> = []
     /// What is kept beside the rows of ``walk``, in the units of a ``ReadBudget``.
     private var ownSize = 0
     /// What is kept, in the units of a ``ReadBudget``.
@@ -107,6 +110,7 @@ struct RoadGraph {
                 guard seen.insert(id).inserted,
                       let near = try road(id, atRow: statement.int64(at: 0), ofFile: index, near: fix.coordinate,
                                           within: held.contains(id) ? heldReach : reach) else { continue }
+                filesUsed.insert(index)
                 found += near.spots.map { (near.road, $0) }
                 guard found.count > MatchModel.maximumPlaces else { continue }
                 found.sort(by: Self.isNearer)
@@ -196,6 +200,11 @@ struct RoadGraph {
             return nil
         }
         return keep(stored, points: try walk.keep(stored))
+    }
+
+    /// Counts the file of road `id`, which is kept, among ``filesUsed``.
+    mutating func use(_ id: RoadSegment.ID) {
+        if let road = roads[id] { filesUsed.insert(road.stored.fileIndex) }
     }
 
     /// Makes sure that road `id`, on which a place near `fix` was found before, is kept: ``road(_:)`` would read the

@@ -17,8 +17,13 @@ extension Areas {
     /// - Returns: The lengths, and the ways not found; both empty without stretches.
     /// - Throws: ``QueryError/unreadable(file:)`` when SQLite cannot read a file and
     ///   ``QueryError/corruptData(file:detail:)`` when it finds one damaged, when an area lies in one that is not
-    ///   larger, or when a file holds far more pieces of a way than a real one.
+    ///   larger or has road without a total for it, or when a file holds far more pieces of a way than a real one.
     public func coveredRoads(by stretches: [RoadStretch]) throws(QueryError) -> CoveredRoads {
+        try coveredRoads(by: stretches, capped: true)
+    }
+
+    /// ``coveredRoads(by:)``, or the sums as they come from the pieces, for tests that they never count road twice.
+    func coveredRoads(by stretches: [RoadStretch], capped: Bool) throws(QueryError) -> CoveredRoads {
         let covered = Self.joined(stretches)
         let ways = covered.keys.sorted()
         files.budget?.restart(adding: ways.count * files.count * Self.unitsPerWay)
@@ -46,14 +51,17 @@ extension Areas {
                 }
             }
         }
-        // The pieces add up to the total in another order there, so rounding can put a sum a hair above it.
         for (id, classes) in lengths {
             guard let file = try firstFile(holding: id) else { continue }
             let totals = try Self.roadLengths(in: id, of: file)
-            let capped = classes.compactMap { highway, length in
-                totals[highway].flatMap { $0 > 0 ? (highway, min(length, $0)) : nil }
+            for (highway, length) in classes {
+                guard let total = totals[highway], total > 0 else {
+                    throw .corruptData(
+                        file: file.fileName, detail: "area \(id) has road of a class without a total in area_roads")
+                }
+                // The pieces add up to the total in another order there, so rounding can put a sum a hair above it.
+                if capped { lengths[id]?[highway] = min(length, total) }
             }
-            lengths[id] = capped.isEmpty ? nil : Dictionary(uniqueKeysWithValues: capped)
         }
         return CoveredRoads(lengths: lengths, unknownWays: unknown)
     }

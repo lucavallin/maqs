@@ -118,6 +118,11 @@ import Testing
                     #expect(whole ? length > total - 1e-6 : length < total)
                 }
             }
+            // The cap would hide road counted twice.
+            for (id, lengths) in try await areas.coveredRoads(by: stretches, capped: false).lengths {
+                let totals = try await areas.roadLengths(in: id)
+                #expect(lengths.allSatisfy { $0.value <= (totals[$0.key] ?? 0) + 1e-6 })
+            }
         }
     }
 
@@ -226,6 +231,17 @@ import Testing
         try LayerFileWriter.boundaries(areas: areas, pieces: [piece], roads: totals, to: url)
         await #expect(throws: QueryError.corruptData(file: "chain.sqlite", detail: "area 11 holds one that is not smaller")) {
             _ = try await Areas(files: [url]).coveredRoads(by: [stretch(7, 0, 40)])
+        }
+    }
+
+    @Test func aClassWithoutATotalIsDamage() async throws {
+        let url = try write()
+        try LayerFileWriter.execute("DELETE FROM area_roads WHERE area_relation_id = 100 AND highway = 'secondary'", in: url)
+        let areas = try Areas(files: [url])
+        #expect(try await areas.coveredRoads(by: [stretch(8, 0, 10)]).lengths[100] == ["tertiary": 10])
+        await #expect(throws: QueryError.corruptData(
+            file: url.lastPathComponent, detail: "area 100 has road of a class without a total in area_roads")) {
+            _ = try await areas.coveredRoads(by: [stretch(7, 0, 40)])
         }
     }
 

@@ -126,6 +126,14 @@ enum MatchModel {
             && leads(from: fix, to: next)
     }
 
+    // MARK: The length of a track off the roads
+
+    /// How far apart two fixes have to be, in metres, before the line between them measures the way and not the errors:
+    /// 2.5 times their accuracies together. Closer, noise makes a track longer; further, bends are cut off.
+    static func apart(_ a: PositionFix, _ b: PositionFix) -> Double {
+        2.5 * (a.accuracy + b.accuracy)
+    }
+
     // MARK: A gap in a recorded track
 
     /// How much longer than the straight line the way along the roads can be and still be the plain connection.

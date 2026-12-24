@@ -145,11 +145,19 @@ struct LayerFile {
         guard !connection.budget.isExceeded else { throw .overBudget(file: fileName) }
     }
 
-    /// `metadata.data_date`, the day the file was built from its sources (`YYYY-MM-DD`).
-    func dataDate() throws(QueryError) -> String? {
+    /// `metadata.data_date`, the day the file was built from its sources (`YYYY-MM-DD`). Opening a file doesn't ask for
+    /// it, because most queries don't.
+    ///
+    /// - Throws: ``QueryError/incompatibleFile(file:missing:)`` for a file without the column, and
+    ///   ``QueryError/corruptData(file:detail:)`` for one without a value in it.
+    func dataDate() throws(QueryError) -> String {
+        try Self.require("metadata", columns: ["data_date"], in: connection)
         let statement = try connection.prepare("SELECT data_date FROM metadata")
         defer { statement.reset() }
-        return try statement.step() ? statement.text(at: 0) : nil
+        guard try statement.step(), let date = statement.text(at: 0) else {
+            throw .corruptData(file: fileName, detail: "metadata has a NULL data_date")
+        }
+        return date
     }
 
     /// Opens every file or none. Each rejection is logged with the file name and the error case before it is thrown;

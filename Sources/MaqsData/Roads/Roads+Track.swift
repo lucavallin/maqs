@@ -9,7 +9,8 @@ extension Roads {
     /// afresh. The road between counts as travelled when it is the plain connection, as through a tunnel: both ends are
     /// on known roads, the shortest way between them along the roads is at most 20 % longer than the straight line, and
     /// travelling it in that time takes less than 70 metres a second. The line can be up to 25 km long, a little more
-    /// than the longest road tunnel. Any other gap is in ``MatchedTrack/unsureLength``, whatever lies on either side.
+    /// than the longest road tunnel. Any other gap is in ``MatchedTrack/unsureLength``, whatever lies on either side, and
+    /// so is one with more roads in between than the limit on a call allows.
     ///
     /// **Fixes left out.** The fixes on both sides connect as if these weren't there:
     /// - a coordinate that is not real, a date that is not a real one, or an accuracy that is negative, not a number or
@@ -26,7 +27,8 @@ extension Roads {
     /// match starts again with the new ones: an answer never mixes two releases.
     ///
     /// - Parameter track: The fixes of one track. A track without fixes gives an answer without stretches.
-    /// - Throws: ``QueryError/cancelled`` when the task is cancelled, within about a piece;
+    /// - Throws: ``QueryError/incompatibleFile(file:missing:)`` for a file that doesn't say how old its data is, before
+    ///   any work; ``QueryError/cancelled`` when the task is cancelled, within about a piece;
     ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB, a
     ///   file SQLite finds damaged, or one with far more roads at one place than a real map has;
     ///   ``QueryError/unreadable(file:)`` when SQLite cannot read a file, also one that was replaced before
@@ -43,12 +45,12 @@ extension Roads {
         let clock = ContinuousClock()
         while true {
             let version = filesVersion
-            var matcher = TrackMatcher(track, files: files)
+            var matcher = try TrackMatcher(track, files: files)
             while version == filesVersion {
                 if Task.isCancelled { throw .cancelled }
                 let end = clock.now + piece
                 repeat {
-                    guard try matcher.advance() else { return try matcher.result() }
+                    guard try matcher.advance() else { return matcher.result() }
                 } while clock.now < end
                 await pause()
             }

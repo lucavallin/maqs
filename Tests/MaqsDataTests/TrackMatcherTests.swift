@@ -133,6 +133,66 @@ import Testing
         }
     }
 
+    @Test("the error of the fixes doesn't add up to a longer way", arguments: [5, 10] as [Double])
+    func theErrorOfTheFixesDoesNotAddUp(noise: Double) async throws {
+        // Round the blocks of a town, 15 m between two fixes.
+        let line: [(x: Double, y: Double)] = [(0, 0), (400, 0), (400, 300), (900, 300), (900, -200), (1_600, -200)]
+        for seed in 1...3 as ClosedRange<UInt64> {
+            let trace = SyntheticTrace(line: line, noise: noise, courseNoise: 8, seed: seed)
+            let matched = try await Roads(files: []).match(trace.fixes())
+            #expect(abs(matched.offRoadLength / trace.length - 1) < 0.15)
+        }
+    }
+
+    @Test func theDateIsThatOfTheFilesUsed() async throws {
+        let near = try file([Way(100, [(1, 0, 0), (2, 1_000, 0)])], region: "near")
+        let far = try file([Way(200, [(3, 0, 50_000), (4, 1_000, 50_000)])], region: "far")
+        try LayerFileWriter.execute("UPDATE metadata SET data_date = '2026-09-30'", in: far)
+        let roads = try Roads(files: [far, near])
+        let onTheRoad = SyntheticTrace(line: [(0, 0), (1_000, 0)]).fixes()
+        #expect(try await roads.match(onTheRoad).dataDate == "2026-10-27")
+        // Without a road of any of them, all of them said so.
+        let elsewhere = SyntheticTrace(line: [(0, 9_000), (1_000, 9_000)]).fixes()
+        #expect(try await roads.match(elsewhere).dataDate == "2026-09-30")
+    }
+
+    @Test func theRoadOverAGapIsUsedToo() async throws {
+        // The tunnel is in a file of its own, and no fix is near it.
+        let network = RoadNetwork(Self.tunnel())
+        let (outside, inside) = (
+            directory.url.appending(path: "outside.sqlite"), directory.url.appending(path: "inside.sqlite"))
+        try network.write(to: outside, only: [100, 300], junctions: .derived, region: "outside")
+        try network.write(to: inside, only: [200], junctions: .derived, region: "inside")
+        try LayerFileWriter.execute("UPDATE metadata SET data_date = '2026-09-30'", in: inside)
+        // The last fix is 100 m before the tunnel.
+        var fixes = Self.throughTheTunnel(in: 120)
+        fixes.removeAll { (20...151).contains($0.time.timeIntervalSinceReferenceDate) }
+        let matched = try await Roads(files: [outside, inside]).match(fixes)
+        #expect(matched.stretches.map(\.way) == [100, 200, 300])
+        #expect(matched.dataDate == "2026-09-30")
+    }
+
+    @Test("a file that doesn't say how old it is fails before any work", arguments: [true, false])
+    func aFileWithoutADateFailsBeforeAnyWork(hasColumn: Bool) async throws {
+        let url = try file(Self.long)
+        try LayerFileWriter.execute(
+            hasColumn
+                ? "DROP TABLE metadata; CREATE TABLE metadata (schema_version INTEGER, layer TEXT, region TEXT, data_date TEXT); "
+                    + "INSERT INTO metadata VALUES (1, 'curvature', 'synthetic', NULL)"
+                : "ALTER TABLE metadata DROP COLUMN data_date", in: url)
+        let roads = try Roads(files: [url])
+        let pauses = Mutex(0)
+        let expected: QueryError = hasColumn
+            ? .corruptData(file: url.lastPathComponent, detail: "metadata has a NULL data_date")
+            : .incompatibleFile(file: url.lastPathComponent, missing: "metadata.data_date")
+        await #expect(throws: expected) {
+            _ = try await roads.match(SyntheticTrace(line: Self.longLine).fixes(), piece: .zero) {
+                pauses.withLock { $0 += 1 }
+            }
+        }
+        #expect(pauses.withLock { $0 } == 0)
+    }
+
     // MARK: Gaps
 
     /// A road east with a tunnel (200) from (500, 0) to (2500, 0) that turns `bend` metres aside half way.
@@ -285,9 +345,9 @@ import Testing
         let files = try LayerFile.openAll([file(Self.long)], as: .curvature)
         let track = SyntheticTrace(line: Self.longLine, noise: 5, courseNoise: 8).fixes()
         let results = try [RoadGraph.maximumSize, 0].map { size in
-            var matcher = TrackMatcher(track, files: files, graphSize: size)
+            var matcher = try TrackMatcher(track, files: files, graphSize: size)
             while try matcher.advance() {}
-            return try matcher.result().stretches
+            return matcher.result().stretches
         }
         #expect(results[0] == results[1])
         #expect(results[0].count == 2)

@@ -39,6 +39,8 @@ struct TrackMatcher {
     }
 
     private let files: [LayerFile]
+    /// The date of each file's data.
+    private let dates: [String]
     private var graph: RoadGraph
     private let fixes: [PositionFix]
     private var nextFix = 0
@@ -47,11 +49,16 @@ struct TrackMatcher {
     private var nextStop = 1
     private var gap: Gap?
     private var line = Line()
-    private var offRoadLength = 0.0
-    private var unsureLength = 0.0
+    private var elsewhere = Elsewhere()
 
-    init(_ track: [PositionFix], files: [LayerFile], graphSize: Int = RoadGraph.maximumSize) {
+    /// - Throws: ``QueryError`` for a file that doesn't say how old its data is, before any work is done.
+    init(
+        _ track: [PositionFix], files: [LayerFile], graphSize: Int = RoadGraph.maximumSize
+    ) throws(QueryError) {
         self.files = files
+        var dates: [String] = []
+        for file in files { dates.append(try file.dataDate()) }
+        self.dates = dates
         graph = RoadGraph(files: files, maximumSize: graphSize)
         fixes = Self.counting(track)
     }
@@ -67,7 +74,10 @@ struct TrackMatcher {
         } else {
             graph.startStep()
         }
-        defer { gap?.spent = files.budget?.spent ?? 0 }
+        defer {
+            let spent = files.budget?.spent ?? 0
+            gap?.spent = spent
+        }
         if nextFix < fixes.count {
             try weigh(fixes[nextFix])
             nextFix += 1
@@ -76,13 +86,8 @@ struct TrackMatcher {
         }
         guard nextStop < stops.count else { return false }
         let (from, to) = (stops[nextStop - 1], stops[nextStop])
-        if gap != nil {
-            if try gap?.search.advance(in: &graph) == true { return true }
-            bridge(from: from.fix, to: to.fix)
-        } else if to.startsRun {
-            gap = try plainGap(from: from, to: to)
-            if gap != nil { return true }
-            bridge(from: from.fix, to: to.fix)
+        if to.startsRun {
+            if try cross(from: from, to: to) { return true }
         } else {
             try lay(from: from, to: to)
         }
@@ -91,15 +96,13 @@ struct TrackMatcher {
     }
 
     /// The answer, once ``advance()`` has nothing left to do.
-    func result() throws(QueryError) -> MatchedTrack {
-        var dates: [String] = []
-        for file in files {
-            if let date = try file.dataDate() { dates.append(date) }
-        }
+    func result() -> MatchedTrack {
         let stretches = line.stretches
+        let lengths = elsewhere.lengths
+        let used = graph.filesUsed.isEmpty ? dates : graph.filesUsed.map { dates[$0] }
         return MatchedTrack(
             stretches: stretches, matchedLength: stretches.reduce(0) { $0 + $1.to - $1.from },
-            offRoadLength: offRoadLength, unsureLength: unsureLength, dataDate: dates.min() ?? "")
+            offRoadLength: lengths.offRoad, unsureLength: lengths.unsure, dataDate: used.min() ?? "")
     }
 
     // MARK: Which fixes count
@@ -200,7 +203,7 @@ struct TrackMatcher {
     private mutating func lay(from: Stop, to: Stop) throws(QueryError) {
         let (straight, deviation) = Self.measure(from: from.fix, to: to.fix)
         guard let start = from.place, let end = to.place else {
-            offRoadLength += straight
+            elsewhere.add(.offRoad, from: from.fix, to: to.fix)
             line.end()
             return
         }
@@ -209,16 +212,38 @@ struct TrackMatcher {
         let search = try RoadGraphSearch(from: start, within: limit, in: &graph)
         switch search.step(to: end, straight: straight, deviation: deviation).way {
         case .alongTheRoads:
+            elsewhere.end()
             for leg in search.legs(to: end) ?? [] { line.add(leg) }
         case .onTheRoad:
+            elsewhere.end()
             // A rider who turned round did so at the place further ahead.
             let isAhead = start.direction == .forward ? end.along > start.along : end.along < start.along
             line.add(RoadGraphSearch.Leg(
                 road: start.road, direction: isAhead ? start.direction : end.direction, from: start.along, to: end.along))
         case .unknown:
-            unsureLength += straight
+            elsewhere.add(.unsure, from: from.fix, to: to.fix)
             line.end()
         }
+    }
+
+    /// Does the next step of the way over a gap.
+    ///
+    /// - Returns: Whether there is more to do. Then ``gap`` holds the search.
+    private mutating func cross(from: Stop, to: Stop) throws(QueryError) -> Bool {
+        do throws(QueryError) {
+            if gap == nil {
+                gap = try plainGap(from: from, to: to)
+                if gap != nil { return true }
+            } else if try gap?.search.advance(in: &graph) == true {
+                return true
+            }
+        } catch {
+            // Too much to look at for one gap. The rest of the track doesn't depend on it.
+            guard files.budget?.isExceeded == true else { throw error }
+            gap = nil
+        }
+        bridge(from: from.fix, to: to.fix)
+        return false
     }
 
     /// The search for a road that is the plain connection between the ends of a gap; nil when there can't be one.
@@ -240,12 +265,62 @@ struct TrackMatcher {
     /// Adds what lies in a gap: the road that ``gap`` found, or unknown.
     private mutating func bridge(from: PositionFix, to: PositionFix) {
         if let gap, let legs = gap.search.legs(to: gap.end) {
-            for leg in legs { line.add(leg) }
+            elsewhere.end()
+            for leg in legs {
+                line.add(leg)
+                graph.use(leg.road)
+            }
         } else {
-            unsureLength += Geodesy.distance(from.coordinate, to.coordinate)
+            elsewhere.add(.unsure, from: from, to: to)
             line.end()
         }
         gap = nil
+    }
+
+    // MARK: Off the roads and unknown
+
+    /// The lengths of what isn't on a known road, straight from fix to fix.
+    ///
+    /// Not every fix counts, or the errors of all of them would add up: the next one that does is further from the last
+    /// than ``MatchModel/apart(_:_:)`` says the two errors can explain, or it is where the part ends.
+    private struct Elsewhere {
+        enum Kind {
+            case offRoad, unsure
+        }
+
+        private var closed = (offRoad: 0.0, unsure: 0.0)
+        private var open: (kind: Kind, counted: PositionFix, last: PositionFix)?
+
+        var lengths: (offRoad: Double, unsure: Double) {
+            var elsewhere = self
+            elsewhere.end()
+            return elsewhere.closed
+        }
+
+        mutating func add(_ kind: Kind, from: PositionFix, to: PositionFix) {
+            if open?.kind != kind { end() }
+            let counted = open?.counted ?? from
+            if Geodesy.distance(counted.coordinate, to.coordinate) > MatchModel.apart(counted, to) {
+                add(kind, straight: (counted, to))
+                open = (kind, to, to)
+            } else {
+                open = (kind, counted, to)
+            }
+        }
+
+        /// The part ends at the last fix.
+        mutating func end() {
+            if let open { add(open.kind, straight: (open.counted, open.last)) }
+            open = nil
+        }
+
+        private mutating func add(_ kind: Kind, straight: (from: PositionFix, to: PositionFix)) {
+            let length = Geodesy.distance(straight.from.coordinate, straight.to.coordinate)
+            switch kind {
+            case .offRoad: closed.offRoad += length
+            case .unsure: closed.unsure += length
+            }
+        }
     }
 
     // MARK: The stretches
