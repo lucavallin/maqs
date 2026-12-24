@@ -130,10 +130,10 @@ extension SharedGatewaySuite {
             #expect(host.mapView.contentInset == UIEdgeInsets(top: 10, left: 20, bottom: 30, right: 100))
         }
 
-        private static let earlyBox = BoundingBox(minLon: 12.26, minLat: 46.11, maxLon: 12.32, maxLat: 46.15)
+        static let earlyBox = BoundingBox(minLon: 12.26, minLat: 46.11, maxLon: 12.32, maxLat: 46.15)
 
         /// Expects the view to show ``earlyBox`` fitted: inside the view, and filling it in one direction.
-        private func expectFitted(_ host: MapHost) {
+        func expectFitted(_ host: MapHost) {
             let mapView = host.mapView
             let southWest = mapView.convert(CLLocationCoordinate2D(latitude: 46.11, longitude: 12.26), toPointTo: mapView)
             let northEast = mapView.convert(CLLocationCoordinate2D(latitude: 46.15, longitude: 12.32), toPointTo: mapView)

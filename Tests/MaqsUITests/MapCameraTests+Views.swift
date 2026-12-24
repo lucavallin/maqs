@@ -1,5 +1,7 @@
 #if canImport(MapLibre)
 import CoreLocation
+import MapLibre
+import Observation
 import SwiftUI
 import Testing
 import UIKit
@@ -113,6 +115,103 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
     }
 
+    enum Glide: CaseIterable { case place, zoom, pan, box, tilt, north }
+
+    /// The view goes while the map still glides, and MapLibre never reports an end for it.
+    @Test(arguments: Glide.allCases)
+    func aMapThatLeavesWhileItGlidesComesBackWhereItWasGoing(_ glide: Glide) async throws {
+        let (map, host) = try await shownMap()
+        if glide == .north { host.mapView.setDirection(90, animated: false) }
+        let camera = map.camera
+        var target = CameraTarget(center: camera.center, zoom: camera.zoom)
+
+        switch glide {
+        case .place:
+            target = CameraTarget(center: offset(TestRegion.center, lat: 0.01, lon: 0.01), zoom: 12)
+            map.show(target.center, zoom: target.zoom)
+        case .zoom:
+            target.zoom += 1
+            map.zoom(by: 1)
+        case .pan:
+            target = target.panned(by: CGSize(width: 100, height: 50), heading: 0)
+            map.pan(by: CGSize(width: 100, height: 50))
+        case .box: map.show(Self.earlyBox)
+        case .tilt: map.setPitch(45)
+        case .north: map.resetNorth()
+        }
+        try #require(map.camera == camera, "it still glides")
+        try await leave(host)
+        let again = try await MapHost.show(map)
+        defer { again.close() }
+
+        if glide == .box { return expectFitted(again) }
+        expect(map.camera, is: MapCamera(center: target.center, zoom: target.zoom, heading: 0,
+                                         pitch: glide == .tilt ? 45 : 0, visibleBounds: camera.visibleBounds))
+    }
+
+    /// MapLibre reports the whole world for a view that glides before it has a size, when that glide is cancelled.
+    @Test func aNewViewReportsNoOtherCameraFirst() async throws {
+        let (map, camera) = try await movedMapWithoutAView()
+        let host = try await MapHost.show(map, size: .zero)
+        defer { host.close() }
+        map.contentInsets = EdgeInsets(top: 0, leading: 0, bottom: 100, trailing: 0)
+        let log = CameraLog(map)
+
+        host.resize(to: CGSize(width: 390, height: 600))
+
+        for reported in log.replaced + [map.camera] { expect(reported, is: camera) }
+    }
+
+    // MARK: Two views alive
+
+    /// SwiftUI keeps the old view on screen while it animates the swap to a new one.
+    @Test func aReplacedViewThatStillMovesLeavesTheMapAlone() async throws {
+        let (map, old) = try await shownMap { $0.userLocation = .provided }
+        defer { old.close() }
+        let new = try await MapHost.show(map)
+        defer { new.close() }
+        let camera = map.camera
+
+        old.mapView.setCenter(offset(TestRegion.center, lat: 0.05), zoomLevel: 10, animated: false)
+        old.mapView.userTrackingMode = .follow
+
+        expect(map.camera, is: camera)
+        #expect(map.followMode == .none)
+        old.mapView.userTrackingMode = .none
+        map.follow(.position)
+        old.mapView.userTrackingMode = .followWithHeading
+        #expect(map.followMode == .position)
+    }
+
+    @Test func aReplacedViewThatIsLaidOutLeavesAShowToTheNewOne() async throws {
+        let (map, old) = try await shownMap()
+        defer { old.close() }
+        let new = try await MapHost.show(map, size: .zero)
+        defer { new.close() }
+        let target = offset(TestRegion.center, lat: -0.02, lon: 0.02)
+
+        map.show(target, zoom: 14)
+        old.resize(to: CGSize(width: 300, height: 500))
+
+        #expect(!near(old.mapView.centerCoordinate, target))
+        new.resize(to: CGSize(width: 390, height: 600))
+        #expect(near(new.mapView.centerCoordinate, target), "centre \(new.mapView.centerCoordinate)")
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
+    @Test func aViewThatReplacesAGlidingOneStartsWhereThatIsGoing() async throws {
+        let (map, old) = try await shownMap()
+        defer { old.close() }
+        let target = offset(TestRegion.center, lat: 0.01, lon: 0.01)
+
+        map.show(target, zoom: 12)
+        let new = try await MapHost.show(map)
+        defer { new.close() }
+
+        #expect(near(map.camera.center, target), "centre \(map.camera.center)")
+        #expect(abs(map.camera.zoom - 12) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
     // MARK: Following
 
     /// MapLibre flies to the location once, and from below zoom 10.5 the flight zooms in. The first view had it.
@@ -152,7 +251,88 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(map.followMode == .position)
     }
 
-    // MARK: A location provided before the view
+    /// From the whole world the flight takes seconds, and its end is the only camera that says where the user is.
+    @Test func aMapThatLeavesDuringItsFlightComesBackAtTheLocation() async throws {
+        let map = try newMap()
+        map.userLocation = .provided
+        let host = try await MapHost.show(map)
+        try await host.waitUntilDrawn()
+        let camera = map.camera
+        map.follow(.position)
+        map.provide(location(TestRegion.center))
+        try #require(host.coordinator.cameraStep != nil && map.camera == camera, "it still flies")
+        try await leave(host)
+
+        let again = try await MapHost.show(map)
+        defer { again.close() }
+        try await again.waitUntilDrawn()
+        try await waitForIdle(again)
+
+        #expect(near(map.camera.center, TestRegion.center), "centre \(map.camera.center)")
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
+
+    /// Hiding the location ends the following, so the next one starts with a flight, which zooms in to 14.
+    @Test func followingAfterTheLocationWasHiddenWithoutAViewFliesAgain() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        try await followFromAFirstFix(map, host)
+        map.zoom(by: -5)
+        try await waitForIdle(host)
+        try await leave(host)
+        map.userLocation = .hidden
+        map.userLocation = .provided
+
+        let again = try await MapHost.show(map, size: .zero)
+        defer { again.close() }
+        map.follow(.position)
+        map.provide(location(offset(TestRegion.center, lat: 0.05)))
+        again.resize(to: CGSize(width: 390, height: 600))
+        try await again.waitUntilDrawn()
+        try await waitForIdle(again)
+
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
+
+    @Test func aPlaceShownWithoutAViewStopsFollowing() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        try await followFromAFirstFix(map, host)
+        try await leave(host)
+        let target = offset(TestRegion.center, lat: -0.02, lon: 0.02)
+
+        map.show(target, zoom: 14)
+        let again = try await MapHost.show(map)
+        defer { again.close() }
+
+        #expect(map.followMode == .none)
+        #expect(again.mapView.userTrackingMode == .none)
+        #expect(near(map.camera.center, target), "centre \(map.camera.center)")
+    }
+
+    // MARK: A location that comes before the view
+
+    /// The system's location can come while the view has no size yet.
+    @Test func aSystemLocationThatComesBeforeTheViewHasASizeIsFollowed() async throws {
+        let (map, _) = try await movedMapWithoutAView()
+        let host = try await MapHost.show(map, size: .zero)
+        defer { host.close() }
+        let spy = SpyLocationManager()
+        host.mapView.locationManager = spy
+        let fix = offset(TestRegion.center, lat: 0.05)
+
+        map.userLocation = .system
+        map.follow(.position)
+        spy.delegate?.locationManager(spy, didUpdate: [location(fix)])
+        try #require(host.mapView.userLocation?.location != nil)
+        host.resize(to: CGSize(width: 390, height: 600))
+        try await host.waitUntilDrawn()
+        try await waitForIdle(host)
+
+        #expect(near(map.camera.center, fix), "centre \(map.camera.center)")
+        #expect(abs(map.camera.zoom - 11.5) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
 
     @Test func aLocationProvidedBeforeTheViewIsShownAndFollowed() async throws {
         let map = try newMap()
@@ -202,6 +382,27 @@ extension SharedGatewaySuite.MapCameraTests {
 
         #expect(again.mapView.showsUserLocation)
         #expect(again.mapView.userLocation?.location == nil)
+    }
+}
+
+/// The cameras a map reported, each as the next one replaces it.
+@MainActor private final class CameraLog {
+    private(set) var replaced: [MapCamera] = []
+
+    init(_ map: MaqsMap) {
+        watch(map)
+    }
+
+    private func watch(_ map: MaqsMap) {
+        withObservationTracking {
+            _ = map.camera
+        } onChange: {
+            // Called before the camera changes, on the actor that changes it.
+            MainActor.assumeIsolated {
+                self.replaced.append(map.camera)
+                self.watch(map)
+            }
+        }
     }
 }
 #endif

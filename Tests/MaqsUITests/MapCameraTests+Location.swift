@@ -219,7 +219,7 @@ extension SharedGatewaySuite.MapCameraTests {
 
 /// A location manager that counts what MapLibre asks of it, standing in for MapLibre's own manager. Its status starts
 /// not determined, as before the app's prompt.
-@MainActor private final class SpyLocationManager: NSObject, @preconcurrency MLNLocationManager {
+@MainActor final class SpyLocationManager: NSObject, @preconcurrency MLNLocationManager {
     weak var delegate: (any MLNLocationManagerDelegate)?
     var headingOrientation: CLDeviceOrientation = .portrait
     private(set) var authorizationStatus = CLAuthorizationStatus.notDetermined

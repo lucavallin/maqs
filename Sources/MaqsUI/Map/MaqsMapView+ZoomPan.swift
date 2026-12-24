@@ -6,6 +6,12 @@ import UIKit
 extension MaqsMapView.Coordinator {
     // MARK: Zoom and pan without a finger
 
+    /// Where the running move ends, when it is one that a zoom or a pan adds to.
+    var cameraStep: CameraTarget? {
+        guard case .to(let target)? = cameraMove else { return nil }
+        return target
+    }
+
     /// Where the next zoom or pan starts: where the running one ends, or where the camera is.
     var stepStart: CameraTarget {
         cameraStep ?? CameraTarget(center: mapView.centerCoordinate, zoom: mapView.zoomLevel)
@@ -41,8 +47,8 @@ extension MaqsMapView.Coordinator {
         // after a zoom in would be lost. It has no call to end a move; a zoom that differs by a hair does.
         if cameraStep != nil { mapView.setZoomLevel(mapView.zoomLevel.nextUp, animated: false) }
         // `regionWillChangeWith` takes it, inside the call, when a move really starts.
-        nextStep = target
-        defer { nextStep = nil }
+        nextMove = .to(target)
+        defer { nextMove = nil }
         mapView.setCenter(target.center, zoomLevel: target.zoom, animated: glides)
     }
 
@@ -65,23 +71,23 @@ extension MaqsMapView.Coordinator {
             camera.heading = course
         }
         // Named, so that this move is not taken for MapLibre's flight to the location.
-        nextStep = CameraTarget(center: center, zoom: target.zoom)
-        defer { nextStep = nil }
+        nextMove = .to(CameraTarget(center: center, zoom: target.zoom))
+        defer { nextMove = nil }
         mapView.setCamera(camera, animated: false)
     }
 
-    /// Where the move that starts now ends, when that is known: a step's target, or for MapLibre's own move to the
-    /// followed location the location at the zoom the move ends with. A long one zooms out on the way.
-    func endOfStartingMove(_ reason: MLNCameraChangeReason) -> CameraTarget? {
-        if let nextStep { return nextStep }
+    /// Where the move that starts now ends, when that is known: where the call being made goes, or for MapLibre's own
+    /// move to the followed location the location at the zoom the move ends with. A long one zooms out on the way.
+    func endOfStartingMove(_ reason: MLNCameraChangeReason) -> CameraMove? {
+        if let nextMove { return nextMove }
         let mode = mapView.userTrackingMode
         guard mode != .none, reason.contains(.programmatic),
               let location = mapView.userLocation?.location else { return nil }
         let isFlight = startsWithAFlight(mode) && (mode == .followWithCourse || isAway(from: location.coordinate))
         if isFlight { flownMode = mode }
         let zoomsIn = isFlight && mapView.zoomLevel < Self.lowestZoomAFlightKeeps
-        return CameraTarget(center: location.coordinate,
-                            zoom: zoomsIn ? withinLimits(Self.zoomOfAFlightFromBelow) : mapView.zoomLevel)
+        return .to(CameraTarget(center: location.coordinate,
+                                zoom: zoomsIn ? withinLimits(Self.zoomOfAFlightFromBelow) : mapView.zoomLevel))
     }
 
     /// `MLNMinimumZoomLevelForUserTracking` and `MLNDefaultZoomLevelForUserTracking` in `MLNMapView.mm` at `ios-v7.1.0`.

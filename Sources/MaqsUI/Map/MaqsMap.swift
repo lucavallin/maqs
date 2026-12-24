@@ -47,9 +47,9 @@ struct MapStyles: Sendable, Equatable {
 /// ``show(_:zoom:)`` made before a view with a size shows the map, which is applied at that view's first layout.
 ///
 /// Keep the map for as long as its screen lives. SwiftUI makes a new view each time the map comes back on screen, in a
-/// list row that scrolls away and back for example, and that view starts where the last one looked: the same centre,
-/// zoom, heading and pitch, still following if the map followed. Show one map in one view at a time. With two, only the
-/// last one gets the app's changes and calls.
+/// list row that scrolls away and back for example. That view starts where the last one looked, or was going when it
+/// left: the same centre, zoom, heading and pitch, still following if the map followed. Show one map in one view at a
+/// time. With two, only the last one gets the app's changes and calls.
 @MainActor @Observable public final class MaqsMap {
     /// The style, accent, hillshade, label language and points of interest. A change rebuilds the style off the main
     /// actor, so the drawn style and ``lastError`` follow a moment later; a later change supersedes a rebuild still
@@ -168,7 +168,7 @@ struct MapStyles: Sendable, Equatable {
             guard userLocation != oldValue else { return }
             if oldValue == .provided { providedLocation = nil }
             coordinator?.showUserLocation()
-            if userLocation == .hidden && followMode != .none { followMode = .none }
+            if userLocation == .hidden { followOnceShown(.none) }
         }
     }
 
@@ -178,7 +178,7 @@ struct MapStyles: Sendable, Equatable {
     public private(set) var followMode: FollowMode = .none
 
     /// Where the map looks, updated when the camera settles, not while it moves. While no view shows the map this stays
-    /// as it was, and the next view starts there.
+    /// as it was. The next view starts there, or where a move that still ran was going, and reports it at once.
     public private(set) var camera = MapCamera(
         center: CLLocationCoordinate2D(latitude: 0, longitude: 0), zoom: 0, heading: 0, pitch: 0,
         visibleBounds: BoundingBox(minLon: -180, minLat: -85.051_128_78, maxLon: 180, maxLat: 85.051_128_78))
@@ -251,12 +251,10 @@ struct MapStyles: Sendable, Equatable {
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// A camera request made before a view could apply it: none showed the map yet, or it had no size.
     @ObservationIgnored private var pendingCamera: CameraRequest?
-    /// Whether a view has reported ``camera``, which is a stand-in before that.
-    @ObservationIgnored private var cameraHasSettled = false
+    /// What the next view starts with; `nil` until a view has reported a camera.
+    @ObservationIgnored private(set) var nextView: ViewStart?
     /// The last location the app provided, for a view that comes later. It is the user's position: never logged.
     @ObservationIgnored private(set) var providedLocation: CLLocation?
-    /// Whether MapLibre has flown to the location the map follows, which it does once. The view's coordinator says so.
-    @ObservationIgnored var hasFlownToLocation = false
 
     /// What ``show(_:)`` or ``show(_:zoom:)`` asked for before a view could apply it; the latest one wins.
     enum CameraRequest {
@@ -351,12 +349,7 @@ struct MapStyles: Sendable, Equatable {
             return
         }
         if mode != .none { pendingCamera = nil }
-        if let coordinator {
-            coordinator.follow(mode)
-        } else if mode != followMode {
-            followMode = mode
-            hasFlownToLocation = false
-        }
+        if let coordinator { coordinator.follow(mode) } else { followOnceShown(mode) }
     }
 
     /// Turns the map to north. Following the heading or the course becomes following the position. While the camera
@@ -393,6 +386,7 @@ struct MapStyles: Sendable, Equatable {
             coordinator.show(coordinate, zoom: zoom)
         } else {
             pendingCamera = .center(coordinate, zoom: zoom)
+            follow(.none)
         }
     }
 
@@ -414,6 +408,7 @@ struct MapStyles: Sendable, Equatable {
             coordinator.show(bounds, animated: true)
         } else {
             pendingCamera = .bounds(bounds)
+            follow(.none)
         }
     }
 
@@ -436,12 +431,24 @@ struct MapStyles: Sendable, Equatable {
 
     // MARK: Called by the view
 
+    /// Makes `coordinator` the one that shows the map. SwiftUI may still keep the view before it on screen.
     func attach(_ coordinator: MaqsMapView.Coordinator) {
+        keepCamera()
         self.coordinator = coordinator
     }
 
     func detach(_ coordinator: MaqsMapView.Coordinator) {
-        if self.coordinator === coordinator { self.coordinator = nil }
+        guard self.coordinator === coordinator else { return }
+        keepCamera()
+        self.coordinator = nil
+    }
+
+    /// Keeps where the view that leaves was looking or going, for the next one. A box still on the way there waits as if
+    /// it had been asked for without a view, because where it ends depends on the next view's size.
+    private func keepCamera() {
+        guard let coordinator else { return }
+        nextView = coordinator.nextView(after: nextView)
+        if case .box(let bounds)? = coordinator.cameraMove, pendingCamera == nil { pendingCamera = .bounds(bounds) }
     }
 
     func styleDidLoad() {
@@ -456,14 +463,9 @@ struct MapStyles: Sendable, Equatable {
     }
 
     func cameraDidSettle(_ camera: MapCamera) {
-        cameraHasSettled = true
+        nextView = ViewStart(camera)
         if camera != self.camera { self.camera = camera }
         updateOffer(catalog: maqs.state.catalog, packs: maqs.state.packs)
-    }
-
-    /// Where the map's last view looked, for a new one to start from; `nil` until one has reported it.
-    var lastCamera: MapCamera? {
-        cameraHasSettled ? camera : nil
     }
 
     /// The camera request kept for a view that can apply it, once.
@@ -475,6 +477,13 @@ struct MapStyles: Sendable, Equatable {
     /// MapLibre changed how it follows the location: asked to, or because the user moved the map.
     func followModeDidChange(_ mode: FollowMode) {
         if mode != followMode { followMode = mode }
+    }
+
+    /// Follows in `mode` once a view is laid out. A new mode is a first move again, so that view flies to the location.
+    func followOnceShown(_ mode: FollowMode) {
+        guard mode != followMode else { return }
+        followMode = mode
+        nextView?.hasFlownToLocation = false
     }
 
     /// The accent resolved for the scheme: the marker images are drawn in it, and the style's lines get its hex value.
