@@ -1,4 +1,6 @@
 /// How the camera follows the user's location.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum FollowMode: Sendable, Equatable {
     /// The camera stays where it is.
     case none
