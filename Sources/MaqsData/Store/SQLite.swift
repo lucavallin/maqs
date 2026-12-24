@@ -66,6 +66,7 @@ final class Connection {
             let work = Unmanaged<WorkLimit>.fromOpaque(context).takeUnretainedValue()
             work.budget.count(Connection.instructionsPerCheck * ReadBudget.instruction)
             work.countPages()
+            work.budget.checkTime()
             guard work.budget.isExceeded else { return 0 }
             // An R*Tree reads its nodes through small statements of its own. The result below ends only the one that
             // runs now, and the R*Tree tries again. The interrupt holds for every statement of the connection until none
@@ -73,9 +74,9 @@ final class Connection {
             sqlite3_interrupt(work.handle)
             return 1
         }, Unmanaged.passUnretained(work).toOpaque())
-        self.budget = budget
         // Pages of a mapped file are read past the counters ``WorkLimit`` looks at. This is Apple's default.
         sqlite3_exec(handle, "PRAGMA mmap_size = 0", nil, nil, nil)
+        self.budget = budget
         self.work = work
         self.handle = handle
         self.fileName = fileName
@@ -114,15 +115,14 @@ final class Connection {
         let code = sqlite3_prepare_v3(handle, sql, -1, flags, &pointer, nil)
         guard code == SQLITE_OK, let pointer else {
             sqlite3_finalize(pointer)
+            // The first statement of a connection reads the schema.
+            if code & 0xFF == SQLITE_INTERRUPT { throw .overBudget(file: fileName) }
             // SQL with no statement in it prepares to nothing with SQLITE_OK; that is a misuse, not a damaged file.
             throw .sqlite(code == SQLITE_OK ? SQLITE_MISUSE : code, file: fileName)
         }
         return Statement(handle: pointer, fileName: fileName, longest: longest, work: work)
     }
 
-    /// The column names of `table` (`PRAGMA table_info`); empty when the file has no such table.
-    func columns(of table: String) throws(QueryError) -> Set<String> {
-        let statement = try prepare("SELECT name FROM pragma_table_info(?1)")
     /// Whether a query can find `key`: a file with a longer one is refused by the query that meets it.
     ///
     /// - Throws: ``QueryError/invalidInput(_:)`` as ``Statement`` does when it binds such a text.
@@ -135,6 +135,9 @@ final class Connection {
         guard text.utf8.count <= Int(maximumValueBytes) else { throw .invalidInput("text must be at most 16 MiB") }
     }
 
+    /// The column names of `table` (`PRAGMA table_info`); empty when the file has no such table.
+    func columns(of table: String) throws(QueryError) -> Set<String> {
+        let statement = try prepare("SELECT name FROM pragma_table_info(?1)")
         defer { statement.reset() }
         try statement.bind(table, at: 1)
         var names: Set<String> = []
@@ -229,12 +232,12 @@ final class Statement {
 
     /// Binds UTF-8 text, copied by SQLite, or NULL when `value` is nil.
     ///
-    /// - Throws: ``QueryError/invalidInput(_:)`` for text longer than ``Connection/maximumValueBytes``. The connection's
-    ///   length limit would refuse it as `SQLITE_TOOBIG`, an error that reads as a damaged file, but text that long is a
-    ///   query argument, such as a search or an id, not a stored value.
     /// Text over ``Connection/shortValueBytes`` lets the query read stored values as long as itself. So a key that long is
     /// not looked for at all (``Connection/canBeStored(_:)``).
     ///
+    /// - Throws: ``QueryError/invalidInput(_:)`` for text longer than ``Connection/maximumValueBytes``. The connection's
+    ///   length limit would refuse it as `SQLITE_TOOBIG`, an error that reads as a damaged file, but text that long is a
+    ///   query argument, such as a search or an id, not a stored value.
     func bind(_ value: String?, at index: Int32) throws(QueryError) {
         guard let value else { return try check(sqlite3_bind_null(handle, index)) }
         try Connection.checkLength(value)
@@ -252,6 +255,8 @@ final class Statement {
     /// - Throws: ``QueryError/overBudget(file:)`` when the call has read too much, here or before.
     func step() throws(QueryError) -> Bool {
         budget.count(ReadBudget.row)
+        // An index search can take long without the progress handler looking, and a call can make thousands of them.
+        if !isBusy { budget.checkTime() }
         guard !budget.isExceeded else { throw .overBudget(file: fileName) }
         limitValues()
         let code = sqlite3_step(handle)

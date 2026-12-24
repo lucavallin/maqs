@@ -170,14 +170,15 @@ struct LayerFile {
     /// each file is logged once the whole set has opened. Values read from the file (a `layer` or `region` in an
     /// error, the region opened) are logged private: the file is untrusted, so they are not a package-defined domain.
     ///
-    /// The files share a ``ReadBudget`` of `limit` units, which each file is opened with anew.
+    /// The files share a ``ReadBudget`` of `limit` units, which each file is opened with anew. `clock` is its clock.
     ///
     /// - Throws: what ``open(_:as:budget:)`` throws, and ``QueryError/duplicateRegion(_:)`` when two files hold one
     ///   region.
     static func openAll(
-        _ urls: [URL], as layer: Layer, limit: Int = ReadBudget.call
+        _ urls: [URL], as layer: Layer, limit: Int = ReadBudget.call,
+        clock: @escaping @Sendable () -> UInt64 = ReadBudget.threadTime
     ) throws(QueryError) -> [LayerFile] {
-        let budget = ReadBudget(limit: limit)
+        let budget = ReadBudget(limit: limit, clock: clock)
         let interval = signposter.beginInterval(
             "open", id: signposter.makeSignpostID(), "\(urls.count, privacy: .public) files")
         defer { signposter.endInterval("open", interval) }

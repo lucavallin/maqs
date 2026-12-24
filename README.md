@@ -750,8 +750,8 @@ Tests/
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
 │   │                               #   kinds, roads, the lookahead and both matchers, areas, the
 │   │                               #   point-in-outline test, covered roads, curvature, polylines, geodesy, files
-│   │                               #   removed under an open reader, the limit of a call on crafted files and
-│   │                               #   files with long texts, the order of rows, errors, the synthetic files'
+│   │                               #   removed under an open reader, the limits of a call on crafted files, on
+│   │                               #   files with long texts and in time, the order of rows, errors, the synthetic files'
 │   │                               #   schema against the fixtures; QueryMeasurement prints timings
 │   └── Support/                    # LayerFileWriter (+Database, +RTree) and LayerFileRows, RoadNetwork,
 │                                   #   SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden

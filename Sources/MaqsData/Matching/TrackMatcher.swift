@@ -35,7 +35,7 @@ struct TrackMatcher {
         var search: RoadGraphSearch
         let end: MatchPlace
         /// What the search has used of its ``ReadBudget``. Other calls run on the reader's budget between its pieces.
-        var spent = 0
+        var use = ReadBudget.Use()
     }
 
     private let files: [LayerFile]
@@ -73,13 +73,12 @@ struct TrackMatcher {
     mutating func advance() throws(QueryError) -> Bool {
         if let gap {
             // It goes on with what is kept, too: finding a dropped road again reads the whole table.
-            files.budget?.restart(after: gap.spent)
+            files.budget?.restart(after: gap.use)
         } else {
             graph.startStep()
         }
         defer {
-            let spent = files.budget?.spent ?? 0
-            gap?.spent = spent
+            if gap != nil, let use = files.budget?.use { gap?.use = use }
         }
         if nextFix < fixes.count {
             try weigh(fixes[nextFix])
