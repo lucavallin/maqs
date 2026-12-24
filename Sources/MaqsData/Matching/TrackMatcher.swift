@@ -56,6 +56,8 @@ struct TrackMatcher {
         _ track: [PositionFix], files: [LayerFile], graphSize: Int = RoadGraph.maximumSize
     ) throws(QueryError) {
         self.files = files
+        // The call before may have ended at the limit.
+        files.budget?.restart()
         var dates: [String] = []
         for file in files { dates.append(try file.dataDate()) }
         self.dates = dates

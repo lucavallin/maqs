@@ -248,7 +248,8 @@ import Testing
         await #expect { _ = try await roads.match(fixes) } throws: { isOverTheLimit($0) }
     }
 
-    @Test func manyPiecesOfOneWayAreAnError() async throws {
+    /// A file whose way 7 is cut into 3,000 pieces, and way 8 into one.
+    private func piecesOfOneWay() throws -> URL {
         let ground = [[[
             CLLocationCoordinate2D(latitude: 46, longitude: 12), CLLocationCoordinate2D(latitude: 46, longitude: 13),
             CLLocationCoordinate2D(latitude: 47, longitude: 13), CLLocationCoordinate2D(latitude: 46, longitude: 12),
@@ -259,7 +260,11 @@ import Testing
         try LayerFileWriter.boundaries(
             areas: [AreaRow(id: 1, relationID: 1, level: "region", name: "R", polygons: ground)], pieces: pieces,
             roads: [AreaRoadsRow(area: 1, highway: "secondary", length: 3_010)], to: url)
-        let areas = try Areas(files: [url], limit: 100_000)
+        return url
+    }
+
+    @Test func manyPiecesOfOneWayAreAnError() async throws {
+        let areas = try Areas(files: [piecesOfOneWay()], limit: 100_000)
         #expect(try await areas.coveredRoads(by: [RoadStretch(way: 8, from: 0, to: 10)]).lengths[1] == ["secondary": 10])
         await #expect {
             _ = try await areas.coveredRoads(by: [RoadStretch(way: 7, from: 0, to: 10)])
@@ -303,6 +308,82 @@ import Testing
         while (try? await search([copies[0]], limit: Int(limit))) == nil { limit *= 1.1 }
         // Four copies of it need no more for each, besides what looking an area up in the files before takes.
         try await search(copies, limit: Int(limit * 1.5))
+    }
+
+    // MARK: After a call that went over its limit
+
+    /// Expects that `heavy` goes over the limit and that each of `calls` still answers right after it.
+    private func expectAnswers(
+        after heavy: () async throws -> Void, _ calls: [(name: String, call: () async throws -> Void)]
+    ) async {
+        for (name, call) in calls {
+            var (before, after) = (nil as (any Error)?, nil as (any Error)?)
+            do { try await heavy() } catch { before = error }
+            do { try await call() } catch { after = error }
+            #expect(before.map(isOverTheLimit) == true)
+            #expect(after == nil, "\(name)")
+        }
+    }
+
+    @Test func roadsAnswerAfterACallOverTheLimit() async throws {
+        let roads = try Roads(files: [file(Self.roads + roundTheOrigin(200))], limit: 100_000)
+        let segment = try #require(try await roads.segment(300))
+        let far = RoadNetwork.coordinate(x: 5_000, y: 0)
+        await expectAnswers(after: { _ = try await roads.segments(near: RoadNetwork.origin) }, [
+            ("match", {
+                let track = (0..<5).map { fix(x: 5_000 + 15 * Double($0), y: 0, at: Double($0)) }
+                _ = try await roads.match(track)
+            }),
+            ("update", { _ = try await RoadMatcher(roads: roads).update(fix(x: 5_000, y: 0)) }),
+            ("segments", { _ = try await roads.segments(near: far) }),
+            ("segment", { _ = try await roads.segment(300) }),
+            ("cornersAhead", {
+                _ = try await roads.cornersAhead(
+                    from: RoadPosition(segment: segment, direction: .forward, along: 10), distance: 50)
+            }),
+        ])
+    }
+
+    @Test func areasAnswerAfterACallOverTheLimit() async throws {
+        let areas = try Areas(files: [piecesOfOneWay()], limit: 100_000)
+        let box = try QueryArea(minLongitude: 12, minLatitude: 46, maxLongitude: 13, maxLatitude: 47)
+        await expectAnswers(after: { _ = try await areas.coveredRoads(by: [RoadStretch(way: 7, from: 0, to: 10)]) }, [
+            ("containing", { _ = try await areas.areas(containing: RoadNetwork.origin) }),
+            ("area", { _ = try await areas.area(1) }),
+            ("children", { _ = try await areas.children(of: 1) }),
+            ("level", { _ = try await areas.areas(level: .region, in: box) }),
+            ("search", { _ = try await areas.search("r") }),
+            ("outline", { _ = try await areas.outline(of: 1) }),
+            ("roadLengths", { _ = try await areas.roadLengths(in: 1) }),
+            ("coveredRoads", { _ = try await areas.coveredRoads(by: [RoadStretch(way: 8, from: 0, to: 10)]) }),
+        ])
+    }
+
+    @Test func placesAndTrailsAnswerAfterACallOverTheLimit() async throws {
+        let box = try QueryArea(minLongitude: 12, minLatitude: 45.9, maxLongitude: 12.6, maxLatitude: 46.4)
+        let (placesFile, trailsFile) = (
+            directory.url.appending(path: "places.sqlite"), directory.url.appending(path: "trails.sqlite"))
+        try FileManager.default.copyItem(at: Fixtures.url("test/test-places.v1.sqlite"), to: placesFile)
+        try FileManager.default.copyItem(at: Fixtures.url("test/test-trails.v1.sqlite"), to: trailsFile)
+        let foundPlaces = try await Places(files: [placesFile]).places(in: box)
+        let foundTrails = try await Trails(files: [trailsFile]).trails(in: box)
+        let (place, trail) = (try #require(foundPlaces.first), try #require(foundTrails.first))
+        let (otherPlace, otherTrail) = (try #require(foundPlaces.last), try #require(foundTrails.last))
+        #expect(place.id != otherPlace.id && trail.id != otherTrail.id)
+        // One name of half a megabyte is over the limit.
+        let name = "name = replace(hex(zeroblob(250000)), '0', 'n')"
+        try LayerFileWriter.execute("UPDATE places SET \(name) WHERE id = \(otherPlace.featureID)", in: placesFile)
+        try LayerFileWriter.execute("UPDATE trails SET \(name) WHERE id = \(otherTrail.featureID)", in: trailsFile)
+        let places = try Places(files: [placesFile], limit: 1_000_000)
+        let trails = try Trails(files: [trailsFile], limit: 1_000_000)
+        await expectAnswers(after: { _ = try await places.places(in: box) }, [
+            ("place", { _ = try await places.place(place.id) }),
+            ("place by row", { _ = try await places.place(region: place.region, featureID: place.featureID) }),
+        ])
+        await expectAnswers(after: { _ = try await trails.trails(in: box) }, [
+            ("trail", { _ = try await trails.trail(trail.id) }),
+            ("trail by row", { _ = try await trails.trail(region: trail.region, featureID: trail.featureID) }),
+        ])
     }
 
     /// A call that left the count of the one before it would fail after a while.
