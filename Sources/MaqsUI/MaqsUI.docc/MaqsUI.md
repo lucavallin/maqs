@@ -1,13 +1,13 @@
 # ``MaqsUI``
 
 Show the map in SwiftUI on iOS: the basemap, land cover, hillshade and the trails and places of installed regions,
-with the app's lines and markers, drawn the same way online and offline.
+with the app's lines, growing tracks and markers, drawn the same way online and offline.
 
 ## Overview
 
 Create a ``MaqsMap`` for the app's `Maqs` instance and show it with ``MaqsMapView``. Place ``MapAttributionView`` in
 the app's chrome, because the data's licences require the credits on screen. The map is the model: the app sets its
-``MapConfiguration``, lines, markers and overlays, moves its camera, follows the user's location, and reads what it
+``MapConfiguration``, lines, tracks, markers and overlays, moves its camera, follows the user's location, and reads what it
 reports, such as the camera, the connectivity, the credits and the last error. The map draws no controls of its own.
 
 The style is built at run time from the style the app chooses (``MapStyle``), the online sources in `sources.json` and
@@ -38,6 +38,7 @@ localizes switches on the cases.
 ### Content
 
 - ``MapLine``
+- ``MapTrack``
 - ``MapMarker``
 - ``MarkerContent``
 - ``MapOverlays``

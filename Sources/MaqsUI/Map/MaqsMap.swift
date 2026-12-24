@@ -51,11 +51,17 @@ struct MapStyles: Sendable, Equatable {
         didSet { if configuration != oldValue { rebuildStyles() } }
     }
 
-    /// The lines the app draws, such as routes or tracks. Replacing them redraws the lines without a style change, but
-    /// the data of every line is built again on the main actor, so the cost grows with all their points: a track that
-    /// grows by a point is rebuilt whole.
+    /// The lines the app draws, such as routes. Replacing them redraws the lines without a style change, but the data of
+    /// every line is built again on the main actor, so the cost grows with all their points. A line that grows point by
+    /// point belongs in ``tracks``.
     public var lines: [MapLine] = [] {
         didSet { if lines != oldValue { coordinator?.showLines() } }
+    }
+
+    /// The tracks the app draws, above ``lines`` and below ``markers``. A track is an object: append points to it and every
+    /// map that has it draws them, without setting this again. Of two tracks with one id the last is drawn.
+    public var tracks: [MapTrack] = [] {
+        didSet { coordinator?.showTracks() }
     }
 
     /// The one line drawn in the accent; every other solid line is grey. A line with a colour of its own keeps it, active
@@ -95,9 +101,9 @@ struct MapStyles: Sendable, Equatable {
         didSet { if selectedOverlayFeature != oldValue { coordinator?.showSelectedOverlayFeature() } }
     }
 
-    /// Called on the main actor for every single tap on the map, with what the tap touched: the app's markers and
-    /// lines and the overlays' trails and places in the 44-point square around the touch, topmost first, each once. A
-    /// tap on nothing has no hits. A tap on the user's location is reported like any other, with no hit for the
+    /// Called on the main actor for every single tap on the map, with what the tap touched: the app's markers,
+    /// tracks and lines and the overlays' trails and places in the 44-point square around the touch, topmost first, each
+    /// once. A tap on nothing has no hits. A tap on the user's location is reported like any other, with no hit for the
     /// location itself. A double tap zooms the map and is not reported.
     @ObservationIgnored public var onTap: ((MapTap) -> Void)?
 

@@ -6,6 +6,8 @@ import Testing
     @Test func aTapTargetIsToldByItsSource() {
         #expect(TapTarget(source: "maqs-markers") == .marker)
         #expect(TapTarget(source: "maqs-lines") == .line)
+        #expect(TapTarget(source: "maqs-track-12-3") == .track(number: 12))
+        #expect(TapTarget(source: "maqs-track-") == nil)
         #expect(TapTarget(source: "maqs-trails-test") == .trail(region: "test"))
         #expect(TapTarget(source: "maqs-places-friuli-venezia-giulia") == .place(region: "friuli-venezia-giulia"))
         #expect(TapTarget(source: "basemap") == nil)
@@ -51,6 +53,19 @@ import Testing
             ("maqs-trails-friuli-venezia-giulia-line", "maqs-trails-friuli-venezia-giulia"),
         ])
         #expect(runs.map(\.target) == [.trail(region: "veneto"), .trail(region: "friuli-venezia-giulia")])
+    }
+
+    /// All chunks of a track are one run, its lines and its casings two, with another track's between them.
+    @Test func theChunksOfATrackAreOneRun() {
+        let runs = TapRuns.group([
+            ("maqs-track-1-0-line", "maqs-track-1-0"), ("maqs-track-0-1-line", "maqs-track-0-1"),
+            ("maqs-track-0-0-line", "maqs-track-0-0"), ("maqs-track-1-0-casing", "maqs-track-1-0"),
+        ])
+        #expect(runs == [
+            TapRun(target: .track(number: 1), layers: ["maqs-track-1-0-line"]),
+            TapRun(target: .track(number: 0), layers: ["maqs-track-0-1-line", "maqs-track-0-0-line"]),
+            TapRun(target: .track(number: 1), layers: ["maqs-track-1-0-casing"]),
+        ])
     }
 
     @Test func noLayerOfTheMapsOwnMeansNoRun() {

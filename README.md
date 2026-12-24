@@ -24,7 +24,7 @@ cover, terrain, trails, places, curvature) and the bundled base packs. The
 latest release is `data-2026-12`, with all eighteen regions. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0037).
+behind it (ADRs 0001–0038).
 
 | | |
 |---|---|
@@ -84,7 +84,7 @@ The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. 
 | `MaqsCore` | the region catalog from the latest manifest, verified downloads and installs, the online tile sources | built and tested, unreleased |
 | `MaqsTerrain` | elevation at a point, along a route, on a grid or along a profile, and line of sight, from installed packs or online tiles | built and tested, unreleased |
 | `MaqsData` | trail search, places along a bearing, road segments and the corners ahead, from the installed files | built and tested, unreleased |
-| `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines and markers, the trails and places overlays and the credits; iOS only | built and tested, unreleased |
+| `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks and markers, the trails and places overlays and the credits; iOS only | built and tested, unreleased |
 
 No package version is tagged yet.
 
@@ -214,6 +214,9 @@ map.lines = [
             color: .blue, width: 6),                          // its own look; without one, grey
 ]
 map.activeLineID = "track"                                    // the one line drawn in the accent
+let recording = MapTrack(id: "recording")                     // a line that grows, at the same cost however long it is
+map.tracks = [recording]
+recording.append([here])                                      // each new fix; startNewSegment() leaves a gap
 map.markers = [MapMarker(id: "peak", coordinate: peak.coordinate, label: "Peak", rank: 2565)] // ranked: gives way when crowded
 map.onTap = { [weak map] tap in                               // what the tap touched, topmost first
     guard case .trail(let feature)? = tap.hits.first else { return }
@@ -239,7 +242,11 @@ Inside an installed region the map draws everything from the downloaded files an
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
-A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. A solid line can have a `color`, a `width` from 1 to 20 points and no casing; without them it takes the map's own look, the accent for the active line and grey for the others. A line's own colour stays when the line is active, and a colour with a light and a dark variant follows the scheme. VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
+A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. A solid line can have a `color`, a `width` from 1 to 20 points and no casing; without them it takes the map's own look, the accent for the active line and grey for the others. A line's own colour stays when the line is active, and a colour with a light and a dark variant follows the scheme.
+
+A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it as a line with its id. `segments` gives the points back, to fit the camera to them for example.
+
+VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
@@ -258,14 +265,15 @@ xcodebuild -project Examples/MaqsDemo/MaqsDemo.xcodeproj -scheme MaqsDemo -desti
 
 Before a package release, walk through it by hand on a simulator and on a device:
 
-1. Online map. The map opens over Friuli-Venezia Giulia with VersaTiles tiles, the credits at the bottom. The buttons at the top right show and follow your location and turn the map north. The first tap on the location button brings up the system's permission prompt, which the app asks for.
+1. Online map. The map opens over Friuli-Venezia Giulia with VersaTiles tiles, the credits at the bottom. The buttons at the top right show and follow your location, turn the map north and start a growing track. The first tap on the location button brings up the system's permission prompt, which the app asks for.
 2. Download a region. Regions lists the latest data release. Download `friuli-venezia-giulia` and watch the progress in its row. Its basemap, land cover, terrain, trails and places download, and the row shows their size from the live manifest (about 230 MB in `data-2026-10`, which had no land cover). When the map's centre is over a region that is not installed, a banner offers it.
 3. Relaunch. Start downloading `friuli-venezia-giulia`, stop the app from Xcode and launch it again: the row shows the download's progress again, or Installed.
 4. Airplane mode. On a device with the region installed, turn on airplane mode. The offline banner appears, and inside the region the map still draws everything from the downloaded files; outside it, you only see what the map cached earlier. The simulator shares the Mac's network and cannot go offline by itself. Launch it there with the argument `-onlineTiles NO` instead: the package then hands out no online source, and the map draws only from the installed files.
 5. Trail search. Trails searches the installed regions by number, name or place. The trail you pick is drawn in the accent colour and shown whole. Tap a trail on the map to open its record.
 6. Places along a bearing. Sight line starts at the map's centre. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
 7. Elevation profile. The same sheet charts the ground along the line.
-8. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
+8. Growing track. The round record button at the top right starts a synthetic recording that gets a point every tenth of a second, with a gap every 150 points; switch between light and dark while it runs. Launched with `-trackPoints 30000`, the demo starts with that many points already there. In Instruments, the `track append` interval (os_signpost, subsystem `com.lucavallin.maqs`) shows what each point costs.
+9. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
 
 ## Architecture
 
@@ -552,7 +560,7 @@ MaqsUI/
 ├── MaqsUI.docc/MaqsUI.md          # the DocC landing page: what the map draws on iOS, what drops out on macOS, and
 │                                  #   its public types by topic
 ├── Map/
-│   ├── MaqsMap.swift              # the map's model: style, lines, markers, overlays, camera, location, taps,
+│   ├── MaqsMap.swift              # the map's model: style, lines, tracks, markers, overlays, camera, location, taps,
 │   │                              #   connectivity, credits; the first one in a process sets up the gateway
 │   ├── MaqsMap+Packs.swift        # reads the packs, their archive headers and the online sources; the offer
 │   ├── MaqsMap+Style.swift        # builds the light and dark styles off the main actor; credits, gateway set-up
@@ -560,6 +568,7 @@ MaqsUI/
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
 │   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
 │   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
+│   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it
@@ -586,6 +595,7 @@ MaqsUI/
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
 ├── Content/
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
+│   ├── TrackChunks.swift          # a growing track's points in chunks, each as GeoJSON; which ones changed
 │   ├── MarkerFeatures.swift       # the app's markers as GeoJSON, ranked
 │   ├── MarkerImages.swift         # the markers' images, named by a stable SHA-256
 │   ├── ImageDigests.swift         # one digest per image instance
@@ -596,8 +606,8 @@ MaqsUI/
 │   ├── Credits.swift              # the credits for the layers being drawn
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
-├── Public/                        # MapConfiguration, MapStyle, MapLine, MapMarker, MarkerContent,
-│                                  #   MapOverlays, OverlayFeature, MapTap, MapHit, MapCamera, FollowMode,
+├── Public/                        # MapConfiguration, MapStyle, MapLine, MapTrack, MapMarker,
+│                                  #   MarkerContent, MapOverlays, OverlayFeature, MapTap, MapHit, MapCamera, FollowMode,
 │                                  #   UserLocationMode, Connectivity, MapCredit, MapError, PointOfInterest
 ├── Logging.swift
 └── MapAssets/                     # generated by scripts/update-map-assets.sh from pinned VersaTiles releases
@@ -640,11 +650,12 @@ Tests/
 │                                   #   lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
-└── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines and
-    │                               #   markers, marker images and accessibility, the gateway, router and
+└── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines,
+    │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
     │                               #   templates, the pause, region offers, style loads, tap runs; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
-    │                               #   behind a network tripwire, and MapLibre's tile cache cleared
+    │                               #   behind a network tripwire, and MapLibre's tile cache cleared;
+    │                               #   TrackAppendMeasurement prints timings
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AccessibilityTree, Waiting
 ```
 
@@ -669,6 +680,7 @@ Examples/MaqsDemo/
 │   ├── SightLineSheet.swift       # places along a bearing, the sight line, the profile
 │   ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
 │   ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
+│   ├── GrowingTrack.swift         # a synthetic recording, a point every 0.1 s, with gaps; -trackPoints <n> starts it
 │   ├── ProfileChart.swift         # the ground along the line
 │   ├── LocationPermission.swift   # the app asks for location; the map never does
 │   ├── LocationButton.swift       # the location button: show, follow the position, the heading, stop

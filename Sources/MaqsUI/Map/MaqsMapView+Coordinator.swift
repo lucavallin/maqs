@@ -43,6 +43,8 @@ extension MaqsMapView {
         /// The markers and selection last set on `maqs-markers`, so an update that changes neither sets nothing; `nil`
         /// after a style load, which drops the data.
         @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
+        /// The map's tracks in the loaded style; `nil` before one loads.
+        @ObservationIgnored var trackLayers: TrackLayers?
         /// How often an assembled style loaded, and how often the map became idle since the last load, for whoever
         /// waits on the map.
         private(set) var styleLoads = 0
@@ -232,7 +234,7 @@ extension MaqsMapView {
         private func showLines(on style: MLNStyle) {
             guard let map, let source = style.source(withIdentifier: "maqs-lines") as? MLNShapeSource else { return }
             let colors = LineFeatures.colors(of: map.lines, dark: styleLoad.loadedDark)
-            setShape(LineFeatures.geoJSON(map.lines, activeID: map.activeLineID, colors: colors), of: source)
+            Self.setShape(LineFeatures.geoJSON(map.lines, activeID: map.activeLineID, colors: colors), of: source)
         }
 
         private func showMarkers(on style: MLNStyle) {
@@ -256,7 +258,7 @@ extension MaqsMapView {
             // The GeoJSON and MapLibre's parse of it grow with the markers. Equal keys name the images already set, so
             // none was added above and none has gone out of use.
             if let shown = shownMarkers, shown.keys == keys, shown.selectedID == map.selectedMarkerID { return }
-            guard setShape(MarkerFeatures.geoJSON(keys, selectedID: map.selectedMarkerID), of: source) else {
+            guard Self.setShape(MarkerFeatures.geoJSON(keys, selectedID: map.selectedMarkerID), of: source) else {
                 // The source keeps its old data, and with it the images that data names.
                 markerImages.formUnion(used)
                 return
@@ -292,7 +294,7 @@ extension MaqsMapView {
 
         /// Whether the source now holds `geoJSON`; it keeps its old data when MapLibre cannot parse it.
         @discardableResult
-        private func setShape(_ geoJSON: Data, of source: MLNShapeSource) -> Bool {
+        static func setShape(_ geoJSON: Data, of source: MLNShapeSource) -> Bool {
             do {
                 source.shape = try MLNShape(data: geoJSON, encoding: String.Encoding.utf8.rawValue)
                 return true
@@ -314,6 +316,7 @@ extension MaqsMapView {
             shownMarkers = nil
             addOverlayImages(to: style, dark: dark)
             showLines(on: style)
+            loadTracks(into: style, dark: dark)
             showMarkers(on: style)
             showSelectedOverlayFeature(on: style)
             styleLoads += 1

@@ -20,6 +20,8 @@ final class DemoModel {
 
     let maqs: Maqs
     let map: MaqsMap
+    /// The synthetic recording the map can show.
+    let growingTrack: GrowingTrack
     private let location: LocationPermission
     /// Trail search and records over the installed trails files.
     private let trails: Trails
@@ -53,6 +55,7 @@ final class DemoModel {
     init(maqs: Maqs) throws {
         self.maqs = maqs
         map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(accent: .orange))
+        growingTrack = GrowingTrack(map: map)
         location = LocationPermission(manager: CLLocationManager())
         trails = try Trails(files: [])
         places = try Places(files: [])

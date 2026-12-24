@@ -72,11 +72,12 @@ extension MaqsMapView.Coordinator {
             guard let layer = layer as? MLNVectorStyleLayer, let source = layer.sourceIdentifier else { return nil }
             return (layer.identifier, source)
         }
+        let trackIDs = trackLayers?.trackIDs ?? [:]
         var hits: [MapHit] = []
         var seen: Set<MapHit> = []
         for run in TapRuns.group(layers) {
             for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: run.layers) {
-                guard let hit = run.target.hit(feature), seen.insert(hit).inserted else { continue }
+                guard let hit = run.target.hit(feature, trackIDs: trackIDs), seen.insert(hit).inserted else { continue }
                 hits.append(hit)
             }
         }
@@ -97,11 +98,13 @@ extension MaqsMapView.Coordinator {
 }
 
 extension TapTarget {
-    /// The hit for one of these features; `nil` for a feature without the id this kind needs.
-    fileprivate func hit(_ feature: any MLNFeature) -> MapHit? {
+    /// The hit for one of these features; `nil` for a feature without the id this kind needs. A track's features carry none,
+    /// so `trackIDs` gives it by the track's number.
+    fileprivate func hit(_ feature: any MLNFeature, trackIDs: [Int: MapTrack.ID]) -> MapHit? {
         switch self {
         case .marker: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.marker)
         case .line: (feature.attribute(forKey: "maqs_id") as? String).map(MapHit.line)
+        case .track(let number): trackIDs[number].map(MapHit.line)
         case .trail(let region): Self.featureID(feature).map { .trail(OverlayFeature(region: region, featureID: $0)) }
         case .place(let region): Self.featureID(feature).map { .place(OverlayFeature(region: region, featureID: $0)) }
         }

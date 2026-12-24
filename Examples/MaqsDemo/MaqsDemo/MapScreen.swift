@@ -24,11 +24,14 @@ struct MapScreen: View {
             HStack(alignment: .top) {
                 Banners(model: model)
                 Spacer(minLength: 8)
-                CameraButtons(model: model)
+                MapButtons(model: model)
             }
             .padding(.horizontal)
         }
-        .onAppear { model.map.show(DemoModel.startArea) }
+        .onAppear {
+            model.map.show(DemoModel.startArea)
+            model.growingTrack.startIfAsked()
+        }
         .task { await model.start() }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
@@ -73,8 +76,9 @@ private struct BottomBar: View {
     }
 }
 
-/// The app's own camera buttons: the map draws no compass and no location button.
-private struct CameraButtons: View {
+/// The app's own camera buttons, since the map draws no compass and no location button, and the one that starts and stops
+/// a growing track.
+private struct MapButtons: View {
     let model: DemoModel
 
     var body: some View {
@@ -94,6 +98,13 @@ private struct CameraButtons: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel("Turn the map to north")
+            Button {
+                if model.growingTrack.isRunning { model.growingTrack.stop() } else { model.growingTrack.start() }
+            } label: {
+                Image(systemName: model.growingTrack.isRunning ? "stop.circle.fill" : "record.circle")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .accessibilityLabel(model.growingTrack.isRunning ? "Stop the growing track" : "Growing track")
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
     }

@@ -1,11 +1,14 @@
-/// What the features of a `maqs-` layer are, told by the layer's source: the app's markers or lines, or one region's
-/// trails or places overlay (`maqs-trails-<region>`, `maqs-places-<region>`).
+/// What the features of a `maqs-` layer are, told by the layer's source: the app's markers or lines, one of its
+/// tracks (`maqs-track-<number>-<chunk>`), or one region's trails or places overlay (`maqs-trails-<region>`,
+/// `maqs-places-<region>`).
 enum TapTarget: Equatable {
     case marker
     case line
+    case track(number: Int)
     case trail(region: String)
     case place(region: String)
 
+    static let trackPrefix = "maqs-track-"
     static let trailsPrefix = "maqs-trails-"
     static let placesPrefix = "maqs-places-"
 
@@ -14,6 +17,10 @@ enum TapTarget: Equatable {
             self = .marker
         } else if source == "maqs-lines" {
             self = .line
+        } else if source.hasPrefix(Self.trackPrefix) {
+            guard let number = source.dropFirst(Self.trackPrefix.count).split(separator: "-").first.flatMap({ Int($0) })
+            else { return nil }
+            self = .track(number: number)
         } else if source.hasPrefix(Self.trailsPrefix) {
             self = .trail(region: String(source.dropFirst(Self.trailsPrefix.count)))
         } else if source.hasPrefix(Self.placesPrefix) {

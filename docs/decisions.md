@@ -1751,3 +1751,39 @@ In `austria-east`, half a point of that is a strip of Croatia around Čakovec. C
 - **All of Austria as one region:** scaled the same way, its basemap alone comes to about 1.2 GB in one download.
 - **Every neighbouring extract, as in ADR 0020:** Czechia, Slovakia, Hungary and a row of German and French extracts, for places at the edge of a box.
 - **Thinning the curvature layer to meet 30 MB:** it would drop roads or corners for a reason that no longer exists.
+
+## 0038 — A growing track is drawn in chunks of 1,024 points
+
+**Date:** 2026-12-24 · **Status:** accepted; measured on the simulator, not yet on a phone
+
+**Context.** An app that records shows a line that gets a point every second or so, for hours. `MaqsMap.lines` builds the data of every line again for any change, on the main actor, so each new point costs more than the one before it. The design of 2026-12-23 ([a fuller map](superpowers/specs/2026-12-23-regions-roads-and-routing-design.md), section 2) asks for a cost that is flat up to 30,000 points and under 2 ms on a recent iPhone.
+
+**Decision.**
+- **`MapTrack` is an object the app appends to**, not a value it replaces. The track tells the maps that show it which part changed, so nothing compares points. It holds the maps weakly.
+- **Its points are cut into chunks of 1,024, each a GeoJSON source with layers of its own.** MapLibre replaces a source's data whole and has no call to add to it, so the size of the last source is what a new point costs. A chunk that takes over in the middle of a run repeats the last point of the one before it.
+- **A chunk holds several runs.** A signal that comes and goes makes a run each time, and a source per run would mean hundreds of sources.
+- **The GeoJSON of a chunk is written as text** and not through `JSONSerialization`, which would box each of its numbers.
+- **1,024 points** is a balance: a new point costs most when the last chunk is nearly full, and smaller chunks mean more sources and layers, 30 sources and up to 90 layers at 30,000 points now. Other sizes were not timed.
+
+**Measurements.** All on an iPhone 17 Pro **simulator** with iOS 27 on an Apple silicon Mac, one point per append: the time inside `append`, on the main thread. That is writing the GeoJSON and MapLibre taking it in; the drawing that follows is not in it.
+
+| Points in the track | Debug build, median / 90th percentile / slowest of 100 | Release build, median / slowest |
+|---|---|---|
+| 100 | 0.8 / 1.7 / 5.3 ms | 0.5 / 1.5 ms |
+| 920, the chunk nearly full | 2.3 / 3.2 / 7.8 ms | 1.4 / 2.6 ms |
+| 30,000 | 0.8 / 0.9 / 1.1 ms | 0.4 / 0.6 ms |
+| 30,580, the chunk nearly full | 1.5 / 1.8 / 3.7 ms | 0.6 / 0.9 ms |
+
+The debug column comes from the test `TrackAppendMeasurement`, the release column from the demo's `track append` signposts with a point every 0.1 s, starting 60 to 70 points after the number in the row; the two rows with the chunk nearly full stop where the next chunk takes over. The medians at 100 and 30,000 points are under 2 ms, and the time follows how full the last chunk is and not how long the track is. In a debug build a nearly full first chunk goes over 2 ms.
+
+The phone's numbers are **not measured**. The `track append` signpost interval is there for them.
+
+**Consequences.**
+- A style load, the light and dark switch included, draws every chunk again in one go: 27 ms for 30,000 points in the debug build on the simulator.
+- Where two chunks meet, both draw a round cap on the same point. The line and its casing are opaque, so nothing shows; the glow is translucent and would be denser there, but the casing covers most of it and none could be seen in a screenshot.
+- An app that restores a track passes its points in one call. One call per point would draw the last chunk each time.
+
+**Rejected.**
+- **One source for the whole track:** the cost this decision removes.
+- **A source for the finished part and one for the last points:** each time the last points move over, the finished part is set whole, which is a stall that grows with the track.
+- **Building the data off the main actor:** it would hide the cost but not the growth, and an append could then overtake another.
