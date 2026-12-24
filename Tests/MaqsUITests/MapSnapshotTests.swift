@@ -262,15 +262,12 @@ extension SharedGatewaySuite {
             #expect(try await snapshotter.snapshot(self.request()).isComplete)
         }
 
-        /// The provider never answers: the picture stops waiting before its time is up, and the requests go.
+        /// The provider never answers: there is a picture all the same, so it stopped waiting before its time was up,
+        /// which would have failed it.
         @Test func tilesThatDoNotComeInTimeAreLeftOut() async throws {
             let snapshotter = try await online { _, _, _, _ in nil }
             try await waitUntil { snapshotter.map.styles != nil }
-            var request = request()
-            request.timeout = .seconds(5)
-            let start = ContinuousClock.now
-            let snapshot = try await snapshotter.snapshot(request)
-            #expect(ContinuousClock.now - start < .seconds(5))
+            let snapshot = try await snapshotter.snapshot(request())
             #expect(!snapshot.isComplete)
             #expect(AnyTileServer.asked > 0)
         }
@@ -291,6 +288,32 @@ extension SharedGatewaySuite {
             #expect(try Pixels(again.image).colors.count > Self.drawnColors)
             #expect(AnyTileServer.asked == asked)
             #expect(try await !snapshotter.snapshot(request(at: Self.elsewhere)).isComplete)
+        }
+
+        /// MapLibre keeps the tiles of a region's picture, which have no expiry. Once the region is gone it asks before it
+        /// uses them; if it did not, the picture would never finish.
+        @Test func aRemovedRegionsTilesAreNotDrawnAgain() async throws {
+            let maqs = try await TestRegion.install(on: server, layers: [.basemap], in: directory)
+            let snapshotter = try await snapshotter(maqs, seams(.offline))
+            #expect(try Pixels(try await snapshotter.snapshot(request()).image).colors.count > Self.drawnColors)
+            GatewayState.shared.setTable(RoutingTable(regions: [], basePacks: []))
+            let again = try await snapshotter.snapshot(request())
+            #expect(!again.isComplete)
+            #expect(try Pixels(again.image).colors.count < Self.drawnColors)
+        }
+
+        /// The empty tiles of a picture drawn offline do not stand in for the map once there is a network.
+        @Test func aPictureDrawnOfflineIsDrawnInFullOnline() async throws {
+            let archive = try PMTilesArchive(url: Fixtures.url("test/test-basemap.v1.pmtiles"))
+            let snapshotter = try await online { _, z, x, y in
+                (try? archive.tile(z: z, x: x, y: y)).map { (200, [:], $0) } ?? (204, [:], Data())
+            }
+            GatewayState.shared.setOffline(true)
+            #expect(try await !snapshotter.snapshot(request()).isComplete)
+            GatewayState.shared.setOffline(false)
+            let again = try await snapshotter.snapshot(request())
+            #expect(again.isComplete)
+            #expect(try Pixels(again.image).colors.count > Self.drawnColors)
         }
 
         // MARK: The call
@@ -314,10 +337,11 @@ extension SharedGatewaySuite {
             }
         }
 
-        /// A source of the style's own is out of the gateway's hands. One that fails costs the picture; one that never
-        /// answers costs the time given and no more. Either way the file goes, and the next picture has its turn.
-        @Test(arguments: ["failing.invalid", NetworkTripwire.silentHost])
-        func aSourceOfTheStylesOwnCanFailThePicture(_ host: String) async throws {
+        /// A source of the style's own is out of the gateway's hands. One that fails costs the picture at once: with an
+        /// hour for it, only that can end this test in time. One that never answers costs the time given and no more.
+        /// Either way the file goes, and the next picture has its turn.
+        @Test(arguments: [("failing.invalid", Duration.seconds(3600)), (NetworkTripwire.silentHost, .seconds(5))])
+        func aSourceOfTheStylesOwnCanFailThePicture(_ host: String, _ timeout: Duration) async throws {
             let style = """
                 {"version": 8, "sources": {"basemap": {"type": "vector"},
                  "own": {"type": "vector", "tiles": ["https://\(host)/{z}/{x}/{y}"]}},
@@ -330,10 +354,8 @@ extension SharedGatewaySuite {
             NetworkTripwire.install()
             try await waitUntil { snapshotter.map.styles != nil }
             var request = request()
-            request.timeout = .seconds(1)
-            let start = ContinuousClock.now
+            request.timeout = timeout
             await #expect(throws: MapError.snapshotFailed) { try await snapshotter.snapshot(request) }
-            #expect((ContinuousClock.now - start >= .seconds(1)) == (host == NetworkTripwire.silentHost))
             #expect(!NetworkTripwire.requests.isEmpty)
             #expect(styleFolderIsGone)
             #expect(await SnapshotQueue.shared.enter())
@@ -361,6 +383,20 @@ extension SharedGatewaySuite {
         @Test func theStyleFileGoesWithThePicture() async throws {
             _ = try await offlineInTheRegion().snapshot(request())
             #expect(styleFolderIsGone)
+        }
+
+        /// What a killed process left behind goes with the next snapshotter, but not the file of a picture being drawn.
+        @Test func aNewSnapshotterClearsWhatWasLeftBehind() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            _ = try SnapshotStyleFile.write(Data("{}".utf8))
+            _ = try MapSnapshotter(maqs: maqs, configuration: MapConfiguration(), seams: seams(.offline))
+            #expect(styleFolderIsGone)
+            #expect(await SnapshotQueue.shared.enter())
+            defer { SnapshotQueue.shared.leave() }
+            _ = try SnapshotStyleFile.write(Data("{}".utf8))
+            defer { SnapshotStyleFile.remove() }
+            _ = try MapSnapshotter(maqs: maqs, configuration: MapConfiguration(), seams: seams(.offline))
+            #expect(!styleFolderIsGone)
         }
 
         @Test func aPictureOutOfTimeFailsAndLeavesNothing() async throws {

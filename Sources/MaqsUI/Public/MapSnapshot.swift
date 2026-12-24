@@ -17,14 +17,16 @@ public struct MapSnapshotRequest: Sendable {
         /// Centred on a coordinate at a zoom, which is kept within 0…22.
         case center(CLLocationCoordinate2D, zoom: Double)
         /// Around a box, as close as it fits inside the insets, for example room for the width of a line along its edge.
-        /// The leading inset is the one on the left. A box of a single point gets zoom 15.
+        /// The leading inset is the one on the left. It is fitted no closer than zoom 17, and a box of a single point gets
+        /// zoom 15.
         case bounds(BoundingBox, insets: EdgeInsets)
     }
 
     /// Where the picture looks. Near the poles and at the lowest zooms the picture moves or zooms in until the world
     /// fills its height, as the map does.
     public var frame: Frame
-    /// The size of the picture in points.
+    /// The size of the picture in points. In pixels, at ``scale``, a side is at most 4,096; ``MapSnapshotter`` says what
+    /// a large picture costs.
     public var size: CGSize
     /// The pixels per point, 1 to 3: the display's scale for a picture shown at its size.
     public var scale: Double

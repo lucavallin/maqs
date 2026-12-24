@@ -62,6 +62,12 @@ import Testing
         #expect(isClose(camera.point(for: at(box.minLat, box.minLon)), 150, 100))
     }
 
+    /// A box a few metres wide is no closer than 17: closer there is hardly a street to tell the place by.
+    @Test func aTinyBoxIsNoCloserThanZoom17() throws {
+        #expect(try fit(BoundingBox(minLon: 12.25, minLat: 46.1, maxLon: 12.25001, maxLat: 46.10001)).zoom == 17)
+        #expect(try fit(BoundingBox(minLon: 12.25, minLat: 46.1, maxLon: 12.25, maxLat: 46.10001)).zoom == 17)
+    }
+
     /// A line due north has a box of no width, and still fits by its height.
     @Test func aBoxWithOneSideStillFits() throws {
         let north = BoundingBox(minLon: 12.25, minLat: 46.08, maxLon: 12.25, maxLat: 46.13)

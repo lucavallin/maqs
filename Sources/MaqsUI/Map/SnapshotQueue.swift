@@ -32,7 +32,8 @@
 /// the graphics time of a map view, and ``SnapshotTiles`` counts for one.
 @MainActor final class SnapshotQueue {
     static let shared = SnapshotQueue()
-    private var isBusy = false
+    /// Whether a picture has its turn.
+    private(set) var isBusy = false
     private var waiting: [OneValue<Bool>] = []
     /// How many wait for a turn.
     var waitingCount: Int { waiting.count }

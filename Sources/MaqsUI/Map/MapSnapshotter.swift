@@ -19,6 +19,11 @@ import os
 /// app's maps, and keep one snapshotter rather than making one per picture: each reads the installed packs and follows
 /// their changes. Ask for pictures while the app is in the foreground, because iOS gives a background app no graphics
 /// time.
+///
+/// A picture needs memory: up to three copies of 4 bytes a pixel while it is made, 64 MB each at the largest size,
+/// besides what the graphics processor takes, and one copy as long as the app keeps it. So ask for the size it is shown
+/// at. For a widget, draw it in the app and give the extension the image: an extension has too little memory to draw a
+/// map.
 @MainActor public final class MapSnapshotter {
     /// Never shown: it follows the packs and the connectivity, sets the gateway up and builds the styles, as every map does.
     let map: MaqsMap
@@ -34,6 +39,8 @@ import os
 
     init(maqs: Maqs, configuration: MapConfiguration, seams: MapSeams) throws(MapError) {
         map = try MaqsMap(maqs: maqs, configuration: configuration, seams: seams)
+        // What a process that was killed left behind. While a picture is being drawn the file there is its own.
+        if !SnapshotQueue.shared.isBusy { SnapshotStyleFile.remove() }
     }
 
     /// Draws a picture. It takes at most the request's ``MapSnapshotRequest/timeout``, the wait behind other pictures
@@ -100,7 +107,7 @@ import os
         }
         let missing = SnapshotTiles.shared.missing
         logger.info("map snapshot drawn: \(missing, privacy: .public) tiles missing")
-        let (image, drawsCredits) = Self.finish(
+        let (image, drawsCredits) = await Self.finish(
             drawn, camera, credits: request.drawsCredits ? credits : [], dark: request.dark)
         return MapSnapshot(image: image, isComplete: missing == 0, credits: credits, drawsCredits: drawsCredits,
                            camera: camera)
@@ -148,9 +155,11 @@ import os
             markers: MarkerFeatures.geoJSON(markers, selectedID: nil)))
     }
 
-    /// Cuts the picture out of what MapLibre drew and writes the credits on it, when they fit.
-    private static func finish(_ drawn: UIImage, _ camera: SnapshotCamera, credits: [MapCredit],
-                               dark: Bool) -> (image: UIImage, drawsCredits: Bool) {
+    /// Cuts the picture out of what MapLibre drew and writes the credits on it, when they fit; off the main actor,
+    /// because a picture can have 16 million pixels.
+    @concurrent private nonisolated static func finish(
+        _ drawn: UIImage, _ camera: SnapshotCamera, credits: [MapCredit], dark: Bool
+    ) async -> (image: UIImage, drawsCredits: Bool) {
         let format = UIGraphicsImageRendererFormat()
         format.scale = camera.scale
         format.opaque = true

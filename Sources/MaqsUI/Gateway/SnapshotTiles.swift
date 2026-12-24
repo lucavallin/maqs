@@ -3,8 +3,8 @@ internal import Synchronization
 
 /// The tiles of the still picture being drawn, one picture at a time in the process.
 ///
-/// MapLibre gives up a still picture when one of its requests fails, and draws what its cache holds without asking for
-/// a newer copy first. So a picture's style ends its URLs in ``mark``, which tells them from a map's and gives them their
+/// MapLibre gives up a still picture when one of its requests fails, and starts from what its cache holds without asking
+/// for a newer copy first. So a picture's style ends its URLs in ``mark``, which tells them from a map's and gives them their
 /// own rows in MapLibre's cache, and the gateway's answers to them are changed here: a tile that cannot be had
 /// becomes an empty one that counts as missing, and every answer says it must be asked for again once it has expired.
 final class SnapshotTiles: Sendable {
@@ -45,6 +45,10 @@ final class SnapshotTiles: Sendable {
     var missing: Int { state.withLock { $0.missing } }
 
     /// The tile `request` asks for on a picture; nil when a map asks.
+    ///
+    /// It counts for the picture being drawn now. A request of an earlier picture that is only starting to load, after
+    /// that one was given up, would count for this one too, which then says it is not complete when it is: the safe side.
+    /// The picture's number can't be in the URL, because MapLibre keeps tiles by URL and none would be found again.
     func tile(for request: URLRequest) -> SnapshotTile? {
         guard let unmarked = Self.unmarked(request) else { return nil }
         return SnapshotTile(request: unmarked, picture: state.withLock { $0.picture })
@@ -108,9 +112,9 @@ struct SnapshotTile: Sendable {
         SnapshotTiles.shared.wait(for: task, of: self)
     }
 
-    /// `response` with `must-revalidate`: MapLibre then never draws its copy of an expired tile before it has asked,
-    /// and what the gateway answers itself has no expiry. A map corrects what it drew first when the answer comes; a
-    /// picture is finished by then.
+    /// `response` with `must-revalidate`: MapLibre then asks before it uses its copy of an expired tile, and what the
+    /// gateway answers itself has no expiry. Without it a picture never finishes when the tile it started from is
+    /// followed by an empty answer, as after a region was removed.
     private static func askedAgain(_ status: Int, _ response: HTTPURLResponse, _ body: Data) -> TileAnswer? {
         var headers: [String: String] = [:]
         for case let (name as String, value as String) in response.allHeaderFields where name.lowercased() != "cache-control" {

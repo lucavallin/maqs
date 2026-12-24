@@ -12,6 +12,8 @@ struct SnapshotCamera: Sendable {
     private static let zooms = 0.0...22.0
     /// The zoom of a box of a single point.
     private static let pointZoom = 15.0
+    /// The closest a box is fitted. Without it a track of a few metres is a picture of a doorstep.
+    private static let closestFit = 17.0
     private static let sides = 1.0...4096.0
     private static let smallestRender = 64.0
 
@@ -32,7 +34,8 @@ struct SnapshotCamera: Sendable {
         try self.init(worldCenter: Self.world(center), zoom: zoom, size: size, scale: scale)
     }
 
-    /// Fits `bounds` inside `insets`; one that is negative or not finite counts as none. Throws
+    /// Fits `bounds` inside `insets`, no closer than zoom 17, a single point at 15; an inset that is negative or
+    /// not finite counts as none. Throws
     /// ``MapError/invalidSnapshotRequest`` for a box that is inverted or off the earth, insets that leave no room, or a
     /// size or scale out of range.
     init(bounds: BoundingBox, insets: EdgeInsets, size: CGSize, scale: Double) throws(MapError) {
@@ -47,7 +50,7 @@ struct SnapshotCamera: Sendable {
         let (low, high) = (Self.world(southWest), Self.world(northEast))
         // A side of no length fits at any zoom: log2 of infinity.
         let fit = min(log2(room.width / Self.worldSide / (high.x - low.x)), log2(room.height / Self.worldSide / (low.y - high.y)))
-        let zoom = Self.usable(zoom: fit.isFinite ? fit : Self.pointZoom, height: size.height)
+        let zoom = Self.usable(zoom: fit.isFinite ? min(fit, Self.closestFit) : Self.pointZoom, height: size.height)
         // The box goes in the middle of the room, which the insets move away from the picture's.
         let side = Self.worldSide * exp2(zoom)
         let middle = CGPoint(x: (low.x + high.x) / 2 + (right - left) / 2 / side,
