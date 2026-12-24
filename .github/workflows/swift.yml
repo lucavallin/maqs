@@ -216,7 +216,14 @@ jobs:
             SWIFT_TREAT_WARNINGS_AS_ERRORS=YES test > xcodebuild.log 2>&1
           status=$?
           set -e
-          fail() { echo "$1" >&2; tail -50 xcodebuild.log; exit 1; }
+          # The app's own log lines before an issue say why the test failed; the end of the log is minutes of other tests later.
+          fail() {
+            echo "$1" >&2
+            grep -m 5 -B 60 -A 10 'recorded an issue' xcodebuild.log | cut -c 1-500 || true
+            echo '--- the end of xcodebuild.log'
+            tail -50 xcodebuild.log
+            exit 1
+          }
           # Swift Testing's issue lines name the failing expectation and its file and line.
           grep -E '": error:|recorded an issue|Test run with|TEST (SUCCEEDED|FAILED)' xcodebuild.log || true
           if grep -q '": error:' xcodebuild.log || grep -qE 'Test run with .* failed|\*\* TEST FAILED \*\*' xcodebuild.log; then

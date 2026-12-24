@@ -752,6 +752,9 @@ def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
     assert "Test run with .* failed" in run and "TEST FAILED" in run
     assert "Test run with [1-9][0-9]* tests.* passed" in run
     assert "tail -50 xcodebuild.log" in run
+    # A failure prints what the log says around each issue, not only the end of the log.
+    issues = run.index("grep -m 5 -B 60 -A 10 'recorded an issue' xcodebuild.log")
+    assert run.index("fail() {") < issues < run.index("tail -50 xcodebuild.log")
     assert run.rstrip().endswith('exit "$status"')
 
 
