@@ -30,7 +30,7 @@ The tests read the `test` region's outputs from `Tests/MaqsTestSupport/Fixtures/
 
 ## Updating MapLibre
 
-MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Package.swift` allows `"7.1.0"..<"8.0.0"`; a new major version needs an ADR before the range moves. When `Package.resolved` moves MapLibre, by a Dependabot pull request or `swift package update maplibre-gl-native-distribution`, the same change:
+MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Package.swift` allows 7.1.x. Before the range takes a newer minor version, do the check its comment names; a new major version needs an ADR first. When `Package.resolved` moves MapLibre, by a Dependabot pull request or `swift package update maplibre-gl-native-distribution`, the same change:
 
 1. Reads MapLibre's iOS release notes for every version in between.
 2. Resolves the demo's `Package.resolved` again, as the README's [*Building & testing*](README.md#building--testing) says; `swift.yml` fails while the two pins differ.

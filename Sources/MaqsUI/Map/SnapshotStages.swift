@@ -1,8 +1,8 @@
 import Foundation
 internal import Synchronization
 
-/// What a still picture got to and when, for the log line of one that failed. One that waited in a single place while
-/// everything before it was quick hangs there; one that was slow all along met a slow machine.
+/// What a still picture got to and when, for its log line. One that waited in a single place while everything
+/// before it was quick hangs there; one that was slow all along met a slow machine.
 @MainActor final class SnapshotStages {
     /// What MapLibre reported, by domain and code: its message may name a file or a tile, which says where the picture looks.
     var error: String?
@@ -49,7 +49,8 @@ internal import Synchronization
 }
 
 /// When MapLibre had drawn the map, noted on its own queue: without it, a picture whose answers all came waited for
-/// MapLibre or the graphics processor.
+/// MapLibre or the graphics processor. Or for the main thread: MapLibre reads the sources' credits first, with WebKit,
+/// where a custom style's `url` source or a PMTiles file brings some.
 final class RenderedStage: Sendable {
     let time = Mutex<ContinuousClock.Instant?>(nil)
 }

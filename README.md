@@ -31,7 +31,7 @@ behind it.
 | | |
 |---|---|
 | **Package** | `Maqs`, Swift tools 6.2, iOS 18 and macOS 15; four library products |
-| **Dependencies** | one: MapLibre Native (7.1.0 up to the next major), linked by `MaqsUI` on iOS only; the other products use system frameworks only |
+| **Dependencies** | one: MapLibre Native (7.1.x), linked by `MaqsUI` on iOS only; the other products use system frameworks only |
 | **Map rendering** | iOS only; on macOS `MaqsUI` builds without MapLibre (ADR 0003) |
 | **Warnings** | errors, from the CI commands (`-Xswiftc -warnings-as-errors`), not from `Package.swift` (ADR 0018) |
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |

@@ -57,8 +57,9 @@ extension SharedGatewaySuite {
                              drawsCredits: Bool = false) -> MapSnapshotRequest {
             var request = MapSnapshotRequest(frame: .center(center, zoom: zoom), size: Self.size,
                                              drawsCredits: drawsCredits)
-            // The first picture of a process took 17 seconds on a CI runner, 13 of them unexplained: every answer had
-            // come and the main thread was free. MapLibre may have been compiling its shaders. No test waits this out.
+            // The first two pictures of a process took about 12 and 17 seconds on a CI runner. Every answer had come
+            // within half a second and the main thread was free after 12, so most of it is unexplained; MapLibre may
+            // have been compiling its shaders. No test waits this out.
             request.timeout = .seconds(60)
             return request
         }
@@ -329,12 +330,12 @@ extension SharedGatewaySuite {
         @Test func tilesThatDoNotComeInTimeAreLeftOut() async throws {
             let snapshotter = try await online { _, _, _, _ in nil }
             try await waitUntil { snapshotter.map.styles != nil }
-            // The first picture of a process can take long on a slow machine, so one is drawn before the time counts.
+            // The first two pictures of a process can take long on a slow machine: drawn before the time counts.
             GatewayState.shared.setOffline(true)
-            _ = try await snapshotter.snapshot(request())
+            for _ in 0..<2 { _ = try await snapshotter.snapshot(request()) }
             GatewayState.shared.setOffline(false)
             var request = request()
-            request.timeout = .seconds(15)
+            request.timeout = .seconds(30)
             let snapshot = try await snapshotter.snapshot(request)
             #expect(!snapshot.isComplete)
             #expect(AnyTileServer.asked > 0)

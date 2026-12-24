@@ -11,7 +11,10 @@ let package = Package(
         .library(name: "MaqsUI", targets: ["MaqsUI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/maplibre/maplibre-gl-native-distribution", "7.1.0"..<"8.0.0"),
+        // Not up to the next major version: `MapNetwork.setCacheSize` calls MapLibre without the completion its header
+        // asks for. Before allowing a newer minor version, check that `setMaximumAmbientCacheSize` in its
+        // `MLNOfflineStorage.mm` still takes nil, and that the test `aFullCacheIsUsedAgainAfterItIsCleared` passes.
+        .package(url: "https://github.com/maplibre/maplibre-gl-native-distribution", .upToNextMinor(from: "7.1.0")),
     ],
     // No target sets a warning flag: Xcode 26.6 adds its own warning suppression to a package an app depends on and
     // rejects a manifest flag beside it, so warnings are errors only on the command lines CI runs (ADR 0018).

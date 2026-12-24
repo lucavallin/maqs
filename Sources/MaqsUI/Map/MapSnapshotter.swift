@@ -123,7 +123,8 @@ import os
         let drawing = SnapshotDrawing(start: file, style: full, camera: camera, images: markers.images, stages: stages)
         guard let drawn = await drawing.image() else { throw .snapshotFailed }
         let missing = SnapshotTiles.shared.missing
-        logger.info("map snapshot drawn: \(missing, privacy: .public) tiles missing")
+        let progress = stages.progress(SnapshotTiles.shared.requests)
+        logger.info("map snapshot drawn: \(missing, privacy: .public) tiles missing, \(progress, privacy: .public)")
         let (image, drawsCredits) = await Self.finish(
             drawn, camera, credits: request.drawsCredits ? credits : [], dark: request.dark)
         return MapSnapshot(image: image, isComplete: missing == 0, credits: credits, drawsCredits: drawsCredits,
