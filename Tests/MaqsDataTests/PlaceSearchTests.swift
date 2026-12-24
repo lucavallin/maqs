@@ -96,9 +96,22 @@ import Testing
 
     @Test("a word with ss or ß is an OR of both spellings; other words are left as they are")
     func sharpSExpression() {
-        #expect(FullText.matchExpression(["monte", "gross"]) == #""monte" ("gross"* OR "groß"*)"#)
-        #expect(FullText.matchExpression(["weiß", "kugel"]) == #"("weiß" OR "weiss") "kugel"*"#)
+        #expect(FullText.matchExpression(["monte", "gross"]) == #""monte" AND ("gross"* OR "groß"*)"#)
+        #expect(FullText.matchExpression(["weiß", "kugel"]) == #"("weiß" OR "weiss") AND "kugel"*"#)
         #expect(FullText.matchExpression(["col"]) == #""col"*"#)
+    }
+
+    @Test("a word with ss or ß is found beside other words", arguments: [
+        ("passo rolle", 1), ("rolle passo", 1), ("PASSO — rol", 1), ("passo -", 1), ("paßo rolle", 1),
+        ("monte grossglockner", 2), ("großglockner monte", 2),
+    ])
+    func sharpSAmongOtherWords(text: String, id: Int64) async throws {
+        let directory = try TemporaryDirectory()
+        let places = try reader([
+            PlaceRow(id: 1, name: "Passo Rolle", coordinate: Self.point),
+            PlaceRow(id: 2, name: "Monte Großglockner", coordinate: Self.point),
+        ], in: directory)
+        #expect(try await places.search(text).map(\.featureID) == [id])
     }
 
     // MARK: Order and limits

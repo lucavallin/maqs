@@ -8,14 +8,20 @@ enum FullText {
         text.split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
-    /// Each word an FTS5 string (inner `"` doubled), the last a prefix, ANDed by juxtaposition: no user text reaches
-    /// FTS5 as syntax. A word with `ss` or `ß` is an OR of both spellings (``spellings(of:)``).
+    /// Each word an FTS5 string (inner `"` doubled), the last a prefix, joined with AND: no user text reaches FTS5 as
+    /// syntax. A word with `ss` or `ß` is an OR of both spellings (``spellings(of:)``).
+    ///
+    /// The AND is written out because FTS5 joins only strings by juxtaposition: beside a parenthesis it is a syntax
+    /// error. A written AND with a string that has no token, such as a dash, matches nothing, so words without a letter
+    /// or digit are left out unless there are no others.
     static func matchExpression(_ words: [String]) -> String {
-        words.enumerated().map { index, word in
+        let numbered = Array(words.enumerated())
+        let searchable = numbered.filter { $0.element.contains { $0.isLetter || $0.isNumber } }
+        return (searchable.isEmpty ? numbered : searchable).map { index, word in
             let star = index == words.count - 1 ? "*" : ""
             let terms = spellings(of: word).map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" + star }
             return terms.count == 1 ? terms[0] : "(" + terms.joined(separator: " OR ") + ")"
-        }.joined(separator: " ")
+        }.joined(separator: " AND ")
     }
 
     /// The word as typed and, when it holds `ß` or `ss`, with every one swapped for the other. The tokenizer folds case
