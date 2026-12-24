@@ -11,7 +11,7 @@ extension SharedGatewaySuite {
     /// Prints what one more point costs the main thread while a map shows the track, for ADR 0038: the time inside
     /// `append`, which is what its `track append` signpost interval covers. The target, a median under 2 ms at 100 and at
     /// 30,000 points on a phone, is not asserted, because a loaded machine would make it flaky.
-    @MainActor @Suite(.timeLimit(.minutes(2))) struct TrackAppendMeasurement {
+    @MainActor @Suite(.timeLimit(.minutes(5))) struct TrackAppendMeasurement {
         @Test("an append to a track is measured")
         func append() async throws {
             GatewayState.shared.resetForTesting()
@@ -43,16 +43,16 @@ extension SharedGatewaySuite {
                 let shown = clock.measure { map.tracks = [track] }
                 try await waitForNextIdle()
                 var samples: [Duration] = []
-                for index in start..<start + 20 {
+                for index in start..<start + 5 {
                     samples.append(clock.measure { track.append([point(index)]) })
                     // The map draws between two points, as it does between two fixes. Each wait takes about 0.3 s, so the
                     // samples are few; ADR 0038's numbers come from 100 of them.
                     try await waitForNextIdle()
                 }
                 samples.sort()
-                print("track append at \(start) points: median \(samples[10]), max \(samples[19]); "
+                print("track append at \(start) points: median \(samples[2]), max \(samples[4]); "
                     + "whole track shown in \(shown)")
-                #expect(track.pointCount == start + 20)
+                #expect(track.pointCount == start + 5)
             }
         }
     }

@@ -151,18 +151,27 @@ extension SharedGatewaySuite {
             let firstMap = try makeMap(maqs), secondMap = try makeMap(maqs)
             firstMap.tracks = [track]
             secondMap.tracks = [track]
-            let first = try await show(firstMap)
+            var first: MapHost? = try await show(firstMap)
             let second = try await show(secondMap)
             defer { second.close() }
-            let drawnFirst = try #require(source(first, "maqs-track-0-0")?.shape)
+            weak var firstLayers: TrackLayers?
+            firstLayers = first?.coordinator.trackLayers
+            let drawnFirst = try #require(first.flatMap { source($0, "maqs-track-0-0")?.shape })
             let drawnSecond = try #require(source(second, "maqs-track-0-0")?.shape)
 
             track.append(points(100..<200))
-            #expect(source(first, "maqs-track-0-0")?.shape !== drawnFirst)
+            #expect(first.flatMap { source($0, "maqs-track-0-0")?.shape } !== drawnFirst)
             #expect(source(second, "maqs-track-0-0")?.shape !== drawnSecond)
 
-            first.close()
-            firstMap.tracks = []
+            // The first map still has the track, so only its view going away ends the drawing.
+            try #require(firstLayers != nil)
+            first?.close()
+            first = nil
+            // SwiftUI lets go of the view a little later, and nothing observable says when.
+            while firstLayers != nil {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
             let before = try #require(source(second, "maqs-track-0-0")?.shape)
             track.append(points(200..<1_100))
             #expect(source(second, "maqs-track-0-0")?.shape !== before)

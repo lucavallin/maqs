@@ -1774,13 +1774,13 @@ In `austria-east`, half a point of that is a strip of Croatia around Čakovec. C
 | 30,000 | 0.8 / 0.9 / 1.1 ms | 0.4 / 0.6 ms |
 | 30,580, the chunk nearly full | 1.5 / 1.8 / 3.7 ms | 0.6 / 0.9 ms |
 
-The debug column comes from the test `TrackAppendMeasurement`, the release column from the demo's `track append` signposts with a point every 0.1 s, starting 60 to 70 points after the number in the row; the two rows with the chunk nearly full stop where the next chunk takes over. The medians at 100 and 30,000 points are under 2 ms, and the time follows how full the last chunk is and not how long the track is. In a debug build a nearly full first chunk goes over 2 ms.
+The debug column comes from the test `TrackAppendMeasurement`, the release column from the demo's `track append` signposts with a point every 0.1 s, starting 60 to 70 points after the number in the row; the two rows with the chunk nearly full stop where the next chunk takes over. The medians at 100 and 30,000 points are under 2 ms, and a track of 30,000 points costs no more per point than one of 100. A nearly full chunk costs more, but the two rows for one disagree: the first chunk of a short track took 1.4 ms in Release and 2.3 ms in debug, over the 2 ms, and an equally full one at 30,580 points 0.6 and 1.5 ms. That difference is unexplained, so how full the last chunk is does not account for the time on its own.
 
-The phone's numbers are **not measured**. The `track append` signpost interval is there for them.
+The phone's numbers are **not measured**. The `track append` signpost interval is there for them, and the phone run must include a nearly full chunk, in a short track and in a long one.
 
 **Consequences.**
 - A style load, the light and dark switch included, draws every chunk again in one go: 27 ms for 30,000 points in the debug build on the simulator.
-- Where two chunks meet, both draw a round cap on the same point. The line and its casing are opaque, so nothing shows; the glow is translucent and would be denser there, but the casing covers most of it and none could be seen in a screenshot.
+- Where two chunks meet, both draw a round cap on the same point. The line and its casing are opaque, so nothing shows. The glow on the dark style and the casing's edge on the light one, drawn at 25 %, are translucent and overlap there, so both would be denser; the casing covers most of either, and none could be seen in a screenshot.
 - An app that restores a track passes its points in one call. One call per point would draw the last chunk each time.
 
 **Rejected.**

@@ -61,7 +61,8 @@ struct MapStyles: Sendable, Equatable {
     }
 
     /// The tracks the app draws, above ``lines`` and below ``markers``. A track is an object: append points to it and every
-    /// map that has it draws them, without setting this again. Of two tracks with one id the last is drawn.
+    /// map that has it draws them, without setting this again. Of two tracks with one id the last is drawn. Each new
+    /// stretch of a track goes on top, so which of two crossing tracks covers the other can change while they grow.
     public var tracks: [MapTrack] = [] {
         didSet { coordinator?.showTracks() }
     }
