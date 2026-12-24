@@ -48,14 +48,17 @@ struct RoadGraph {
 
     private let files: [LayerFile]
     private let maximumSize: Int
-    /// The lookahead's own reading of a junction, with every road it has read. It has no other use here.
+    /// The lookahead's own reading of a junction, with every row it has read, among them some that ``roads`` has no use
+    /// for: a way's second row, or a road of no length. It has no other use here.
     private var walk: LookaheadWalk
     private var roads: [RoadSegment.ID: Road] = [:]
     private var branches: [Int64: [Branch]] = [:]
     /// Roads asked for by id that no open file holds.
     private var missing: Set<RoadSegment.ID> = []
+    /// What is kept beside the rows of ``walk``, in the units of a ``ReadBudget``.
+    private var ownSize = 0
     /// What is kept, in the units of a ``ReadBudget``.
-    private(set) var size = 0
+    var size: Int { ownSize + walk.size }
 
     init(files: [LayerFile], maximumSize: Int = RoadGraph.maximumSize) {
         self.files = files
@@ -70,7 +73,7 @@ struct RoadGraph {
     }
 
     private mutating func drop() {
-        (roads, branches, missing, size) = ([:], [:], [], 0)
+        (roads, branches, missing, ownSize) = ([:], [:], [], 0)
         walk = LookaheadWalk(files: files, distance: 0)
     }
 
@@ -189,10 +192,10 @@ struct RoadGraph {
         if missing.contains(id) { return nil }
         guard let stored = try SegmentRows.lookUp(id, in: files) else {
             missing.insert(id)
-            size += ReadBudget.row
+            ownSize += ReadBudget.row
             return nil
         }
-        return keep(stored, points: try walk.junctionPoints(of: stored))
+        return keep(stored, points: try walk.keep(stored))
     }
 
     /// Makes sure that road `id`, on which a place near `fix` was found before, is kept: ``road(_:)`` would read the
@@ -209,7 +212,7 @@ struct RoadGraph {
         do throws(QueryError) {
             entries = try walk.branches(at: point)
         } catch {
-            // What the walk has read by then isn't in `size`, and every further try would add to it.
+            // Every further try would add to what the walk has read by then.
             drop()
             throw error
         }
@@ -220,7 +223,7 @@ struct RoadGraph {
             found.append(Branch(road: entry.segment.id, direction: entry.direction, along: entry.along))
         }
         for node in point.nodes { branches[node] = found }
-        size += (found.count + 1) * ReadBudget.branch
+        ownSize += (found.count + 1) * ReadBudget.branch
         return found
     }
 
@@ -239,19 +242,13 @@ struct RoadGraph {
             return found.isEmpty ? nil : (known, found)
         }
         let file = files[index]
-        let statement = try file.connection.prepare("\(SegmentRows.select(file)) WHERE s.id = ?1")
-        defer { statement.reset() }
-        try statement.bind(row, at: 1)
-        guard try statement.step() else { return nil }
-        let columns = SegmentRows.row(statement)
+        let columns = try SegmentRows.row(row, in: file)
         let line = try SegmentRows.decode(columns, in: file)
         let found = spots(line, Self.offsets(of: line), columns.length)
         guard !found.isEmpty else { return nil }
         let segment = try SegmentRows.segment(columns, geometry: line, in: file)
-        let stored = SegmentRows.StoredSegment(segment: segment, rowID: row, file: file)
-        let points = try walk.junctionPoints(of: stored)
-        walk.segmentsRead[LookaheadWalk.RowKey(file: index, row: row)] = (stored, points)
-        return (keep(stored, points: points), found)
+        let stored = SegmentRows.StoredSegment(segment: segment, rowID: row, file: file, fileIndex: index)
+        return (keep(stored, points: try walk.keep(stored)), found)
     }
 
     /// Metres along `line` to each of its vertices.
@@ -266,12 +263,8 @@ struct RoadGraph {
         let segment = stored.segment
         let road = Road(stored: stored, offsets: Self.offsets(of: segment.geometry), points: points)
         roads[segment.id] = road
-        // A vertex takes 16 bytes and its offset 8.
-        size += ReadBudget.road + 24 * segment.geometry.count
-            + ReadBudget.row * (points.reduce(0) { $0 + $1.nodes.count } + segment.corners.count)
-        for text in [segment.name, segment.ref, segment.highway, segment.surface, segment.junction, segment.maxspeed] {
-            size += text?.utf8.count ?? 0
-        }
+        // The walk counts the rest: the road itself is held once.
+        ownSize += ReadBudget.row + 8 * road.offsets.count
         return road
     }
 }

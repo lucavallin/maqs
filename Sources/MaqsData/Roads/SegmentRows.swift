@@ -20,21 +20,24 @@ enum SegmentRows {
         var encodedGeometry: String
     }
 
-    /// What a junction asks of a `segments` row, without reading its texts.
+    /// What a junction asks of a `segments` row. Its texts stay in the file: SQLite sorts the rows, and would copy
+    /// those of every road there before the first one is counted.
     struct Ends {
+        static let columns = "s.id, s.osm_way_id, s.length_m, s.start_node, s.end_node"
+
         let rowID: Int64
         let wayID: Int64
         let length: Double
         let startNode: Int64
         let endNode: Int64
 
-        /// The current row of a statement that selected ``select(_:adding:)``.
+        /// The current row of a statement that selected ``columns`` first.
         init(_ statement: Statement) {
             rowID = statement.int64(at: 0)
             wayID = statement.int64(at: 1)
-            length = statement.double(at: 9)
-            startNode = statement.int64(at: 11)
-            endNode = statement.int64(at: 12)
+            length = statement.double(at: 2)
+            startNode = statement.int64(at: 3)
+            endNode = statement.int64(at: 4)
         }
     }
 
@@ -45,11 +48,14 @@ enum SegmentRows {
         let segment: RoadSegment
         let rowID: Int64
         let file: LayerFile
+        /// The place of ``file`` among the reader's files.
+        let fileIndex: Int
 
-        init(segment: RoadSegment, rowID: Int64, file: LayerFile) {
+        init(segment: RoadSegment, rowID: Int64, file: LayerFile, fileIndex: Int) {
             self.segment = segment
             self.rowID = rowID
             self.file = file
+            self.fileIndex = fileIndex
         }
     }
 
@@ -59,7 +65,7 @@ enum SegmentRows {
     /// many regions installed a rider's few roads that are gone would use up a step's budget. So each file's scan has a
     /// budget of its own.
     static func lookUp(_ id: RoadSegment.ID, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
-        for file in files {
+        for (index, file) in files.enumerated() {
             let found = try file.connection.budget.apart { () throws(QueryError) -> Int64? in
                 let scan = try file.connection.prepare(
                     "SELECT id FROM segments WHERE osm_way_id = ?1 ORDER BY id LIMIT 1")
@@ -67,12 +73,7 @@ enum SegmentRows {
                 try scan.bind(id, at: 1)
                 return try scan.step() ? scan.int64(at: 0) : nil
             }
-            guard let found else { continue }
-            let statement = try file.connection.prepare("\(select(file)) WHERE s.id = ?1")
-            defer { statement.reset() }
-            try statement.bind(found, at: 1)
-            guard try statement.step() else { continue }
-            return try stored(from: row(statement), in: file)
+            if let found { return try stored(found, ofFile: index, in: files) }
         }
         return nil
     }
@@ -94,34 +95,43 @@ enum SegmentRows {
             }
             let margin = QueryArea.rtreeMargin
             let box = QueryArea(stored: minLon - margin, minLat - margin, maxLon + margin, maxLat + margin)
-            for file in files {
-                let statement = try file.connection.prepare("\(select(file)) JOIN segments_rtree r ON r.id = s.id "
+            for (index, file) in files.enumerated() {
+                let statement = try file.connection.prepare(
+                    "SELECT s.id FROM segments s JOIN segments_rtree r ON r.id = s.id "
                     + "WHERE \(QueryArea.rtreeCondition) AND s.osm_way_id = ?5 ORDER BY s.id LIMIT 1")
                 defer { statement.reset() }
                 try box.bind(to: statement)
                 try statement.bind(segment.id, at: 5)
                 guard try statement.step() else { continue }
-                return try stored(from: row(statement), in: file)
+                return try stored(statement.int64(at: 0), ofFile: index, in: files)
             }
         }
         return try lookUp(segment.id, in: files)
     }
 
-    /// `row` with its geometry decoded and its corners read.
-    static func stored(from row: Row, in file: LayerFile) throws(QueryError) -> StoredSegment {
-        StoredSegment(segment: try segment(row, geometry: decode(row, in: file), in: file), rowID: row.rowID, file: file)
+    /// Row `rowID` of file `index`, with its geometry decoded and its corners read.
+    static func stored(
+        _ rowID: Int64, ofFile index: Int, in files: [LayerFile]
+    ) throws(QueryError) -> StoredSegment {
+        let file = files[index]
+        let row = try row(rowID, in: file)
+        return StoredSegment(
+            segment: try segment(row, geometry: decode(row, in: file), in: file), rowID: rowID, file: file,
+            fileIndex: index)
     }
 
-    /// The columns of ``Row``, from `segments s`, then `extra` as column 14 when given; `junction` is NULL in a file
-    /// without the column.
-    static func select(_ file: LayerFile, adding extra: String? = nil) -> String {
-        let junction = file.hasJunctionColumn ? "s.junction" : "NULL"
-        let tail = extra.map { ", \($0)" } ?? ""
-        return "SELECT s.id, s.osm_way_id, s.name, s.ref, s.highway, s.surface, \(junction), s.maxspeed, s.oneway, "
-            + "s.length_m, s.score, s.start_node, s.end_node, s.geometry\(tail) FROM segments s"
-    }
-
-    static func row(_ statement: Statement) -> Row {
+    /// Row `rowID`, which another query found. A query for many rows asks for their ids only, so that no text is read
+    /// before the ones of the row before it are counted.
+    static func row(_ rowID: Int64, in file: LayerFile) throws(QueryError) -> Row {
+        // `junction` is NULL in a file without the column.
+        let statement = try file.connection.prepare(
+            "SELECT id, osm_way_id, name, ref, highway, surface, \(file.hasJunctionColumn ? "junction" : "NULL"), "
+                + "maxspeed, oneway, length_m, score, start_node, end_node, geometry FROM segments WHERE id = ?1")
+        defer { statement.reset() }
+        try statement.bind(rowID, at: 1)
+        guard try statement.step() else {
+            throw .corruptData(file: file.fileName, detail: "segment \(rowID) is gone")
+        }
         let highway = statement.text(at: 4) ?? ""
         let junction = statement.text(at: 6)
         return Row(

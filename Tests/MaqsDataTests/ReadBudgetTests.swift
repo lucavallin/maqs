@@ -140,6 +140,52 @@ import Testing
         }
     }
 
+    @Test func whatTheWalkReadForNothingCountsAsKept() throws {
+        // Roads of no length lead nowhere, so none of the 100 becomes a branch or a road of the graph.
+        let url = try file([Way(100, [(1, 0, 0), (2, 100, 0)])] + star(100))
+        try LayerFileWriter.execute("UPDATE segments SET length_m = 0 WHERE osm_way_id >= 1000", in: url)
+        var graph = RoadGraph(files: try LayerFile.openAll([url], as: .curvature), maximumSize: 100_000)
+        let search = try RoadGraphSearch(from: place(100, 40), within: 80, in: &graph)
+        #expect(search.distance(to: place(100, 90)) != nil)
+        #expect(graph.size > 100 * ReadBudget.road)
+        graph.startStep()
+        #expect(graph.size == 0)
+    }
+
+    // MARK: Texts that nothing asks for
+
+    /// Makes the name of row `row` longer than a value may be, so that any query that reads it fails.
+    private func giveAnEndlessName(to row: Int64, in url: URL) throws {
+        try LayerFileWriter.execute(
+            "UPDATE segments SET name = replace(hex(zeroblob(8500000)), '0', 'n') WHERE id = \(row)", in: url)
+    }
+
+    @Test func aJunctionLeavesTheTextsOfARoadItKnowsInTheFile() throws {
+        // Way 200 is there twice, also as one that passes through. Only its first row is needed.
+        let side = Way(200, [(2, 100, 0), (4, 100, 100)])
+        let through = Way(300, [(5, 100, -100), (2, 100, 0), (6, 200, -100)])
+        let url = try file([Way(100, [(1, 0, 0), (2, 100, 0)]), side, side, through, through])
+        for row in [3, 5] as [Int64] { try giveAnEndlessName(to: row, in: url) }
+        var graph = try graph(url)
+        #expect(try graph.branches(at: junction((2, 100, 0))).map(\.road) == [100, 200, 300, 300])
+        try giveAnEndlessName(to: 2, in: url)
+        var needed = try self.graph(url)
+        #expect(throws: QueryError.self) { try needed.branches(at: junction((2, 100, 0))) }
+    }
+
+    @Test func theRoadsNearAPositionLeaveTheTextsOfASecondCopyInTheFile() async throws {
+        let (first, second) = (try file(Self.roads), directory.url.appending(path: "second.sqlite"))
+        try RoadNetwork(Self.roads).write(to: second, region: "second")
+        try giveAnEndlessName(to: 1, in: second)
+        let near = RoadNetwork.coordinate(x: 50, y: 0)
+        #expect(try await Roads(files: [first, second]).segments(near: near, within: 40).map(\.segment.id) == [100])
+        await #expect(throws: QueryError.self) {
+            _ = try await Roads(files: [second]).segments(near: near, within: 40)
+        }
+    }
+
+    // MARK: Long searches
+
     @Test func aLongChainOfTinyRoadsIsAnError() throws {
         var graph = try graph(file(chain(400)), limit: 300_000)
         #expect { _ = try RoadGraphSearch(from: place(1_000, 0), within: 1_500, in: &graph) } throws: { isOverTheLimit($0) }

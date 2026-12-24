@@ -194,9 +194,9 @@ extension LookaheadWalk {
             // the R*Tree's float32 rounding.
             let box = QueryArea(around: probe.coordinate, reaching: probe.slack)
             for (index, file) in files.enumerated() {
-                let ends = try file.connection.prepare("\(SegmentRows.select(file)) JOIN segments_rtree r "
-                    + "ON r.id = s.id WHERE \(QueryArea.rtreeCondition) AND (s.start_node = ?5 OR s.end_node = ?5) "
-                    + "ORDER BY s.id")
+                let ends = try file.connection.prepare("SELECT \(SegmentRows.Ends.columns) FROM segments s "
+                    + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition) "
+                    + "AND (s.start_node = ?5 OR s.end_node = ?5) ORDER BY s.id")
                 defer { ends.reset() }
                 try box.bind(to: ends)
                 try ends.bind(probe.node, at: 5)
@@ -206,20 +206,21 @@ extension LookaheadWalk {
                     if road.startNode == probe.node { ways.append((.forward, 0)) }
                     if road.endNode == probe.node { ways.append((.backward, road.length)) }
                     try search.add(road.wayID, ways, file: index) { () throws(QueryError) in
-                        try read(road.rowID, of: ends, file: index)
+                        try read(road.rowID, ofFile: index)
                     }
                 }
 
                 guard file.hasJunctions else { continue }
-                let through = try file.connection.prepare("\(SegmentRows.select(file, adding: "j.along_m")) "
+                let through = try file.connection.prepare(
+                    "SELECT \(SegmentRows.Ends.columns), j.along_m FROM segments s "
                     + "JOIN junctions j ON j.segment_id = s.id WHERE j.node = ?1 ORDER BY s.id, j.along_m")
                 defer { through.reset() }
                 try through.bind(probe.node, at: 1)
                 while try through.step() {
                     let road = SegmentRows.Ends(through)
-                    let along = try Self.rowAlong(through.double(at: 14), length: road.length, row: road.rowID, in: file)
+                    let along = try Self.rowAlong(through.double(at: 5), length: road.length, row: road.rowID, in: file)
                     try search.add(road.wayID, [(.forward, along), (.backward, along)], file: index) {
-                        () throws(QueryError) in try read(road.rowID, of: through, file: index)
+                        () throws(QueryError) in try read(road.rowID, ofFile: index)
                     }
                 }
             }
@@ -231,16 +232,13 @@ extension LookaheadWalk {
         }
     }
 
-    /// The current row of `statement`, row `rowID` of file `index`, read and given its junction points once per walk
-    /// (``segmentsRead``).
-    private mutating func read(_ rowID: Int64, of statement: Statement, file index: Int) throws(QueryError)
-        -> (stored: SegmentRows.StoredSegment, points: [JunctionPoint]) {
-        let key = RowKey(file: index, row: rowID)
-        if let known = segmentsRead[key] { return known }
-        let stored = try SegmentRows.stored(from: SegmentRows.row(statement), in: files[index])
-        let segment = (stored: stored, points: try junctionPoints(of: stored))
-        segmentsRead[key] = segment
-        return segment
+    /// Row `rowID` of file `index`, read and given its junction points once per walk (``segmentsRead``).
+    private mutating func read(
+        _ rowID: Int64, ofFile index: Int
+    ) throws(QueryError) -> (stored: SegmentRows.StoredSegment, points: [JunctionPoint]) {
+        if let known = segmentsRead[RowKey(file: index, row: rowID)] { return known }
+        let stored = try SegmentRows.stored(rowID, ofFile: index, in: files)
+        return (stored, try keep(stored))
     }
 
     /// Whether the walk may take `branch`: not against its effective one-way, unless `exempt`, and its first stretch

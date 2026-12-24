@@ -97,7 +97,9 @@ struct LookaheadWalk {
     /// The segments read for branches during this walk, with their junction points. The walk meets the segment it is
     /// on again at every junction it passes, and reading one decodes its geometry and queries its corners and its
     /// junction rows. The files are immutable and the walk lasts one call, so nothing here goes stale.
-    var segmentsRead: [RowKey: (stored: SegmentRows.StoredSegment, points: [JunctionPoint])] = [:]
+    private(set) var segmentsRead: [RowKey: (stored: SegmentRows.StoredSegment, points: [JunctionPoint])] = [:]
+    /// What ``segmentsRead`` takes, in the units of a ``ReadBudget``.
+    private(set) var size = 0
     /// The stretches travelled, by way id.
     private(set) var covered: [RoadSegment.ID: [Stretch]] = [:]
     private var reported: Set<CornerKey> = []
@@ -110,6 +112,21 @@ struct LookaheadWalk {
     init(files: [LayerFile], distance: Double) {
         self.files = files
         self.distance = distance
+    }
+
+    /// Adds `stored` to ``segmentsRead``.
+    ///
+    /// - Returns: Its junction points.
+    mutating func keep(_ stored: SegmentRows.StoredSegment) throws(QueryError) -> [JunctionPoint] {
+        let points = try junctionPoints(of: stored)
+        let segment = stored.segment
+        segmentsRead[RowKey(file: stored.fileIndex, row: stored.rowID)] = (stored, points)
+        size += ReadBudget.road + 16 * segment.geometry.count
+            + ReadBudget.row * (points.reduce(0) { $0 + $1.nodes.count } + segment.corners.count)
+        for text in [segment.name, segment.ref, segment.highway, segment.surface, segment.junction, segment.maxspeed] {
+            size += text?.utf8.count ?? 0
+        }
+        return points
     }
 
     /// Walks from `along` metres on `start` in `direction`, which may run against the segment's one-way: the walk
