@@ -120,11 +120,13 @@ extension MaqsMapView {
             map?.detach(self)
         }
 
-        /// Lets touches reach the map or pass it by. The markers' elements depend on it, so VoiceOver's list is made again.
+        /// Lets touches reach the map or pass it by. The markers' elements depend on it, so VoiceOver's list is made again
+        /// and VoiceOver is told to read it.
         func showInteraction() {
-            guard let map else { return }
+            guard let map, mapView.takesTouches != map.isInteractive else { return }
             mapView.takesTouches = map.isInteractive
             mapView.invalidateMarkerElements()
+            if mapView.window != nil { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
         }
 
         // MARK: Camera and location
@@ -178,19 +180,27 @@ extension MaqsMapView {
             mapView.setUserTrackingMode(MLNUserTrackingMode(mode), animated: true, completionHandler: nil)
         }
 
+        /// Whether the app's camera calls glide: not while the user has Reduce Motion on, which MapLibre does not look at.
+        var glides: Bool {
+            map?.seams.reducesMotion() != true
+        }
+
         /// Whether a camera change may animate. While MapLibre follows the location, each location or heading update
         /// cancels a running animation and moves on without its pitch, and without its bearing unless it follows the
         /// course, so a change made then would stop partway: it is made at once instead.
         private var cameraMayAnimate: Bool {
-            mapView.userTrackingMode == .none
+            mapView.userTrackingMode == .none && glides
         }
 
         func resetNorth() {
-            if cameraMayAnimate {
-                mapView.resetNorth()
-            } else {
+            guard mapView.userTrackingMode == .none else {
                 mapView.setDirection(0, animated: false)
+                return
             }
+            // `setDirection` without an animation does nothing below zoom 3.
+            let camera = mapView.camera
+            camera.heading = 0
+            mapView.setCamera(camera, animated: cameraMayAnimate)
         }
 
         /// Tilts the camera at the same distance from the centre, so the zoom stays.
@@ -210,7 +220,7 @@ extension MaqsMapView {
         func show(_ bounds: BoundingBox, animated: Bool) {
             let box = MLNCoordinateBounds(sw: CLLocationCoordinate2D(latitude: bounds.minLat, longitude: bounds.minLon),
                                           ne: CLLocationCoordinate2D(latitude: bounds.maxLat, longitude: bounds.maxLon))
-            mapView.setVisibleCoordinateBounds(box, edgePadding: .zero, animated: animated, completionHandler: nil)
+            mapView.setVisibleCoordinateBounds(box, edgePadding: .zero, animated: animated && glides, completionHandler: nil)
         }
 
         func provide(_ location: CLLocation) {

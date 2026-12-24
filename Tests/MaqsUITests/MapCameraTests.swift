@@ -78,11 +78,11 @@ extension SharedGatewaySuite {
             try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
         }
 
-        /// Follows the position from a first fix south of the centre, once the camera has flown there: the next fix then
+        /// Follows the location from a first fix south of the centre, once the camera has flown there: the next fix then
         /// moves the camera step by step, which cancels any camera animation that runs.
-        func followFromAFirstFix(_ map: MaqsMap, _ host: MapHost) async throws {
+        func followFromAFirstFix(_ map: MaqsMap, _ host: MapHost, mode: FollowMode = .position) async throws {
             let first = offset(TestRegion.center, lat: -0.004)
-            map.follow(.position)
+            map.follow(mode)
             map.provide(location(first))
             try await waitUntil { near(map.camera.center, first) }
             try await waitForIdle(host)

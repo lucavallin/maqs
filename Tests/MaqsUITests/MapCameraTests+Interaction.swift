@@ -85,10 +85,15 @@ extension SharedGatewaySuite.MapCameraTests {
         map.isInteractive = false
         var taps = 0
         map.onTap = { _ in taps += 1 }
+        map.onLongPress = { _ in taps += 1 }
         let host = try await MapHost.show(map)
         defer { host.close() }
         let recognizers = host.mapView.gestureRecognizers ?? []
+        let middle = CGPoint(x: host.mapView.bounds.midX, y: host.mapView.bounds.midY)
         try #require(touchedView(host) == nil)
+        host.coordinator.tap(at: middle)
+        host.coordinator.longPress(at: middle)
+        #expect(taps == 0)
 
         map.isInteractive = true
 
@@ -96,17 +101,43 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(host.mapView.gestureRecognizers == recognizers)
         #expect(recognizers.allSatisfy { $0.isEnabled })
         #expect(recognizers.contains(host.coordinator.tapRecognizer))
-        host.coordinator.tap(at: CGPoint(x: host.mapView.bounds.midX, y: host.mapView.bounds.midY))
-        #expect(taps == 1)
+        host.coordinator.tap(at: middle)
+        host.coordinator.longPress(at: middle)
+        #expect(taps == 2)
+    }
+
+    /// A finger already on the map when it is locked would go on moving it. Real touches are checked in the demo; here
+    /// a recognizer stands in for one under way.
+    @Test func lockingTheMapEndsAGestureUnderWay() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let gesture = SwitchedRecognizer(), unused = SwitchedRecognizer()
+        unused.isEnabled = false
+        host.mapView.addGestureRecognizer(gesture)
+        host.mapView.addGestureRecognizer(unused)
+        gesture.switches = []
+        unused.switches = []
+
+        map.isInteractive = false
+
+        #expect(gesture.switches == [false, true])
+        #expect(unused.switches.isEmpty)
+        #expect(host.mapView.decelerationRate == MLNMapViewDecelerationRate.immediate.rawValue, "or the map coasts on")
+
+        map.isInteractive = true
+
+        #expect(gesture.switches == [false, true])
+        #expect(host.mapView.decelerationRate == MLNMapViewDecelerationRate.normal.rawValue)
     }
 
     /// Interactive, MapLibre makes the user's location an adjustable button that zooms the map, and a marker is a button
     /// that taps it. On a map nobody can move both are text, still there to be read.
     @Test func voiceOverReadsANonInteractiveMapAsText() async throws {
+        var taps = 0
         let (map, host) = try await shownMap {
             $0.userLocation = .provided
             $0.markers = [MapMarker(id: "hut", coordinate: TestRegion.center, label: "Hut")]
-            $0.onTap = { _ in }
+            $0.onTap = { _ in taps += 1 }
         }
         defer { host.close() }
         let mapView = host.mapView
@@ -132,6 +163,8 @@ extension SharedGatewaySuite.MapCameraTests {
             #expect(found.accessibilityTraits.isDisjoint(with: [.button, .adjustable]))
         }
         #expect(!text.accessibilityActivate())
+        _ = button.accessibilityActivate()
+        #expect(taps == 0, "the button VoiceOver still holds taps nothing")
         #expect(place.accessibilityValue == adjustable.accessibilityValue)
         #expect(!place.accessibilityFrame.isEmpty)
         #expect(try puck() === place, "VoiceOver keeps its place")
@@ -147,6 +180,15 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(buttonAgain.accessibilityTraits.contains(.button))
         #expect(adjustableAgain.accessibilityTraits.contains([.button, .adjustable]))
         #expect(!adjustableAgain.accessibilityTraits.contains(.staticText))
+    }
+}
+
+/// Records how it is switched on and off.
+private final class SwitchedRecognizer: UIGestureRecognizer {
+    var switches: [Bool] = []
+
+    override var isEnabled: Bool {
+        didSet { switches.append(isEnabled) }
     }
 }
 #endif

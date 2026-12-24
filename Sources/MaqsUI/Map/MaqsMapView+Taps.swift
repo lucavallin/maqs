@@ -53,13 +53,14 @@ extension MaqsMapView.Coordinator {
 
     /// Hands the app a long press at `point` of the map view, with what lies around it as for a tap.
     func longPress(at point: CGPoint) {
-        guard let onLongPress = map?.onLongPress else { return }
+        guard mapView.takesTouches, let onLongPress = map?.onLongPress else { return }
         onLongPress(MapTap(coordinate: mapView.convert(point, toCoordinateFrom: mapView), hits: hits(at: point)))
     }
 
-    /// Hands the app a tap at `point` of the map view with what lies in the ``tapSide`` square around it.
+    /// Hands the app a tap at `point` of the map view with what lies in the ``tapSide`` square around it. A map that takes
+    /// no touches reports none, not even from a marker's button that VoiceOver still holds.
     func tap(at point: CGPoint) {
-        guard let onTap = map?.onTap else { return }
+        guard mapView.takesTouches, let onTap = map?.onTap else { return }
         onTap(MapTap(coordinate: mapView.convert(point, toCoordinateFrom: mapView), hits: hits(at: point)))
     }
 

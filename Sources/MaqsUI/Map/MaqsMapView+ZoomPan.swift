@@ -43,7 +43,7 @@ extension MaqsMapView.Coordinator {
         // `regionWillChangeWith` takes it, inside the call, when a move really starts.
         nextStep = target
         defer { nextStep = nil }
-        mapView.setCenter(target.center, zoomLevel: target.zoom, animated: map?.seams.reducesMotion() != true)
+        mapView.setCenter(target.center, zoomLevel: target.zoom, animated: glides)
     }
 
     /// Zooms at once and keeps following. The centre goes to the location in the same call, because a zoom alone would

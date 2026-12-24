@@ -15,9 +15,20 @@ import UIKit
 /// While ``takesTouches`` is off, touches pass the view by and VoiceOver cannot move the map either: MapLibre makes the
 /// user's location an adjustable button whose swipes zoom the map, so a ``LocationTextElement`` stands in for it.
 final class OrnamentlessMapView: MLNMapView {
-    /// Whether touches reach the map.
+    /// Whether touches reach the map. Turning it off also ends a gesture under way: a finger already on the map would
+    /// go on moving it. MapLibre would let the map coast after a gesture ended that way, so the coasting goes too.
     var takesTouches = true {
-        didSet { isUserInteractionEnabled = takesTouches }
+        didSet {
+            isUserInteractionEnabled = takesTouches
+            let rate: MLNMapViewDecelerationRate = takesTouches ? .normal : .immediate
+            decelerationRate = rate.rawValue
+            guard oldValue, !takesTouches else { return }
+            // UIKit cancels the gesture of a recognizer that is switched off.
+            for recognizer in gestureRecognizers ?? [] where recognizer.isEnabled {
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
+        }
     }
 
     /// Never on while ``takesTouches`` is off. MapLibre switches it off and on again itself when it turns a rotated map

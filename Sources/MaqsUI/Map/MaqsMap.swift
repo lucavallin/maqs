@@ -117,8 +117,9 @@ struct MapStyles: Sendable, Equatable {
 
     /// Whether touches reach the map: its pan, zoom, rotate and tilt gestures, ``onTap`` and ``onLongPress``. With `false`
     /// nobody can move the map by hand and a touch goes to what lies behind it, as for a map in a list row. The map
-    /// still draws, follows the location and obeys the app's calls, such as ``show(_:zoom:)``. VoiceOver then reads the
-    /// markers and the user's location as text, with nothing to activate or adjust.
+    /// still draws, follows the location and obeys the app's calls, such as ``show(_:zoom:)``. Turning it off ends a
+    /// gesture under way, so it can be done from ``onLongPress``. VoiceOver then reads the markers and the user's
+    /// location as text, with nothing to activate or adjust.
     ///
     /// The credits stay the app's to show: the data's licences ask for them on this map too. ``MapAttributionView`` is a
     /// view of its own, so it still takes taps over or beside such a map. Where touches cannot reach it either, under
@@ -318,7 +319,9 @@ struct MapStyles: Sendable, Equatable {
 
     /// Makes the camera follow the user's location, or stop with ``FollowMode/none``; ``followMode`` says what it
     /// does. Following needs the location shown: while ``userLocation`` is ``UserLocationMode/hidden`` only `.none`
-    /// does anything. A mode chosen before a ``MaqsMapView`` shows the map applies when it does.
+    /// does anything. A mode chosen before a ``MaqsMapView`` shows the map applies when it does. The map glides to the
+    /// location also under Reduce Motion, because MapLibre cannot be told to jump there; to get there without the
+    /// flight, show the location with ``show(_:zoom:)`` first.
     public func follow(_ mode: FollowMode) {
         guard mode == .none || userLocation != .hidden else {
             logger.debug("map follow ignored: the user's location is hidden")
@@ -333,13 +336,14 @@ struct MapStyles: Sendable, Equatable {
     }
 
     /// Turns the map to north. Following the heading or the course becomes following the position. While the camera
-    /// follows the location the map turns at once, because the next location would stop an animation partway.
+    /// follows the location the map turns at once, because the next location would stop an animation partway, and so it
+    /// does while the user has Reduce Motion on.
     public func resetNorth() {
         coordinator?.resetNorth()
     }
 
     /// Tilts the map `degrees` from looking straight down, kept within 0…60, at the same zoom; at once while the camera
-    /// follows the location, as ``resetNorth()`` turns. Not a number does nothing.
+    /// follows the location and under Reduce Motion, as ``resetNorth()`` turns. Not a number does nothing.
     public func setPitch(_ degrees: Double) {
         guard !degrees.isNaN else {
             logger.debug("map pitch ignored: not a number")
@@ -350,8 +354,9 @@ struct MapStyles: Sendable, Equatable {
 
     /// Centres the map on `coordinate` at `zoom`, or at the current zoom when it is `nil`, and stops following. Before a
     /// view with a size shows the map, from `onAppear` for example, the centre is kept and applied at that view's first
-    /// layout, unless a later ``show(_:)`` or ``show(_:zoom:)`` replaces it or ``follow(_:)`` starts following. A
-    /// coordinate off the earth or a zoom that is not finite does nothing.
+    /// layout, unless a later ``show(_:)`` or ``show(_:zoom:)`` replaces it or ``follow(_:)`` starts following. The map
+    /// glides there, or jumps while the user has Reduce Motion on. A coordinate off the earth or a zoom that is not
+    /// finite does nothing.
     public func show(_ coordinate: CLLocationCoordinate2D, zoom: Double?) {
         guard coordinate.isOnEarth, zoom?.isFinite ?? true else {
             logger.debug("map show ignored: the coordinate or the zoom is not valid")
@@ -367,8 +372,9 @@ struct MapStyles: Sendable, Equatable {
 
     /// Fits `bounds` in the view inside ``contentInsets`` and stops following. Before a view with a size shows the map,
     /// from `onAppear` for example, the box is kept and fitted at once at that view's first layout, unless a later
-    /// ``show(_:)`` or ``show(_:zoom:)`` replaces it or ``follow(_:)`` starts following. A box of one point zooms in as
-    /// far as the map goes; an inverted box or one off the earth does nothing.
+    /// ``show(_:)`` or ``show(_:zoom:)`` replaces it or ``follow(_:)`` starts following. The map glides there, or jumps
+    /// while the user has Reduce Motion on. A box of one point zooms in as far as the map goes; an inverted box or one
+    /// off the earth does nothing.
     public func show(_ bounds: BoundingBox) {
         let southWest = CLLocationCoordinate2D(latitude: bounds.minLat, longitude: bounds.minLon)
         let northEast = CLLocationCoordinate2D(latitude: bounds.maxLat, longitude: bounds.maxLon)

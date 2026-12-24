@@ -78,24 +78,26 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(map.camera.zoom < 0.5, "zoom \(map.camera.zoom)")
     }
 
-    @Test func zoomingKeepsFollowing() async throws {
+    @Test(arguments: [FollowMode.position, .course]) func zoomingKeepsFollowing(mode: FollowMode) async throws {
         let (map, host) = try await shownMap { $0.userLocation = .provided }
         defer { host.close() }
-        try await followFromAFirstFix(map, host)
+        try await followFromAFirstFix(map, host, mode: mode)
+        map.setPitch(45)
 
         map.zoom(by: 1)
 
         #expect(abs(host.mapView.zoomLevel - 14) < 0.01, "at once, or the next fix would stop it partway")
-        #expect(map.followMode == .position)
-        #expect(host.mapView.userTrackingMode == .follow)
+        #expect(map.followMode == mode)
 
         let next = offset(TestRegion.center, lat: -0.002, lon: 0.003)
-        map.provide(location(next))
+        map.provide(location(next, course: 90))
 
         try await waitForIdle(host)
         #expect(abs(host.mapView.zoomLevel - 14) < 0.01)
         #expect(isAt(host.mapView.centerCoordinate, next))
-        #expect(map.followMode == .position)
+        #expect(abs(host.mapView.direction - (mode == .course ? 90 : 0)) < 0.01, "heading \(host.mapView.direction)")
+        #expect(abs(host.mapView.camera.pitch - 45) < 0.01)
+        #expect(map.followMode == mode)
     }
 
     @Test func panningMovesTheCentreAndStopsFollowing() async throws {
@@ -182,17 +184,12 @@ extension SharedGatewaySuite.MapCameraTests {
     @Test func aCallDuringAMoveAddsToWhereItEnds() async throws {
         let (map, host) = try await shownMap()
         defer { host.close() }
-        let mapView = host.mapView, coordinator = host.coordinator
-        let idles = coordinator.idlesSinceStyleLoad
-
-        map.zoom(by: 1)
-        mapView.triggerRepaint()
-        // The camera reports nothing while it moves; idle ends the wait of a map that never moved.
-        while mapView.zoomLevel < 13.05, coordinator.idlesSinceStyleLoad == idles {
-            try Task.checkCancellation()
-            await Task.yield()
+        try await startMove(host) {
+            map.zoom(by: 1)
+        } isUnderway: {
+            host.mapView.zoomLevel > 13.05 && host.mapView.zoomLevel < 13.95
         }
-        #expect(mapView.zoomLevel > 13 && mapView.zoomLevel < 14, "zoom \(mapView.zoomLevel) is not underway")
+
         map.zoom(by: 1)
 
         try await waitForIdle(host)
@@ -317,6 +314,64 @@ extension SharedGatewaySuite.MapCameraTests {
 
         #expect(abs(host.mapView.zoomLevel - 15) < 1e-6)
         #expect(isAt(map.camera.center, expected))
+    }
+
+    @Test func underReduceMotionShowJumps() async throws {
+        let (map, host) = try await shownMap(reducesMotion: true)
+        defer { host.close() }
+        let target = offset(TestRegion.center, lat: 0.01, lon: 0.01)
+
+        map.show(target, zoom: 15)
+
+        #expect(isAt(host.mapView.centerCoordinate, target))
+        #expect(abs(host.mapView.zoomLevel - 15) < 0.01)
+
+        map.show(BoundingBox(minLon: 12.26, minLat: 46.11, maxLon: 12.32, maxLat: 46.15))
+
+        let shown = host.mapView.visibleCoordinateBounds
+        #expect(shown.sw.longitude <= 12.261 && shown.sw.latitude <= 46.111)
+        #expect(shown.ne.longitude >= 12.319 && shown.ne.latitude >= 46.149)
+    }
+
+    @Test func underReduceMotionSetPitchJumps() async throws {
+        let (map, host) = try await shownMap(reducesMotion: true)
+        defer { host.close() }
+
+        map.setPitch(45)
+
+        #expect(abs(host.mapView.camera.pitch - 45) < 0.01)
+        #expect(abs(host.mapView.zoomLevel - 13) < 0.01)
+    }
+
+    /// Below zoom 3 MapLibre refuses to turn a map without an animation.
+    @Test(arguments: [13.0, 2]) func underReduceMotionResetNorthJumps(zoom: Double) async throws {
+        let (map, host) = try await shownMap(reducesMotion: true)
+        defer { host.close() }
+        host.mapView.setDirection(90, animated: false)
+        host.mapView.setZoomLevel(zoom, animated: false)
+        try #require(abs(host.mapView.direction - 90) < 0.01)
+
+        map.resetNorth()
+
+        #expect(abs(signed(host.mapView.direction)) < 0.01, "heading \(host.mapView.direction)")
+        #expect(abs(host.mapView.zoomLevel - zoom) < 0.01)
+    }
+
+    /// MapLibre cannot be told to jump to the location, but it does not move a map that is there already.
+    @Test func underReduceMotionShowingTheLocationFirstAvoidsTheFlight() async throws {
+        let (map, host) = try await shownMap(reducesMotion: true) { $0.userLocation = .provided }
+        defer { host.close() }
+        let fix = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(fix))
+
+        map.follow(.position)
+        #expect(host.coordinator.cameraStep != nil, "MapLibre's flight")
+
+        map.show(fix, zoom: nil)
+        map.follow(.position)
+        #expect(host.coordinator.cameraStep == nil)
+        #expect(isAt(host.mapView.centerCoordinate, fix))
+        #expect(map.followMode == .position)
     }
 
     @Test func zoomAndPanMoveAMapThatIsNotInteractive() async throws {
