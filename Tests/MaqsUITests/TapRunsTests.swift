@@ -6,6 +6,7 @@ import Testing
     @Test func aTapTargetIsToldByItsSource() {
         #expect(TapTarget(source: "maqs-markers") == .marker)
         #expect(TapTarget(source: "maqs-lines") == .line)
+        #expect(TapTarget(source: "maqs-areas") == nil, "MapLibre is not asked about them")
         #expect(TapTarget(source: "maqs-track-12-3") == .track(number: 12))
         #expect(TapTarget(source: "maqs-track-") == nil)
         #expect(TapTarget(source: "maqs-trails-test") == .trail(region: "test"))

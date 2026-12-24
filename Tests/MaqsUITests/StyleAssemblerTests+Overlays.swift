@@ -56,8 +56,8 @@ extension StyleAssemblerTests {
                         {"id": "fill", "type": "fill", "source": "basemap", "source-layer": "land"}]}
             """.utf8)
         let style = try assemble(base, Self.inputs(terrain: nil, overlays: Self.overlays(["v"])))
-        #expect(Array(ids(style).prefix(9)) == [
-            "background", "fill", "maqs-trails-v-casing", "maqs-trails-v-line", "maqs-trails-v-selected",
+        #expect(Array(ids(style).prefix(10)) == [
+            "background", "fill", "maqs-areas", "maqs-trails-v-casing", "maqs-trails-v-line", "maqs-trails-v-selected",
             "maqs-places-v-names", "maqs-trails-v-plate", "maqs-places-v-markers", "maqs-lines-hidden",
         ])
     }

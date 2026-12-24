@@ -43,6 +43,8 @@ extension MaqsMapView {
         /// The markers and selection last set on `maqs-markers`, so an update that changes neither sets nothing; `nil`
         /// after a style load, which drops the data.
         @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
+        /// The map's areas in the loaded style; `nil` before one loads.
+        @ObservationIgnored var areaLayer: AreaLayer?
         /// The map's tracks in the loaded style; `nil` before one loads.
         @ObservationIgnored var trackLayers: TrackLayers?
         /// How often an assembled style loaded, and how often the map became idle since the last load, for whoever
@@ -332,6 +334,7 @@ extension MaqsMapView {
             markerImages = []
             shownMarkers = nil
             addOverlayImages(to: style, dark: dark)
+            loadAreas(into: style, dark: dark)
             showLines(on: style)
             loadTracks(into: style, dark: dark)
             showMarkers(on: style)

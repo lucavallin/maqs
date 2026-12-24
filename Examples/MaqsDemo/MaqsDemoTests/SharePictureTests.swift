@@ -11,15 +11,18 @@ import Testing
         center: CLLocationCoordinate2D(latitude: 46.1, longitude: 13.1), zoom: 12.5, heading: 40, pitch: 30,
         visibleBounds: BoundingBox(minLon: 13, minLat: 46, maxLon: 13.2, maxLat: 46.2))
 
-    @Test("the picture has the map's centre, zoom and scheme")
+    @Test("the picture has the map's centre, zoom, scheme and areas")
     func thePictureLooksWhereTheMapLooks() {
-        let request = SharePicture.request(camera: camera, lines: [], tracks: [], markers: [], accent: .orange, dark: true)
+        let area = MapArea(id: "a", polygons: [], color: .red)
+        let request = SharePicture.request(camera: camera, areas: [area], lines: [], tracks: [], markers: [], accent: .orange,
+                                           dark: true)
         guard case .center(let center, let zoom) = request.frame else {
             Issue.record("not centred")
             return
         }
         #expect(center.latitude == 46.1 && center.longitude == 13.1 && zoom == 12.5)
         #expect(request.dark && request.drawsCredits)
+        #expect(request.areas == [area])
     }
 
     @Test("a track goes in above the lines, with its gaps, in the accent unless it has a colour")
@@ -28,8 +31,8 @@ import Testing
         let plain = MapTrack(id: "a", segments: [[point, point], [point, point]], glows: true)
         let blue = MapTrack(id: "b", segments: [[point, point]], color: .blue, width: 8)
         let line = MapLine(id: "a", coordinates: [point, point])
-        let request = SharePicture.request(camera: camera, lines: [line], tracks: [plain, blue], markers: [], accent: .orange,
-                                           dark: false)
+        let request = SharePicture.request(camera: camera, areas: [], lines: [line], tracks: [plain, blue], markers: [],
+                                           accent: .orange, dark: false)
         #expect(request.lines.count == 3)
         #expect(request.lines[0] == line)
         // A line and a track with one id are both drawn.

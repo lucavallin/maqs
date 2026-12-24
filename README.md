@@ -216,7 +216,7 @@ if let area = try await areas.search("belluno").first {
 
 `RoadMatcher` weighs the positions of a ride together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
 
-`MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` from the `MaqsData` one):
+`MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` and `areas` from the `MaqsData` one):
 
 ```swift
 import MaqsCore
@@ -236,6 +236,9 @@ map.activeLineID = "track"                                    // the one line dr
 let recording = MapTrack(id: "recording")                     // a line that grows, at the same cost however long it is
 map.tracks = [recording]
 recording.append([here])                                      // each new fix; startNewSegment() leaves a gap
+if let area = try await areas.search("belluno").first, let outline = try await areas.outline(of: area.id) {
+    map.areas = [MapArea(id: String(area.id), polygons: outline.polygons, color: .purple, opacity: 0.4)] // filled, below the roads
+}
 map.markers = [MapMarker(id: "peak", coordinate: peak.coordinate, label: "Peak", rank: 2565)] // ranked: gives way when crowded
 map.onTap = { [weak map] tap in                               // what the tap touched, topmost first
     guard case .trail(let feature)? = tap.hits.first else { return }
@@ -283,11 +286,13 @@ A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active 
 
 A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it as a line with its id. `segments` gives the points back, to fit the camera to them for example.
 
+A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then costs little, because the map keeps the outlines, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
+
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 `isInteractive = false` makes a map nobody can move, for a list row for example: touches go to what lies behind it, `onTap` and `onLongPress` stay silent, VoiceOver reads its markers as text, and the app's calls still move it. The licences ask for the credits on that map too. `MapAttributionView` still takes taps there, as a view of its own; where touches can't reach it either, under `allowsHitTesting(false)` for example, show every one of `credits` or put them one tap away.
 
-`MapSnapshotter` draws still pictures: a `MapSnapshotRequest` says where to look (a centre and a zoom, or a box with room around it), the size in points and pixels per point, light or dark, and which lines and markers to draw. They look as on a map where none is active or selected, so give the line that matters a `color`; a track goes in as a `MapLine` of its `segments`, and a line in several colours as several lines end to end. The trails and places of the installed regions are not drawn. The credits are written along the bottom, unless the request's `drawsCredits` is false or the picture is too small for them (today's fit on 150 by 120 points, or on 210 by 80); whenever the picture's own `drawsCredits` is false, show its `credits` beside it. `point(for:)` says where a coordinate is, for drawing on top. A picture inside an installed region needs no network. Where a tile could not be had the picture is still drawn, with a hole and `isComplete` false. A call never takes longer than its `timeout` (15 s), the wait behind other pictures included. Ask while the app is in the foreground, for the size the picture is shown at: the largest, 4,096 pixels a side, takes some 200 MB while it is made. For a widget, draw it in the app and give the extension the image.
+`MapSnapshotter` draws still pictures: a `MapSnapshotRequest` says where to look (a centre and a zoom, or a box with room around it), the size in points and pixels per point, light or dark, and which areas, lines and markers to draw. They look as on a map where none is active or selected, so give the line that matters a `color`; a track goes in as a `MapLine` of its `segments`, and a line in several colours as several lines end to end. The trails and places of the installed regions are not drawn. The credits are written along the bottom, unless the request's `drawsCredits` is false or the picture is too small for them (today's fit on 150 by 120 points, or on 210 by 80); whenever the picture's own `drawsCredits` is false, show its `credits` beside it. `point(for:)` says where a coordinate is, for drawing on top. A picture inside an installed region needs no network. Where a tile could not be had the picture is still drawn, with a hole and `isComplete` false. A call never takes longer than its `timeout` (15 s), the wait behind other pictures included. Ask while the app is in the foreground, for the size the picture is shown at: the largest, 4,096 pixels a side, takes some 200 MB while it is made. For a widget, draw it in the app and give the extension the image.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
@@ -315,7 +320,8 @@ Before a package release, walk through it by hand on a simulator and on a device
 7. Elevation profile. The same sheet charts the ground along the line.
 8. Growing track. The round record button at the top right starts a synthetic recording that gets a point every tenth of a second, with a gap every 150 points; switch between light and dark while it runs. Launched with `-trackPoints 30000`, the demo starts with that many points already there. In Instruments, the `track append` interval (os_signpost, subsystem `com.lucavallin.maqs`) shows what each point costs.
 9. Share picture. The button under the round record button draws the middle of the map as a still picture, with the lines, the growing track and the credits on it, and opens it with a share button; do it in light and in dark, and once in airplane mode outside the installed region, where the sheet says that parts are empty.
-10. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
+10. Filled areas. With a region installed that has areas, a button under the picture button fills every municipality in one of five colours by the length of its roads, and a tap names the one under it. No release has areas yet: until then launch the demo on a simulator with `-boundaries <path>` and the path of a `<region>-boundaries.v1.sqlite` built locally.
+11. Accessibility. On the device, repeat steps 1, 5 and 6 with VoiceOver and the screen curtain on, then once at the largest accessibility text size: every control and marker is read, and the bottom bar shows its symbols only.
 
 ## Architecture
 
@@ -631,6 +637,7 @@ MaqsUI/
 │   ├── SnapshotCamera.swift       # where a still picture looks: fitting a box, a coordinate's place on it
 │   ├── SnapshotQueue.swift        # the turns of the pictures of the process; a value waited for once
 │   ├── SnapshotStyleFile.swift    # the protected temporary file a picture's style goes through
+│   ├── AreaLayer.swift            # the filled areas in the loaded style: the outlines when they change, else only colours
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
@@ -660,6 +667,7 @@ MaqsUI/
 │   │                              #   files, the content style
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
 ├── Content/
+│   ├── AreaFeatures.swift         # the app's areas: the outlines as GeoJSON, the colours as one style expression
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
 │   ├── TrackChunks.swift          # a growing track's points in chunks, each as GeoJSON; which ones changed
 │   ├── MarkerFeatures.swift       # the app's markers as GeoJSON, ranked
@@ -667,13 +675,13 @@ MaqsUI/
 │   ├── ImageDigests.swift         # one digest per image instance
 │   ├── MarkerAccessibility.swift  # the drawn markers read back for VoiceOver
 │   ├── TapRuns.swift              # the map's own layers a tap asks MapLibre about, in runs by source
-│   └── GeoJSONInput.swift         # input hygiene for lines and markers; the one coordinate check
+│   └── GeoJSONInput.swift         # input hygiene for areas, lines and markers; the one coordinate check
 ├── Attribution/
 │   ├── Credits.swift              # the credits for the layers being drawn
 │   ├── CreditsLabel.swift         # the credits written on a still picture
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
-├── Public/                        # MapConfiguration, MapStyle, MapLine, MapTrack, MapMarker,
+├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine, MapTrack, MapMarker,
 │                                  #   MarkerContent, MapOverlays, OverlayFeature, MapTap, MapHit, MapCamera, FollowMode,
 │                                  #   UserLocationMode, Connectivity, MapCredit, MapError, PointOfInterest,
 │                                  #   MapSnapshotRequest and MapSnapshot
@@ -719,13 +727,13 @@ Tests/
 │                                   #   SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
-└── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, lines,
+└── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, areas, lines,
     │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
     │                               #   templates, the pause, region offers, style loads, tap runs, pans, the camera,
     │                               #   tiles and queue of still pictures; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
     │                               #   and still pictures behind a network tripwire, and MapLibre's tile cache cleared;
-    │                               #   TrackAppendMeasurement prints timings
+    │                               #   TrackAppendMeasurement and AreaFillMeasurement print timings
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AnyTileServer, Pixels,
                                     #   AccessibilityTree, Waiting
 ```
@@ -751,6 +759,7 @@ Examples/MaqsDemo/
 │   ├── SightLineSheet.swift       # places along a bearing, the sight line, the profile
 │   ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
 │   ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
+│   ├── AreaFill.swift             # every municipality in one of five colours by its roads; -boundaries <path> adds a file
 │   ├── GrowingTrack.swift         # a synthetic recording, a point every 0.1 s, with gaps; -trackPoints <n> starts it
 │   ├── SharePicture.swift · SharePictureSheet.swift # a still picture of the map, with a share button
 │   ├── ProfileChart.swift         # the ground along the line
@@ -761,6 +770,7 @@ Examples/MaqsDemo/
 │   ├── PackSummary+DisplayName.swift · PlaceKind+DisplayName.swift
 │   └── Logging.swift
 └── MaqsDemoTests/
+    ├── AreaFillTests.swift        # the colour each municipality gets, the box around them
     ├── SharePictureTests.swift    # what a picture to share is asked for with
     ├── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
     └── RequestedPacksTests.swift  # the stored pack strings: the format, malformed entries, duplicates; which install drops a pack

@@ -31,6 +31,12 @@ final class DemoModel {
     private let trails: Trails
     /// Places along a bearing and place records over the installed places files.
     private let places: Places
+    /// The municipalities of the installed boundaries files.
+    private let areas: Areas
+    /// Whether an installed region has areas, so the map can fill them.
+    private(set) var hasAreas = false
+    /// The municipalities the map fills, or none.
+    private(set) var areaFill: AreaFill?
     /// Elevations from the installed terrain files and, elsewhere, online; `nil` until ``start()`` made it.
     private var terrain: Terrain?
     /// The sight line the map shows, with its profile and places; `nil` when none is shown.
@@ -40,7 +46,7 @@ final class DemoModel {
     private(set) var sightLineProblem: String?
     /// The sheet on screen, if any.
     var sheet: DemoSheet?
-    /// The last problem that is not a pack's own state, for the banner and for the regions sheet that covers it.
+    /// The last problem that is not a pack's own state, or what a tapped area is, for the banner and for the regions sheet that covers it.
     var message: String?
     @ObservationIgnored private var started = false
     /// The latest reload of the readers' files; the next one waits for it.
@@ -64,6 +70,7 @@ final class DemoModel {
         location = LocationPermission(manager: CLLocationManager())
         trails = try Trails(files: [])
         places = try Places(files: [])
+        areas = try Areas(files: [])
         map.overlays = Self.overlays
         map.onTap = { [weak self] tap in self?.handle(tap) }
     }
@@ -221,12 +228,15 @@ final class DemoModel {
     private func openInstalledFiles() async {
         var trailFiles: [URL] = []
         var placeFiles: [URL] = []
+        // Launched with `-boundaries <path>`, the demo also opens that file, for a region whose release has none yet.
+        var areaFiles = UserDefaults.standard.string(forKey: "boundaries").map { [URL(filePath: $0)] } ?? []
         var archives: [URL] = []
         for id in maqs.state.packs.keys.sorted(by: { String(describing: $0) < String(describing: $1) }) {
             guard let pack = await maqs.installedPack(id) else { continue }
             // The SQLite files; trails and places also list their map overlay, with the role "overlay".
             trailFiles += (pack.files[.trails] ?? []).filter { $0.role == nil }.map(\.url)
             placeFiles += (pack.files[.places] ?? []).filter { $0.role == nil }.map(\.url)
+            areaFiles += (pack.files[.boundaries] ?? []).map(\.url)
             archives += [Layer.terrain, .terrainHD].flatMap { pack.files[$0] ?? [] }.map(\.url)
         }
         // Each reader keeps its previous files when the new ones fail to open, so one failure leaves the others current.
@@ -241,11 +251,47 @@ final class DemoModel {
             report("The places files could not be opened", error)
         }
         do {
+            try await areas.setFiles(areaFiles)
+            hasAreas = !areaFiles.isEmpty
+        } catch {
+            report("The boundaries files could not be opened", error)
+        }
+        // The regions may be others now; the button fills theirs.
+        clearAreas()
+        do {
             try await terrain?.setArchives(archives)
         } catch {
             report("The terrain files could not be opened", error)
         }
-        logger.info("readers: \(trailFiles.count, privacy: .public) trails, \(placeFiles.count, privacy: .public) places, \(archives.count, privacy: .public) terrain files")
+        logger.info("readers: \(trailFiles.count, privacy: .public) trails, \(placeFiles.count, privacy: .public) places, \(areaFiles.count, privacy: .public) boundaries, \(archives.count, privacy: .public) terrain files")
+    }
+
+    // MARK: Areas
+
+    /// Fills every municipality of the installed regions by the length of its roads and shows them all, or takes the fill
+    /// off the map.
+    func toggleAreaFill() async {
+        guard areaFill == nil else {
+            clearAreas()
+            return
+        }
+        do {
+            let clock = ContinuousClock()
+            let start = clock.now
+            let fill = try await AreaFill.read(from: areas)
+            let read = clock.now - start
+            areaFill = fill
+            map.areas = fill.areas
+            logger.info("areas: \(fill.areas.count, privacy: .public) read in \(read, privacy: .public), handed to the map in \(clock.now - start - read, privacy: .public)")
+            if let bounds = fill.bounds { map.show(bounds) }
+        } catch {
+            report("The municipalities could not be read", error)
+        }
+    }
+
+    private func clearAreas() {
+        areaFill = nil
+        map.areas = []
     }
 
     // MARK: Pictures
@@ -255,8 +301,8 @@ final class DemoModel {
         guard !isDrawingPicture else { return }
         isDrawingPicture = true
         defer { isDrawingPicture = false }
-        let request = SharePicture.request(camera: map.camera, lines: map.lines, tracks: map.tracks, markers: map.markers,
-                                           accent: .orange, dark: dark)
+        let request = SharePicture.request(camera: map.camera, areas: map.areas, lines: map.lines, tracks: map.tracks,
+                                           markers: map.markers, accent: .orange, dark: dark)
         do {
             let snapshot = try await snapshotter.snapshot(request)
             logger.info("picture drawn, \(snapshot.isComplete ? "complete" : "with tiles missing", privacy: .public)")
@@ -333,7 +379,7 @@ final class DemoModel {
     }
 
     /// What a tap on the map does: in the sight line it selects a marker or a line; elsewhere it opens the record of
-    /// the trail or place under it. A tap on nothing clears the selection.
+    /// the trail or place under it, or names the filled area there. A tap on nothing clears the selection.
     private func handle(_ tap: MapTap) {
         logger.info("tap: \(tap.hits.count, privacy: .public) hits")
         // The two readers are separate actors, so an earlier lookup could finish last: this tap replaces it.
@@ -351,6 +397,7 @@ final class DemoModel {
         }
         guard let feature = tap.hits.lazy.compactMap(Self.overlayFeature).first else {
             map.selectedOverlayFeature = nil
+            if case .area(let id)? = tap.hits.last { message = areaFill?.descriptions[id] }
             return
         }
         openTask = Task { await open(feature) }
@@ -360,7 +407,7 @@ final class DemoModel {
         switch hit {
         case .trail(let feature): (feature, true)
         case .place(let feature): (feature, false)
-        case .marker, .line: nil
+        case .marker, .line, .area: nil
         }
     }
 

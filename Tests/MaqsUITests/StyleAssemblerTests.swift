@@ -191,9 +191,9 @@ import Testing
 
     @Test func worksOnAMinimalCustomStyle() throws {
         let style = try assemble(Self.minimal, Self.inputs(terrain: nil, overlays: Self.overlays(["v"])))
-        #expect(ids(style).prefix(14) == [
-            "background", "fill", "maqs-trails-v-casing", "maqs-trails-v-line", "maqs-trails-v-selected", "maqs-places-v-names",
-            "maqs-trails-v-plate", "maqs-places-v-markers",
+        #expect(ids(style).prefix(15) == [
+            "background", "fill", "maqs-areas", "maqs-trails-v-casing", "maqs-trails-v-line", "maqs-trails-v-selected",
+            "maqs-places-v-names", "maqs-trails-v-plate", "maqs-places-v-markers",
             "label", "label-brace", "label-other", "label-expr", "poi-amenity", "poi-tourism",
         ])
         #expect(ids(style).last == "maqs-markers-selected")

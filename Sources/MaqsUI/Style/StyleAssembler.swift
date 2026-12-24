@@ -2,14 +2,14 @@ import Foundation
 
 /// Turns a base style plus the run-time inputs into the one style JSON the map loads.
 ///
-/// The package's own layers (installed-region overlays and the content lines and markers) are part of the
-/// assembled JSON, so a style load needs only their data set again. Works on `JSONSerialization` values,
-/// not a model of the style specification: whatever the base style says and this type does not touch
-/// passes through unchanged.
+/// The package's own layers (installed-region overlays and the content areas, lines and markers) are part of the assembled
+/// JSON, so a style load needs only their data set again. Works on `JSONSerialization` values, not a model of the style
+/// specification: whatever the base style says and this type does not touch passes through unchanged.
 enum StyleAssembler {
     private typealias JSON = [String: Any]
 
     static let reservedPrefix = "maqs-"
+    static let transparent = "rgba(0,0,0,0)"
 
     static func assemble(_ base: Data, _ inputs: StyleInputs) throws(MapError) -> String {
         var style = try parse(base)
@@ -42,9 +42,11 @@ enum StyleAssembler {
         sources.merge(content.sources) { _, new in new }
         // Every overlay layer goes under the base map's labels: place and road names stay readable over the trails,
         // and the base map's labels, towns among them, always win label placement over the overlays' plates and places.
-        // Only the app's own lines and markers draw above them.
+        // Of the app's own content the lines and markers draw above them, and the areas below the roads.
         let firstSymbol = layers.firstIndex { $0["type"] as? String == "symbol" } ?? layers.endIndex
+        let firstRoad = layers.firstIndex { roadLayers.contains($0["source-layer"] as? String ?? "") } ?? layers.endIndex
         layers.insert(contentsOf: overlay.layers, at: firstSymbol)
+        layers.insert(areasLayer, at: min(firstRoad, firstSymbol))
         layers += content.layers
         style["sources"] = sources
         style["layers"] = layers
@@ -272,10 +274,20 @@ enum StyleAssembler {
 
     // MARK: Content
 
+    /// The Shortbread layers that hold the roads: the areas go below the first style layer that draws one, so above the land
+    /// cover, the hillshade and the water. In a style that draws none they go below the overlays.
+    private static let roadLayers: Set<String> = ["bridges", "street_polygons", "streets"]
+
+    /// The app's areas. The colours are not in the data but in this layer, set with it (``AreaFeatures/fillColor(_:)``).
+    private static var areasLayer: JSON {
+        ["id": "maqs-areas", "type": "fill", "source": "maqs-areas", "paint": ["fill-color": transparent]]
+    }
+
     private static func contentStyle(_ inputs: StyleInputs) -> (sources: JSON, layers: [JSON]) {
         let palette = Palette(inputs.content)
         let empty: JSON = ["type": "FeatureCollection", "features": [Any]()]
         let sources: JSON = [
+            "maqs-areas": ["type": "geojson", "data": empty] as JSON,
             "maqs-lines": ["type": "geojson", "data": empty] as JSON,
             "maqs-markers": ["type": "geojson", "data": empty] as JSON,
         ]

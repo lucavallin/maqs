@@ -1,7 +1,7 @@
 import CoreLocation
 import Foundation
 
-/// Shared input hygiene for the line and marker builders.
+/// Shared input hygiene for the area, line and marker builders.
 enum GeoJSONInput {
     /// Keeps the last element for each id, in the order of the last occurrences.
     static func lastWins<T>(_ items: [T], id: (T) -> String) -> [T] {
@@ -25,8 +25,8 @@ enum GeoJSONInput {
 
 extension CLLocationCoordinate2D {
     /// Whether the map can use the coordinate: finite, latitude within ±90 and longitude within ±180. The one check the
-    /// module makes, for lines, markers, the camera and the region offer: MapLibre crashes on NaN, and Apple documents
-    /// only the ranges for `CLLocationCoordinate2DIsValid`, so finiteness is checked explicitly.
+    /// module makes, for areas, lines, markers, the camera and the region offer: MapLibre crashes on NaN, and Apple
+    /// documents only the ranges for `CLLocationCoordinate2DIsValid`, so finiteness is checked explicitly.
     var isOnEarth: Bool {
         latitude.isFinite && longitude.isFinite && abs(latitude) <= 90 && abs(longitude) <= 180
     }

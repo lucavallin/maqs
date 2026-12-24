@@ -78,7 +78,7 @@ private struct BottomBar: View {
 }
 
 /// The app's own camera buttons, since the map draws no compass and no location button, the one that starts and stops a
-/// growing track, and the one that makes a picture of the map to share.
+/// growing track, the one that makes a picture of the map to share and, with areas installed, the one that fills them.
 private struct MapButtons: View {
     let model: DemoModel
     @Environment(\.colorScheme) private var colorScheme
@@ -118,6 +118,16 @@ private struct MapButtons: View {
             }
             .disabled(model.isDrawingPicture)
             .accessibilityLabel("Share picture")
+            if model.hasAreas {
+                Button {
+                    // Not stored: the model lives as long as the app, and the reading ends by itself.
+                    Task { await model.toggleAreaFill() }
+                } label: {
+                    Image(systemName: model.areaFill == nil ? "square.grid.2x2" : "square.grid.2x2.fill")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel(model.areaFill == nil ? "Fill the municipalities by their roads" : "Clear the municipalities")
+            }
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
     }

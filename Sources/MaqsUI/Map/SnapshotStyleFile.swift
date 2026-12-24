@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// The file a still picture's style goes through: MapLibre's snapshotter takes a URL, never the text. It holds the
-/// coordinates of the app's lines and markers, so it is protected, has a name that says nothing and is removed when the
+/// coordinates of the app's areas, lines and markers, so it is protected, has a name that says nothing and is removed when the
 /// picture is done, whatever came of it. One picture is drawn at a time, so the folder is its own: what a process that
 /// was killed left behind goes with the next snapshotter or picture.
 enum SnapshotStyleFile {

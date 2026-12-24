@@ -65,7 +65,7 @@ extension MaqsMapView.Coordinator {
     }
 
     /// Asks MapLibre once per ``TapRun``, from the top of the style down, so the hits are topmost first and each
-    /// knows its region. MapLibre returns a feature once per tile it lies in, so a hit is kept once.
+    /// knows its region, and looks up the area under the point itself. MapLibre returns a feature once per tile it lies in, so a hit is kept once.
     private func hits(at point: CGPoint) -> [MapHit] {
         guard let style = mapView.style else { return [] }
         let rect = CGRect(x: point.x - Self.tapSide / 2, y: point.y - Self.tapSide / 2,
@@ -83,6 +83,10 @@ extension MaqsMapView.Coordinator {
                 hits.append(hit)
             }
         }
+        // A line or a marker is hard to hit, an area is what the finger is on, so only the point itself counts. The areas
+        // lie under everything a run holds.
+        let touched = mapView.convert(point, toCoordinateFrom: mapView)
+        if let area = AreaFeatures.top(map?.areas ?? [], at: touched) { hits.append(.area(area)) }
         return hits
     }
 

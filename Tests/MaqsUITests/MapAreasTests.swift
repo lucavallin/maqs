@@ -1,0 +1,208 @@
+#if canImport(MapLibre)
+import CoreLocation
+import Foundation
+import MapLibre
+import MaqsTestSupport
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import MaqsCore
+@testable import MaqsUI
+
+extension SharedGatewaySuite {
+    /// The app's filled areas on real MapLibre views. The tiles go to a stub server that answers 404, so nothing but the
+    /// app's content is there.
+    @MainActor @Suite(.timeLimit(.minutes(1))) struct MapAreasTests {
+        private let server = StubServer()
+        private let directory: TemporaryDirectory
+        private let center = TestRegion.center
+
+        init() throws {
+            directory = try TemporaryDirectory()
+            GatewayState.shared.resetForTesting()
+            NetworkTripwire.reset()
+        }
+
+        private func makeMap() throws -> MaqsMap {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let seams = MapSeams(gatewaySession: server.configuration, connectivity: { AsyncStream { $0.yield(.online) } },
+                                 gatewayReadInterval: .milliseconds(20))
+            return try MaqsMap(maqs: maqs, configuration: MapConfiguration(accent: .orange), seams: seams)
+        }
+
+        private func show(_ map: MaqsMap) async throws -> MapHost {
+            let host = try await MapHost.show(map)
+            host.mapView.setCenter(center, zoomLevel: 14, animated: false)
+            try await host.waitUntilDrawn()
+            return host
+        }
+
+        /// `center` moved by the given degrees. At zoom 14 the view shows 0.008 degrees of longitude and 0.009 of latitude either
+        /// side of it, and a thousandth is about 23 and 34 points.
+        private func at(_ lon: Double, _ lat: Double = 0) -> CLLocationCoordinate2D {
+            CLLocationCoordinate2D(latitude: center.latitude + lat, longitude: center.longitude + lon)
+        }
+
+        /// A ring around the box from `west` to `east`, `reach` high either side of the centre.
+        private func ring(_ west: Double, _ east: Double, reach: Double = 0.006) -> [CLLocationCoordinate2D] {
+            [at(west, -reach), at(east, -reach), at(east, reach), at(west, reach), at(west, -reach)]
+        }
+
+        private func source(_ host: MapHost) throws -> MLNShapeSource {
+            try #require(host.mapView.style?.source(withIdentifier: "maqs-areas") as? MLNShapeSource)
+        }
+
+        /// The ids of the areas in the tiles MapLibre has made.
+        private func filled(_ host: MapHost) throws -> Set<String> {
+            Set(try source(host).features(matching: nil).compactMap { $0.attribute(forKey: "maqs_id") as? String })
+        }
+
+        /// The colours the loaded style fills with, as style JSON.
+        private func fillColor(_ host: MapHost) throws -> String {
+            let layer = try #require(host.mapView.style?.layer(withIdentifier: "maqs-areas") as? MLNFillStyleLayer)
+            let object = layer.fillColor.mgl_jsonExpressionObject
+            return String(decoding: try JSONSerialization.data(withJSONObject: object, options: .fragmentsAllowed), as: UTF8.self)
+        }
+
+        private func waitForNextIdle(_ host: MapHost) async throws {
+            let coordinator = host.coordinator
+            let idles = coordinator.idlesSinceStyleLoad
+            host.mapView.triggerRepaint()
+            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+        }
+
+        private func tap(_ host: MapHost, _ coordinate: CLLocationCoordinate2D) -> [MapHit] {
+            var hits: [MapHit] = []
+            host.map.onTap = { hits = $0.hits }
+            host.coordinator.tap(at: host.mapView.convert(coordinate, toPointTo: host.mapView))
+            return hits
+        }
+
+        // MARK: Looks
+
+        @Test func anAreasColourFollowsTheColourScheme() async throws {
+            let map = try makeMap()
+            let adaptive = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .blue : .red })
+            map.areas = [MapArea(id: "own", polygons: [[ring(-0.01, 0)]], color: adaptive, opacity: 0.5)]
+            let host = try await show(map)
+            defer { host.close() }
+            #expect(try fillColor(host).contains("255,0,0,0.5"))
+            let coordinator = host.coordinator
+            let loads = coordinator.styleLoads
+
+            host.setInterfaceStyle(.dark)
+
+            try await waitUntil { coordinator.styleLoads > loads && coordinator.loadedStyle == map.styles?.dark }
+            let dark = try fillColor(host)
+            #expect(dark.contains("0,0,255,0.5") && !dark.contains("255,0,0,0.5"))
+        }
+
+        /// Whoever starts the load: the scheme, and here a new label language, drop what was set at run time.
+        @Test func areasSurviveAStyleLoad() async throws {
+            let map = try makeMap()
+            map.areas = [MapArea(id: "a", polygons: [[ring(-0.01, 0)]], color: .red), MapArea(id: "b", polygons: [[ring(0, 0.01)]])]
+            let host = try await show(map)
+            defer { host.close() }
+            try #require(try filled(host) == ["a", "b"])
+            let colors = try fillColor(host)
+            let coordinator = host.coordinator
+            let loads = coordinator.styleLoads
+
+            map.configuration.labelLanguage = "de"
+
+            try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
+            #expect(try filled(host) == ["a", "b"])
+            #expect(try fillColor(host) == colors)
+            #expect(tap(host, at(-0.005)) == [.area("a")])
+        }
+
+        /// A few thousand outlines are megabytes, so a change of looks alone must not set them again: the source keeps what
+        /// the test put there.
+        @Test func aNewColourLeavesTheOutlinesAlone() async throws {
+            let map = try makeMap()
+            map.areas = [MapArea(id: "a", polygons: [[ring(-0.01, 0)]]), MapArea(id: "b", polygons: [[ring(0, 0.01)]])]
+            let host = try await show(map)
+            defer { host.close() }
+            try #require(try filled(host) == ["a", "b"])
+            let loads = host.coordinator.styleLoads
+            try source(host).shape = MLNShapeCollectionFeature(shapes: [])
+            try await waitForNextIdle(host)
+            try #require(try filled(host).isEmpty)
+
+            map.areas[0] = MapArea(id: "a", polygons: map.areas[0].polygons, color: Color(uiColor: .green), opacity: 1)
+            try await waitForNextIdle(host)
+            let colors = try fillColor(host)
+            #expect(colors.contains("0,255,0"), "\(colors)")
+            #expect(try filled(host).isEmpty, "the map set the outlines it already showed again")
+
+            map.areas[1] = MapArea(id: "b", polygons: [[ring(0.002, 0.01)]])
+            try await waitForNextIdle(host)
+            #expect(try filled(host) == ["a", "b"])
+            #expect(host.coordinator.styleLoads == loads)
+        }
+
+        /// After a style MapLibre cannot parse, the map has no style until the last good one is back.
+        @Test func areasSetWhileTheMapHasNoStyleAreFilledOnceItHasOne() async throws {
+            let map = try makeMap()
+            let host = try await show(map)
+            defer { host.close() }
+            let coordinator = host.coordinator
+            let loads = coordinator.styleLoads
+
+            coordinator.apply("{", dark: false)
+            try #require(coordinator.styleLoads == loads)
+            map.areas = [MapArea(id: "a", polygons: [[ring(-0.01, 0)]])]
+            try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
+
+            #expect(try filled(host) == ["a"])
+        }
+
+        // MARK: Taps
+
+        @Test func aTapReportsTheAreaBelowLinesAndMarkers() async throws {
+            let map = try makeMap()
+            map.areas = [MapArea(id: "ground", polygons: [[ring(-0.01, 0.01)]])]
+            map.lines = [MapLine(id: "route", coordinates: [at(-0.02), at(0.02)])]
+            map.markers = [MapMarker(id: "summit", coordinate: center)]
+            let host = try await show(map)
+            defer { host.close() }
+
+            #expect(tap(host, center) == [.marker("summit"), .line("route"), .area("ground")])
+            #expect(tap(host, at(0, 0.005)) == [.area("ground")])
+            #expect(tap(host, at(0, 0.0064)) == [], "beside the area, though the 44 points around the tap reach it")
+        }
+
+        /// An area is what lies under the finger, not what is near it: next to a border only the one touched counts.
+        @Test func aTapNextToABorderReportsOneArea() async throws {
+            let map = try makeMap()
+            map.areas = [MapArea(id: "west", polygons: [[ring(-0.01, 0)]]), MapArea(id: "east", polygons: [[ring(0, 0.01)]])]
+            let host = try await show(map)
+            defer { host.close() }
+
+            #expect(tap(host, at(-0.0002)) == [.area("west")])
+            #expect(tap(host, at(0.0002)) == [.area("east")])
+        }
+
+        /// Of two areas on one spot the later one is on top. A hole is not part of its area, and an area that cannot be seen
+        /// answers all the same.
+        @Test func aTapReportsTheAreaOnTop() async throws {
+            let map = try makeMap()
+            map.areas = [
+                MapArea(id: "under", polygons: [[ring(-0.01, 0.01)]], opacity: 0),
+                MapArea(id: "over", polygons: [[ring(-0.006, 0.006), ring(-0.002, 0.002, reach: 0.004)]]),
+            ]
+            let host = try await show(map)
+            defer { host.close() }
+
+            #expect(tap(host, at(-0.004)) == [.area("over")])
+            #expect(tap(host, center) == [.area("under")])
+            #expect(tap(host, at(0.008)) == [.area("under")])
+
+            map.areas.reverse()
+            try await waitForNextIdle(host)
+            #expect(tap(host, at(-0.004)) == [.area("under")])
+        }
+    }
+}
+#endif

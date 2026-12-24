@@ -4,10 +4,10 @@ import MaqsCore
 import SwiftUI
 import UIKit
 
-/// What a still picture of the map shows, for ``MapSnapshotter/snapshot(_:)``: where it looks, its size, and the lines
-/// and markers on it.
+/// What a still picture of the map shows, for ``MapSnapshotter/snapshot(_:)``: where it looks, its size, and the areas,
+/// lines and markers on it.
 ///
-/// The picture looks straight down with north at the top. The lines and markers look as they do on a ``MaqsMap`` where
+/// The picture looks straight down with north at the top. The areas, lines and markers look as they do on a ``MaqsMap`` where
 /// none of them is active or selected, so a line without a colour of its own is grey: give the one that matters a
 /// ``MapLine/color``. A ``MapTrack`` goes in as a line of its ``MapTrack/segments``. The trails and places of the
 /// installed regions are not drawn.
@@ -32,6 +32,8 @@ public struct MapSnapshotRequest: Sendable {
     public var scale: Double
     /// Whether the picture is drawn in the dark style.
     public var dark: Bool
+    /// The areas on the picture, filled as ``MaqsMap/areas`` are, under the roads.
+    public var areas: [MapArea]
     /// The lines on the picture, drawn as ``MaqsMap/lines`` are.
     public var lines: [MapLine]
     /// The markers on the picture, drawn as ``MaqsMap/markers`` are, above the lines.
@@ -50,18 +52,20 @@ public struct MapSnapshotRequest: Sendable {
     ///   - size: The size of the picture in points.
     ///   - scale: The pixels per point, 1 to 3.
     ///   - dark: Whether the picture is drawn in the dark style.
+    ///   - areas: The areas on the picture.
     ///   - lines: The lines on the picture.
     ///   - markers: The markers on the picture.
     ///   - drawsCredits: Whether the credits are written on the picture.
     ///   - timeout: The longest the whole call may take, the wait behind other pictures included.
     public init(
-        frame: Frame, size: CGSize, scale: Double = 2, dark: Bool = false, lines: [MapLine] = [],
-        markers: [MapMarker] = [], drawsCredits: Bool = true, timeout: Duration = .seconds(15)
+        frame: Frame, size: CGSize, scale: Double = 2, dark: Bool = false, areas: [MapArea] = [],
+        lines: [MapLine] = [], markers: [MapMarker] = [], drawsCredits: Bool = true, timeout: Duration = .seconds(15)
     ) {
         self.frame = frame
         self.size = size
         self.scale = scale
         self.dark = dark
+        self.areas = areas
         self.lines = lines
         self.markers = markers
         self.drawsCredits = drawsCredits
@@ -79,7 +83,7 @@ public struct MapSnapshot: Sendable {
     /// device was offline, or online tiles are off or paused. False too where a map has a hole: an installed region
     /// without the layer, or whose file cannot be read, and a base pack that does not hold the tile. True where an
     /// installed region's file, or the provider, says that there is nothing on a tile, and where the picture used the
-    /// copy an earlier one kept. The lines and markers are on the picture either way, so an app can show an incomplete
+    /// copy an earlier one kept. The areas, lines and markers are on the picture either way, so an app can show an incomplete
     /// one and ask again later. Letters that the bundled fonts lack are left out and do not count.
     public let isComplete: Bool
     /// The credits of the sources the picture draws, whether or not they are written on it.

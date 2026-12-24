@@ -8,7 +8,8 @@ import MaqsCore
 @MainActor
 enum Demo {
     static let maqs = Result<Maqs, any Error> {
-        var configuration = MaqsConfiguration(layers: [.basemap, .landcover, .terrain, .trails, .places], userAgent: userAgent)
+        var configuration = MaqsConfiguration(layers: [.basemap, .landcover, .terrain, .trails, .places, .boundaries],
+                                               userAgent: userAgent)
         configuration.backgroundSessionIdentifier = "com.lucavallin.maqs.demo.downloads"
         // Launched with `-onlineTiles NO`, the package hands out no online source: no tile request leaves the device.
         // The argument arrives as the string "NO", which `bool(forKey:)` reads and a cast to Bool does not.

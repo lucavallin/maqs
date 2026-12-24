@@ -140,6 +140,45 @@ extension SharedGatewaySuite {
             #expect(color == Pixels.Color(red: 0x8A, green: 0x8F, blue: 0x96))
         }
 
+        /// A picture's areas are filled as a map's: the colour of the scheme, the hole left open, a line above the fill.
+        @Test(arguments: [false, true])
+        func aStillImageShowsAreas(dark: Bool) async throws {
+            func ring(_ west: Double, _ south: Double, _ east: Double, _ north: Double) -> [CLLocationCoordinate2D] {
+                [(west, south), (east, south), (east, north), (west, north), (west, south)].map {
+                    CLLocationCoordinate2D(latitude: $0.1, longitude: $0.0)
+                }
+            }
+            let adaptive = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .blue : .red })
+            var request = MapSnapshotRequest(frame: .center(Self.elsewhere, zoom: 13), size: Self.size, dark: dark, drawsCredits: false)
+            let snapshotter = try await offlineInTheRegion()
+            let plain = try Pixels(try await snapshotter.snapshot(request).image)
+            request.areas = [
+                MapArea(id: "holed", polygons: [[ring(13.18, 46.59, 13.2, 46.61), ring(13.188, 46.598, 13.192, 46.602)]],
+                        color: adaptive, opacity: 1),
+                MapArea(id: "tinted", polygons: [[ring(13.2, 46.59, 13.22, 46.61)]], color: adaptive, opacity: 0.5),
+            ]
+            request.lines = [MapLine(id: "line", coordinates: [
+                CLLocationCoordinate2D(latitude: 46.605, longitude: 13.18), CLLocationCoordinate2D(latitude: 46.605, longitude: 13.22),
+            ], color: Color(.sRGB, red: 0, green: 1, blue: 0), width: 6)]
+            let snapshot = try await snapshotter.snapshot(request)
+            try keep(snapshot, "areas-\(dark ? "dark" : "light")")
+            let drawn = try Pixels(snapshot.image)
+            func color(_ pixels: Pixels, _ latitude: Double, _ longitude: Double) throws -> Pixels.Color {
+                try pixels.color(at: snapshot.point(for: CLLocationCoordinate2D(latitude: latitude, longitude: longitude)))
+            }
+            #expect(try color(drawn, 46.596, 13.19) == Pixels.Color(red: dark ? 0 : 255, green: 0, blue: dark ? 255 : 0))
+            #expect(try color(drawn, 46.6, 13.19) == color(plain, 46.6, 13.19), "the hole shows the map")
+            #expect(try color(drawn, 46.605, 13.19) == Pixels.Color(red: 0, green: 255, blue: 0), "the line lies on the fill")
+            // Half of the colour and half of the map under it.
+            let (tint, ground) = (try color(drawn, 46.6, 13.21), try color(plain, 46.6, 13.21))
+            let expected = [(ground.red, dark ? 0 : 255), (ground.green, 0), (ground.blue, dark ? 255 : 0)].map {
+                (Int($0.0) + $0.1) / 2
+            }
+            for (channel, wanted) in zip([tint.red, tint.green, tint.blue], expected) {
+                #expect(abs(Int(channel) - wanted) <= 2)
+            }
+        }
+
         @Test func lightAndDarkDiffer() async throws {
             let snapshotter = try await offlineInTheRegion()
             var request = request()

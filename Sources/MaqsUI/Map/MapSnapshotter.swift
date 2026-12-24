@@ -89,9 +89,12 @@ import os
         let style = try await styles().json(dark: request.dark)
         let credits = map.credits
         let markers = markers(request)
+        let areaColors = AreaFeatures.colors(
+            of: request.areas, accent: map.accentColor(dark: request.dark).sRGBValue ?? 0, dark: request.dark)
         let colors = LineFeatures.colors(of: request.lines, dark: request.dark)
         defer { SnapshotStyleFile.remove() }
-        let file = try await Self.write(style, lines: request.lines, colors: colors, markers: markers.keys)
+        let file = try await Self.write(style, areas: request.areas, areaColors: areaColors, lines: request.lines,
+                                        colors: colors, markers: markers.keys)
         guard !Task.isCancelled else { throw .snapshotFailed }
 
         SnapshotTiles.shared.begin()
@@ -146,12 +149,14 @@ import os
         return (keys, images)
     }
 
-    /// Builds the style and writes it off the main actor: a long line is megabytes of GeoJSON.
+    /// Builds the style and writes it off the main actor: a long line or many areas are megabytes of GeoJSON.
     @concurrent private nonisolated static func write(
-        _ style: String, lines: [MapLine], colors: [MapLine.ID: String], markers: [MarkerKey]
+        _ style: String, areas: [MapArea], areaColors: [MapArea.ID: String], lines: [MapLine],
+        colors: [MapLine.ID: String], markers: [MarkerKey]
     ) async throws(MapError) -> URL {
         try SnapshotStyleFile.write(StyleAssembler.snapshot(
-            style, lines: LineFeatures.geoJSON(lines, activeID: nil, colors: colors),
+            style, areas: AreaFeatures.geoJSON(areas), areaColor: AreaFeatures.fillColor(areaColors),
+            lines: LineFeatures.geoJSON(lines, activeID: nil, colors: colors),
             markers: MarkerFeatures.geoJSON(markers, selectedID: nil)))
     }
 

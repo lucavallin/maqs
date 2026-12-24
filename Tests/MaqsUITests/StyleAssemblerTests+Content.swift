@@ -21,11 +21,41 @@ extension StyleAssemblerTests {
 
     @Test func contentSourcesAreEmptyGeoJSON() throws {
         let style = try bundled(dark: false, Self.inputs())
-        for name in ["maqs-lines", "maqs-markers"] {
+        for name in ["maqs-areas", "maqs-lines", "maqs-markers"] {
             let source = try #require(sources(style)[name] as? JSON)
             #expect(source["type"] as? String == "geojson")
             #expect(json(source["data"]) == #"{"features":[],"type":"FeatureCollection"}"#)
         }
+    }
+
+    /// The fill covers the ground, water included, and nothing that is drawn on it: the roads, the overlays and the labels.
+    @Test(arguments: [false, true])
+    func areasSitBelowRoadsAndLabels(dark: Bool) throws {
+        let style = try bundled(dark: dark, Self.inputs(dark: dark, overlays: Self.overlays(["veneto"])))
+        let all = layers(style)
+        let area = try #require(all.firstIndex { $0["id"] as? String == "maqs-areas" })
+        #expect(all[area]["type"] as? String == "fill")
+        #expect(all[area]["source"] as? String == "maqs-areas")
+        let ground = all.indices.filter {
+            ["terrain", "landcover"].contains(all[$0]["source"] as? String)
+                || ["ocean", "land", "water_polygons", "water_lines"].contains(all[$0]["source-layer"] as? String)
+        }
+        #expect(ground.count > 30)
+        #expect(ground.allSatisfy { $0 < area })
+        let above = all.indices.filter {
+            ["streets", "street_polygons", "bridges"].contains(all[$0]["source-layer"] as? String)
+                || all[$0]["type"] as? String == "symbol" || (all[$0]["id"] as? String)?.hasPrefix("maqs-") == true
+        }
+        #expect(above.count > 150)
+        #expect(above.allSatisfy { $0 >= area })
+    }
+
+    /// A custom style without roads: the areas go below its labels and the overlays. Without labels either, on top of it.
+    @Test func withoutRoadsAreasSitBelowTheOverlaysAndTheLabels() throws {
+        let style = try assemble(Self.minimal, Self.inputs(overlays: Self.overlays(["v"])))
+        #expect(Array(ids(style).prefix(4)) == ["background", "fill", "maqs-areas", "maqs-trails-v-casing"])
+        let bare = Data(#"{"sources":{"basemap":{"type":"vector"}},"layers":[{"id":"background","type":"background"}]}"#.utf8)
+        #expect(Array(ids(try assemble(bare, Self.inputs())).prefix(3)) == ["background", "maqs-areas", "maqs-lines-hidden"])
     }
 
     @Test(arguments: [false, true])
@@ -170,10 +200,16 @@ extension StyleAssemblerTests {
         let style = try StyleAssembler.assemble(try BundledAssets.defaultStyle(dark: false), Self.inputs())
         let before = try #require(JSONSerialization.jsonObject(with: Data(style.utf8)) as? JSON)
         let lines = LineFeatures.geoJSON([], activeID: nil, colors: [:])
+        let areas = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":2}]}"#.utf8)
         let markers = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":1}]}"#.utf8)
         let picture = try #require(JSONSerialization.jsonObject(
-            with: try StyleAssembler.snapshot(style, lines: lines, markers: markers)) as? JSON)
-        #expect(json(picture["layers"]) == json(before["layers"]))
+            with: try StyleAssembler.snapshot(style, areas: areas, areaColor: "#123456", lines: lines, markers: markers)) as? JSON)
+        #expect(ids(picture) == ids(before))
+        #expect(json(layers(picture).filter { $0["id"] as? String != "maqs-areas" })
+            == json(layers(before).filter { $0["id"] as? String != "maqs-areas" }))
+        #expect((try layer(picture, "maqs-areas")["paint"] as? JSON)?["fill-color"] as? String == "#123456")
+        #expect(json((sources(picture)["maqs-areas"] as? JSON)?["data"])
+            == #"{"features":[{"id":2,"type":"Feature"}],"type":"FeatureCollection"}"#)
         #expect(json((sources(picture)["maqs-markers"] as? JSON)?["data"])
             == #"{"features":[{"id":1,"type":"Feature"}],"type":"FeatureCollection"}"#)
         #expect((sources(picture)["maqs-lines"] as? JSON)?["type"] as? String == "geojson")
@@ -185,6 +221,8 @@ extension StyleAssemblerTests {
     }
 
     @Test func aStyleThatIsNoJSONGivesNoPicture() {
-        #expect(throws: MapError.snapshotFailed) { try StyleAssembler.snapshot("{", lines: Data("{}".utf8), markers: Data("{}".utf8)) }
+        #expect(throws: MapError.snapshotFailed) {
+            try StyleAssembler.snapshot("{", areas: Data("{}".utf8), areaColor: "", lines: Data("{}".utf8), markers: Data("{}".utf8))
+        }
     }
 }
