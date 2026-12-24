@@ -156,7 +156,8 @@ extension SharedGatewaySuite.TileGatewayTests {
         #expect(counters == GatewayCounters(local: 1, empty: 1))
     }
 
-    /// The ring's answer carries nothing that would keep it, so MapLibre asks again, and nothing it could validate it by.
+    /// The ring's answer carries nothing that would keep it, so MapLibre asks again. Its tag may be there: MapLibre files
+    /// an answer without one under the tag of the copy it replaces, which the provider would then confirm.
     @Test func aRingAnswerDoesNotStayWhenOnlineIsBack() async throws {
         let ring = Data("ring tile".utf8)
         let online = Data("online tile".utf8)
@@ -166,7 +167,7 @@ extension SharedGatewaySuite.TileGatewayTests {
         GatewayState.shared.setOffline(true)
         let (data, response) = try await get(Self.ringTile)
         #expect(data == ring)
-        for header in ["Cache-Control", "Expires", "ETag", "Last-Modified"] {
+        for header in ["Cache-Control", "Expires", "Last-Modified"] {
             #expect(response.value(forHTTPHeaderField: header) == nil)
         }
         GatewayState.shared.setOffline(false)
