@@ -347,13 +347,15 @@ struct MapStyles: Sendable, Equatable {
 
     /// Turns the map to north. Following the heading or the course becomes following the position. While the camera
     /// follows the location the map turns at once, because the next location would stop an animation partway, and is at
-    /// the location then, also when it was still on the way there. Under Reduce Motion it turns at once too.
+    /// the location then, also when it was still on the way there. Under Reduce Motion it turns at once too. Before a view
+    /// with a size shows the map, a map that follows does not turn.
     public func resetNorth() {
         coordinator?.resetNorth()
     }
 
     /// Tilts the map `degrees` from looking straight down, kept within 0…60, at the same zoom; at once while the camera
-    /// follows the location and under Reduce Motion, as ``resetNorth()`` turns. Not a number does nothing.
+    /// follows the location and under Reduce Motion, as ``resetNorth()`` turns. Not a number does nothing, and
+    /// neither does a call on a map that follows before a view with a size shows it.
     public func setPitch(_ degrees: Double) {
         guard !degrees.isNaN else {
             logger.debug("map pitch ignored: not a number")

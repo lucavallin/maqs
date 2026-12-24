@@ -325,6 +325,56 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(map.followMode == (mode == .none ? .position : .course))
     }
 
+    /// The map is at the location already, so nothing flies and the compass turns the map. The flight comes with a fix
+    /// farther away, and zooms in.
+    @Test func aTurnToTheHeadingIsNotTheFlight() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let coordinator = host.coordinator, manager = coordinator.providedLocationManager
+        host.mapView.setZoomLevel(8, animated: false)
+        map.provide(location(TestRegion.center))
+        map.follow(.heading)
+        try #require(coordinator.cameraStep == nil, "nothing moves yet")
+        manager.delegate?.locationManager(manager, didUpdate: EastHeading())
+        while coordinator.cameraStep == nil {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 9) < 0.01, "zoom \(map.camera.zoom)")
+
+        let next = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(next))
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, next), "centre \(map.camera.center), not \(next)")
+        #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .heading)
+    }
+
+    /// A pan stops following, and the next `follow` is a first move again.
+    @Test func followingAgainAfterAPanFliesAgain() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        try await followFromAFirstFix(map, host)
+        map.pan(by: CGSize(width: 200, height: 0))
+        try await waitForIdle(host)
+        map.zoom(by: -5)
+        try await waitForIdle(host)
+        map.follow(.position)
+        try #require(host.coordinator.cameraStep != nil, "it flies")
+
+        map.zoom(by: 1)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(map.followMode == .position)
+    }
+
     /// Only the flight zooms in. The glide to a later fix, and turning from the position to the heading, keep the zoom.
     @Test(arguments: [FollowMode.position, .heading])
     func aZoomDuringAGlideToALaterFixAddsToTheMapsZoom(mode: FollowMode) async throws {
@@ -391,6 +441,31 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
         #expect(abs(signed(map.camera.heading) - (turn == .north ? 0 : 90)) < 0.01, "heading \(map.camera.heading)")
         #expect(abs(map.camera.pitch - (turn == .north ? 0 : 45)) < 0.01, "pitch \(map.camera.pitch)")
+        #expect(map.followMode == .position)
+    }
+
+    /// North up makes the mode the position's, which would start a flight of its own from where the map is.
+    @Test(arguments: [FollowMode.heading, .course])
+    func northUpOnTheWayToTheLocationStillGoesThere(from mode: FollowMode) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let mapView = host.mapView
+        mapView.setDirection(90, animated: false)
+        let fix = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(fix, course: 90))
+        try await startMove(host) {
+            map.follow(.none)
+            map.follow(mode)
+        } isUnderway: {
+            mapView.zoomLevel < 12.5
+        }
+
+        map.resetNorth()
+
+        try await waitForIdle(host)
+        #expect(isAt(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
+        #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(abs(signed(map.camera.heading)) < 0.01, "heading \(map.camera.heading)")
         #expect(map.followMode == .position)
     }
 
@@ -541,5 +616,12 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(host.mapView.zoomLevel == zoom)
         #expect(near(host.mapView.centerCoordinate, center))
     }
+}
+
+/// A compass that points east.
+private final class EastHeading: CLHeading {
+    override var trueHeading: CLLocationDirection { 90 }
+    override var magneticHeading: CLLocationDirection { 90 }
+    override var headingAccuracy: CLLocationDirection { 1 }
 }
 #endif

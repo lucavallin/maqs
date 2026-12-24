@@ -74,8 +74,9 @@ extension MaqsMapView.Coordinator {
         let mode = mapView.userTrackingMode
         guard mode != .none, reason.contains(.programmatic),
               let location = mapView.userLocation?.location else { return nil }
-        let zoomsIn = startsWithAFlight(mode) && mapView.zoomLevel < Self.lowestZoomAFlightKeeps
-        flownMode = mode
+        let isFlight = startsWithAFlight(mode) && (mode == .followWithCourse || isAway(from: location.coordinate))
+        if isFlight { flownMode = mode }
+        let zoomsIn = isFlight && mapView.zoomLevel < Self.lowestZoomAFlightKeeps
         return CameraTarget(center: location.coordinate,
                             zoom: zoomsIn ? withinLimits(Self.zoomOfAFlightFromBelow) : mapView.zoomLevel)
     }
@@ -83,6 +84,15 @@ extension MaqsMapView.Coordinator {
     /// `MLNMinimumZoomLevelForUserTracking` and `MLNDefaultZoomLevelForUserTracking` in `MLNMapView.mm` at `ios-v7.1.0`.
     private static let lowestZoomAFlightKeeps = 10.5
     private static let zoomOfAFlightFromBelow = 14.0
+
+    /// Whether the map is a point or more from having `coordinate` in its middle. When it is not, MapLibre does not move to
+    /// the location, except to turn to the course (`userLocationUpdateIsSignificant`), and what moves the map is a turn to
+    /// the heading.
+    private func isAway(from coordinate: CLLocationCoordinate2D) -> Bool {
+        let place = mapView.convert(coordinate, toPointTo: mapView)
+        let middle = mapView.convert(mapView.centerCoordinate, toPointTo: mapView)
+        return abs(place.x - middle.x) >= 1 || abs(place.y - middle.y) >= 1
+    }
 
     /// Whether MapLibre's next move to the location in `mode` is its flight. Turning to the heading from another mode that
     /// has flown needs none.
