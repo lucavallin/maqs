@@ -3,6 +3,7 @@ import Testing
 @testable import MaqsUI
 
 #if canImport(UIKit)
+import SwiftUI
 import UIKit
 #endif
 
@@ -36,6 +37,20 @@ import UIKit
     /// The style writes sRGB only, so a wide-gamut component is clamped, as the accent's hex always was.
     @Test func aWideGamutColourIsClampedToSRGB() {
         #expect(UIColor(red: 1.2, green: -0.1, blue: 0.5, alpha: 1).sRGBValue == 0xFF0080)
+    }
+
+    @Test func aColourIsWrittenAsTheSchemeDrawsIt() {
+        let adaptive = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .blue : .red })
+        #expect(adaptive.hex(dark: false) == "#FF0000")
+        #expect(adaptive.hex(dark: true) == "#0000FF")
+        #expect(Color(red: 0, green: 1, blue: 0, opacity: 0.5).hex(dark: false) == "#00FF00", "opacity is left out")
+    }
+
+    /// The style cannot draw such a colour, so it counts as none rather than as black, or as a crash.
+    @Test func aColourWithNoSRGBValueHasNoHex() throws {
+        let tile = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { $0.fill(CGRect(x: 0, y: 0, width: 1, height: 1)) }
+        #expect(Color(uiColor: UIColor(patternImage: tile)).hex(dark: false) == nil)
+        #expect(Color(red: .nan, green: 0, blue: 0).hex(dark: false) == nil)
     }
     #endif
 }

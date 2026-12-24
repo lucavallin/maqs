@@ -90,7 +90,7 @@ extension MaqsMap {
             sprite: BundledAssets.spriteURL, labelLanguage: configuration.labelLanguage ?? Self.deviceLanguage,
             pointsOfInterest: configuration.pointsOfInterest, overlays: content.overlays,
             visiblePlaceKinds: overlays.places, showsTrails: overlays.trails,
-            content: ContentStyle(dark: dark, accentHex: MapPalette.hex(accentColor(dark: dark).sRGBValue)))
+            content: ContentStyle(dark: dark, accentHex: configuration.accent.hex(dark: dark) ?? MapPalette.hex(0)))
     }
 
     /// The light and dark styles of `style`, read and assembled off the main actor: the two ~220 KB bundled styles

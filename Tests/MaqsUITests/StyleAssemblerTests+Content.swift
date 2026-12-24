@@ -38,15 +38,10 @@ extension StyleAssemblerTests {
         #expect((hidden["paint"] as? JSON)?["line-width"] as? Double == 3)
         #expect((hidden["paint"] as? JSON)?["line-color"] as? String == (dark ? "rgba(230,237,243,0.5)" : "rgba(16,22,32,0.5)"))
         let casing = try layer(style, "maqs-lines-casing")
-        #expect((casing["paint"] as? JSON)?["line-width"] as? Double == 8)
         #expect((casing["paint"] as? JSON)?["line-color"] as? String == casingColor)
         let solid = try layer(style, "maqs-lines-solid")
-        #expect((solid["paint"] as? JSON)?["line-width"] as? Double == 4)
-        #expect((solid["paint"] as? JSON)?["line-color"] as? String == (dark ? "#737980" : "#8A8F96"))
         #expect(json(solid["filter"]) == #"["all",["==",["get","maqs_style"],"solid"],["!=",["get","maqs_active"],true]]"#)
         let active = try layer(style, "maqs-lines-active")
-        #expect((active["paint"] as? JSON)?["line-width"] as? Double == 5)
-        #expect((active["paint"] as? JSON)?["line-color"] as? String == "#FF5500")
         #expect(json(active["filter"]) == #"["all",["==",["get","maqs_style"],"solid"],["==",["get","maqs_active"],true]]"#)
         for id in ["maqs-lines-hidden", "maqs-lines-casing", "maqs-lines-solid", "maqs-lines-active"] {
             let layout = try #require(layer(style, id)["layout"] as? JSON)
@@ -56,12 +51,61 @@ extension StyleAssemblerTests {
         }
     }
 
-    @Test func glowIsAccentBlurredAndDarkOnly() throws {
+    /// A line's own colour and width come first, the active line's too; without them the map's own are the fallbacks:
+    /// grey at 4 points, the accent at 5.
+    @Test(arguments: [false, true])
+    func theStylePrefersTheLinesOwnColourAndWidth(dark: Bool) throws {
+        let style = try bundled(dark: dark, Self.inputs(dark: dark))
+        let solid = try #require(layer(style, "maqs-lines-solid")["paint"] as? JSON)
+        #expect(json(solid["line-color"]) == #"["coalesce",["get","maqs_color"],"\#(dark ? "#737980" : "#8A8F96")"]"#)
+        #expect(json(solid["line-width"]) == #"["coalesce",["get","maqs_width"],4]"#)
+        let active = try #require(layer(style, "maqs-lines-active")["paint"] as? JSON)
+        #expect(json(active["line-color"]) == ##"["coalesce",["get","maqs_color"],"#FF5500"]"##)
+        #expect(json(active["line-width"]) == #"["coalesce",["get","maqs_width"],5]"#)
+    }
+
+    /// What `value`, a paint value of the content lines, comes to for a line that sets neither colour nor width.
+    private func withoutOwnValues(_ value: Any?) -> Any? {
+        guard let expression = value as? [Any], let name = expression.first as? String else { return value }
+        switch name {
+        case "coalesce": return expression.last
+        case "+": return expression.dropFirst().compactMap { withoutOwnValues($0) as? Double }.reduce(0, +)
+        default: return nil
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aLineWithoutAColourLooksAsBefore(dark: Bool) throws {
+        let style = try bundled(dark: dark, Self.inputs(dark: dark))
+        let expected: [(layer: String, color: String, width: Double)] = [
+            ("maqs-lines-solid", dark ? "#737980" : "#8A8F96", 4),
+            ("maqs-lines-active", "#FF5500", 5),
+            ("maqs-lines-casing", dark ? "#191F28" : "#FFFFFF", 8),
+            dark ? ("maqs-lines-glow", "#FF5500", 12) : ("maqs-lines-casing-edge", "#101620", 9),
+        ]
+        for (id, color, width) in expected {
+            let paint = try #require(layer(style, id)["paint"] as? JSON)
+            #expect(withoutOwnValues(paint["line-color"]) as? String == color, "\(id)")
+            #expect(withoutOwnValues(paint["line-width"]) as? Double == width, "\(id)")
+        }
+    }
+
+    /// The casing is 4 points wider than the line, 8 for a line without a width of its own, active or not, and drawn
+    /// only for the lines that have one.
+    @Test(arguments: [false, true])
+    func theCasingFollowsTheLinesWidthAndItsSwitch(dark: Bool) throws {
+        let casing = try layer(bundled(dark: dark, Self.inputs(dark: dark)), "maqs-lines-casing")
+        #expect(json((casing["paint"] as? JSON)?["line-width"]) == #"["+",["coalesce",["get","maqs_width"],4],4]"#)
+        #expect(json(casing["filter"]) == #"["all",["==",["get","maqs_style"],"solid"],["==",["get","maqs_casing"],true]]"#)
+    }
+
+    /// The glow takes the line's own colour, else the accent, and stays 8 points wider than the line: 12 without a width.
+    @Test func glowIsBlurredAndDarkOnlyInTheLinesColour() throws {
         let glow = try layer(bundled(dark: true, Self.inputs(dark: true)), "maqs-lines-glow")
         let paint = try #require(glow["paint"] as? JSON)
-        #expect(paint["line-color"] as? String == "#FF5500")
+        #expect(json(paint["line-color"]) == ##"["coalesce",["get","maqs_color"],"#FF5500"]"##)
         #expect(paint["line-opacity"] as? Double == 0.6)
-        #expect(paint["line-width"] as? Double == 12)
+        #expect(json(paint["line-width"]) == #"["+",["coalesce",["get","maqs_width"],4],8]"#)
         #expect(paint["line-blur"] as? Double == 6)
         #expect(json(glow["filter"]) == #"["all",["==",["get","maqs_style"],"solid"],["==",["get","maqs_glow"],true]]"#)
     }
@@ -69,10 +113,10 @@ extension StyleAssemblerTests {
     @Test func casingEdgeIsALightOnlyThinOutline() throws {
         let edge = try layer(bundled(dark: false, Self.inputs()), "maqs-lines-casing-edge")
         let paint = try #require(edge["paint"] as? JSON)
-        #expect(paint["line-width"] as? Double == 9)
+        #expect(json(paint["line-width"]) == #"["+",["coalesce",["get","maqs_width"],4],5]"#)
         #expect(paint["line-color"] as? String == "#101620")
         #expect(paint["line-opacity"] as? Double == 0.25)
-        #expect(json(edge["filter"]) == #"["==",["get","maqs_style"],"solid"]"#)
+        #expect(json(edge["filter"]) == #"["all",["==",["get","maqs_style"],"solid"],["==",["get","maqs_casing"],true]]"#)
     }
 
     @Test func stylesTheMarkers() throws {

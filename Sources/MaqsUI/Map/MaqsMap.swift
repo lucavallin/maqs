@@ -58,7 +58,8 @@ struct MapStyles: Sendable, Equatable {
         didSet { if lines != oldValue { coordinator?.showLines() } }
     }
 
-    /// The one line drawn in the accent; every other solid line is grey. An id no line has marks none.
+    /// The one line drawn in the accent; every other solid line is grey. A line with a colour of its own keeps it, active
+    /// or not. An id no line has marks none.
     public var activeLineID: MapLine.ID? {
         // Pushed rather than applied in `updateUIView`, as `lines` is: it only redraws the `maqs-lines` data, with no
         // style load.
@@ -408,7 +409,7 @@ struct MapStyles: Sendable, Equatable {
 
     /// The accent resolved for the scheme: the marker images are drawn in it, and the style's lines get its hex value.
     func accentColor(dark: Bool) -> UIColor {
-        UIColor(configuration.accent).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        configuration.accent.resolved(dark: dark)
     }
 
     // MARK: The gateway's pause and counters

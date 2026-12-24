@@ -208,7 +208,11 @@ import SwiftUI
 // Create the first MaqsMap before any map view exists in the process: it puts the tile gateway in front of MapLibre.
 let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(accent: .orange))
 map.overlays = MapOverlays(trails: true, places: nil)        // the installed regions' trails and every place kind
-map.lines = [MapLine(id: "track", coordinates: [here, peak.coordinate])]
+map.lines = [
+    MapLine(id: "track", coordinates: [here, peak.coordinate]),
+    MapLine(id: "ridge", coordinates: [peak.coordinate, CLLocationCoordinate2D(latitude: 46.23, longitude: 12.21)],
+            color: .blue, width: 6),                          // its own look; without one, grey
+]
 map.activeLineID = "track"                                    // the one line drawn in the accent
 map.markers = [MapMarker(id: "peak", coordinate: peak.coordinate, label: "Peak", rank: 2565)] // ranked: gives way when crowded
 map.onTap = { [weak map] tap in                               // what the tap touched, topmost first
@@ -235,7 +239,7 @@ Inside an installed region the map draws everything from the downloaded files an
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)` and `show(_:)` are there for the app's buttons. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
-A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
+A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. A solid line can have a `color`, a `width` from 1 to 20 points and no casing; without them it takes the map's own look, the accent for the active line and grey for the others. A line's own colour stays when the line is active, and a colour with a light and a dark variant follows the scheme. VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 

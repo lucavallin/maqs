@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(UIKit)
+import SwiftUI
 import UIKit
 #endif
 
@@ -63,13 +64,26 @@ extension UIColor {
     }
 
     /// The colour as `0xRRGGBB` in sRGB, alpha left out. A wide-gamut component outside 0…1 is clamped, as the style
-    /// can only write sRGB.
-    var sRGBValue: UInt32 {
+    /// can only write sRGB. Nil for a colour with no such value: a pattern, or a component that is not a number.
+    var sRGBValue: UInt32? {
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-        getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        guard getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              ![red, green, blue].contains(where: \.isNaN) else { return nil }
         return [red, green, blue].reduce(0) { value, component in
             value << 8 | UInt32((min(max(component, 0), 1) * 255).rounded())
         }
+    }
+}
+
+extension Color {
+    /// The colour as the light or the dark scheme shows it.
+    func resolved(dark: Bool) -> UIColor {
+        UIColor(self).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+    }
+
+    /// The colour as the light or the dark style writes it, `#RRGGBB`; nil when it has no sRGB value.
+    func hex(dark: Bool) -> String? {
+        resolved(dark: dark).sRGBValue.map(MapPalette.hex)
     }
 }
 #endif

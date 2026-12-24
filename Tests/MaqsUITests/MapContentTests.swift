@@ -154,6 +154,82 @@ extension SharedGatewaySuite {
             #expect(host.coordinator.styleLoads == loads)
         }
 
+        /// The features the given layers draw in the view, as their `maqs_id`s.
+        private func drawnIDs(_ host: MapHost, _ layers: Set<String>) -> Set<String> {
+            Set(host.mapView.visibleFeatures(in: host.mapView.bounds, styleLayerIdentifiers: layers).compactMap {
+                $0.attribute(forKey: "maqs_id") as? String
+            })
+        }
+
+        @Test func aDynamicColourFollowsTheColourScheme() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let center = TestRegion.center
+            let adaptive = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .blue : .red })
+            map.lines = [
+                MapLine(id: "own", coordinates: [offset(center, lon: -0.01), offset(center, lon: 0.01)], color: adaptive),
+                MapLine(id: "plain", coordinates: [offset(center, lat: -0.01), offset(center, lat: 0.01)]),
+            ]
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+            let coordinator = host.coordinator
+            let light = features(try #require(host.mapView.style), "maqs-lines")
+            #expect(light["own"]?.attribute(forKey: "maqs_color") as? String == "#FF0000")
+            #expect(light.keys.contains("plain") && light["plain"]?.attribute(forKey: "maqs_color") == nil)
+            let loads = coordinator.styleLoads
+
+            host.setInterfaceStyle(.dark)
+
+            try await waitUntil {
+                coordinator.styleLoads > loads && coordinator.loadedStyle == map.styles?.dark
+                    && coordinator.idlesSinceStyleLoad > 0
+            }
+            let dark = features(try #require(host.mapView.style), "maqs-lines")
+            #expect(dark["own"]?.attribute(forKey: "maqs_color") as? String == "#0000FF")
+            #expect(dark.keys.contains("plain") && dark["plain"]?.attribute(forKey: "maqs_color") == nil)
+        }
+
+        /// Of two lines with one id the last wins, and so does its colour, or its having none.
+        @Test func aReplacedLinesColourDoesNotStay() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let center = TestRegion.center
+            let path = [offset(center, lon: -0.01), offset(center, lon: 0.01)]
+            map.lines = [
+                MapLine(id: "a", coordinates: path, color: .red), MapLine(id: "a", coordinates: path),
+                MapLine(id: "b", coordinates: path), MapLine(id: "b", coordinates: path, color: Color(uiColor: .green)),
+            ]
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+
+            let drawn = features(try #require(host.mapView.style), "maqs-lines")
+            #expect(drawn.keys.sorted() == ["a", "b"])
+            #expect(drawn["a"]?.attribute(forKey: "maqs_color") == nil)
+            #expect(drawn["b"]?.attribute(forKey: "maqs_color") as? String == "#00FF00")
+        }
+
+        @Test func aLineWithoutACasingIsDrawnWithoutOne() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let center = TestRegion.center
+            map.lines = [
+                MapLine(id: "bare", coordinates: [offset(center, lon: -0.01), offset(center, lon: 0.01)], hasCasing: false),
+                MapLine(id: "cased", coordinates: [offset(center, lat: -0.01), offset(center, lat: 0.01)], width: 12),
+            ]
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+
+            #expect(drawnIDs(host, ["maqs-lines-solid"]) == ["bare", "cased"])
+            #expect(drawnIDs(host, ["maqs-lines-casing"]) == ["cased"])
+            #expect(drawnIDs(host, ["maqs-lines-casing-edge"]) == ["cased"])
+        }
+
         /// The markers the map already shows, with the same selection, set no new data: the source keeps what the test
         /// put there.
         @Test func markersAsShownLeaveTheSourceAlone() async throws {

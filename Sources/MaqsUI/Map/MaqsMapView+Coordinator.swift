@@ -231,7 +231,8 @@ extension MaqsMapView {
 
         private func showLines(on style: MLNStyle) {
             guard let map, let source = style.source(withIdentifier: "maqs-lines") as? MLNShapeSource else { return }
-            setShape(LineFeatures.geoJSON(map.lines, activeID: map.activeLineID), of: source)
+            let colors = LineFeatures.colors(of: map.lines, dark: styleLoad.loadedDark)
+            setShape(LineFeatures.geoJSON(map.lines, activeID: map.activeLineID, colors: colors), of: source)
         }
 
         private func showMarkers(on style: MLNStyle) {
