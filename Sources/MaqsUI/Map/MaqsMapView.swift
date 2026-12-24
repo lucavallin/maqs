@@ -9,7 +9,8 @@ import UIKit
 /// everything from then on goes to the new map.
 ///
 /// Show one ``MaqsMap`` in one view at a time: with two, only the last one gets the app's changes and calls, and only
-/// its touches and camera reach the map. For a second view of the same place make a second map, or a still picture with
+/// its touches and camera reach the map. The earlier view does not take over again when the later one goes, as under a
+/// full-screen cover. For a second view of the same place make a second map, or a still picture with
 /// ``MapSnapshotter``.
 public struct MaqsMapView: View {
     private let map: MaqsMap
