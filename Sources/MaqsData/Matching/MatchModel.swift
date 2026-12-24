@@ -36,7 +36,7 @@ enum MatchModel {
         min(100, max(30, 2 * accuracy))
     }
 
-    /// The same for a road the rider was just on. One fix further off than ``reach(accuracy:)``, as one in twenty is
+    /// The same for a road the user was just on. One fix further off than ``reach(accuracy:)``, as one in twenty is
     /// at an accuracy of 15 m or more, must not lose the road.
     static func heldReach(accuracy: Double) -> Double {
         max(reach(accuracy: accuracy), min(100, 4 * deviation(accuracy: accuracy)))
@@ -63,7 +63,7 @@ enum MatchModel {
     /// no better than being on none.
     private static let maximumVagueness = 1.2
 
-    /// The course of `fix` when it is known and the rider is fast enough for it to count.
+    /// The course of `fix` when it is known and the user is fast enough for it to count.
     static func course(of fix: PositionFix) -> Double? {
         guard let course = fix.course, course.isFinite, course >= 0, let speed = fix.speed, speed > courseSpeed
         else { return nil }
@@ -109,10 +109,10 @@ enum MatchModel {
 
     // MARK: Standing still
 
-    /// Metres per second below which the rider stands still.
+    /// Metres per second below which the user stands still.
     static let standingSpeed = 1.0
 
-    /// How far a fix of a rider who stands still can be from the last one used, in metres: a fix further away counts,
+    /// How far a fix of a user who stands still can be from the last one used, in metres: a fix further away counts,
     /// whatever speed it states.
     static func standingReach(accuracy: Double) -> Double {
         4 * deviation(accuracy: accuracy)

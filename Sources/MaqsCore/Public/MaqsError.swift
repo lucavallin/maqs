@@ -2,7 +2,8 @@ import Foundation
 
 /// Every error `MaqsCore` throws, by subsystem.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum MaqsError: Error, LocalizedError, Sendable, Equatable {
     /// The manifest was not accepted.
     case manifest(ManifestError)
@@ -31,7 +32,8 @@ public enum MaqsError: Error, LocalizedError, Sendable, Equatable {
 
 /// Why a manifest was not accepted. The previous cached manifest stays in use.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum ManifestError: Error, LocalizedError, Sendable, Equatable {
     /// `manifest_version` is one this package does not read.
     case unsupportedVersion(Int)
@@ -61,7 +63,8 @@ public enum ManifestError: Error, LocalizedError, Sendable, Equatable {
 
 /// Why a pack was not installed. Nothing already installed changes.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum DownloadError: Error, LocalizedError, Sendable, Equatable {
     /// The SHA-256 of the file differs from the manifest; it was discarded.
     case checksumMismatch(file: String)
@@ -95,7 +98,8 @@ public enum DownloadError: Error, LocalizedError, Sendable, Equatable {
 
 /// A problem with the storage directory.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum StorageError: Error, LocalizedError, Sendable, Equatable {
     /// The storage directory could not be created.
     case cannotCreateDirectory(String)
@@ -123,7 +127,8 @@ public enum StorageError: Error, LocalizedError, Sendable, Equatable {
 
 /// Why `sources.json` was not accepted. The last good copy stays in use.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum SourcesError: Error, LocalizedError, Sendable, Equatable {
     /// `sources_version` is one this package does not read.
     case unsupportedVersion(Int)

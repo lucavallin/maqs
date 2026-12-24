@@ -1,4 +1,6 @@
 /// How an installed pack compares with the latest release.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum PackStatus: Sendable, Equatable {
     /// Nothing is installed for the pack.
     case notInstalled

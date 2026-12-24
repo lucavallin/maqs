@@ -7,6 +7,8 @@ public struct Area: Sendable, Identifiable, Equatable {
     ///
     /// Not every country has all three: Slovenia has municipalities only, and in Germany a city that is its own
     /// district has no municipality.
+    ///
+    /// A later version can add a case, also a minor one: give a `switch` over it a `default`.
     public enum Level: String, Sendable, CaseIterable {
         /// The largest: an Italian region, a Swiss canton, an Austrian or German state.
         case region

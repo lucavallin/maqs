@@ -1,7 +1,7 @@
 # ``MaqsData``
 
 Query the trails, places, roads and administrative areas of the installed regions offline: search by name, what lies in
-a cone or a box, the road a rider is on, the corners ahead on it, and the municipality a position is in.
+a cone or a box, the road a user is on, the corners ahead on it, and the municipality a position is in.
 
 ## Overview
 
@@ -17,11 +17,12 @@ that was deleted or renamed over, so until then a query on a replaced file throw
 
 Files are opened read-only, as immutable SQLite URIs, and checked before use: the reader's layer, schema version 1,
 the tables and columns it reads, and no view. Every failure is a ``QueryError``, which names a file by its last path
-component, never its full path. Its messages are in English; an app that localizes switches on the cases. The module
-makes no network request, so a trail outside the installed regions cannot be found. It builds for iOS and macOS alike
-and draws nothing.
+component, never its full path. Its messages are in English; an app that localizes switches on the cases it has
+a text for. Any version, a minor one too, can add a case to one of the module's enums, such as ``QueryError`` or
+``PlaceKind``, so give a `switch` over one a `default`. The module makes no network request, so a trail outside the
+installed regions cannot be found. It builds for iOS and macOS alike and draws nothing.
 
-``RoadMatcher`` finds the road a rider is on from one position after another, over the files of a ``Roads``.
+``RoadMatcher`` finds the road a user is on from one position after another, over the files of a ``Roads``.
 
 ``Curvature`` measures a recorded track with the corner formula the pipeline applies to roads, so its score and corners
 compare with those stored in the curvature files; it reads no file.
@@ -67,7 +68,7 @@ compare with those stored in the curvature files; it reads no file.
 - ``Corner``
 - ``Turn``
 
-### Which road a rider is on
+### Which road a user is on
 
 - ``RoadMatcher``
 - ``PositionFix``

@@ -3,7 +3,8 @@ import Foundation
 /// What can go wrong when the map prepares its style, reads its bundled resources, clears its tile cache or draws a
 /// still picture.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum MapError: Error, Equatable, LocalizedError {
     /// The style JSON is not usable. The associated value says why, for example which key is missing.
     case invalidStyle(String)

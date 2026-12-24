@@ -1,6 +1,6 @@
 import CoreLocation
 
-/// The roads around a rider, read from the open files as they are needed and kept between fixes: where a position lies
+/// The roads around a user, read from the open files as they are needed and kept between fixes: where a position lies
 /// on them, and which roads meet at a junction.
 ///
 /// Roads are known by their OSM way id, so a way that two installed regions share is one road. The files don't change
@@ -9,7 +9,7 @@ import CoreLocation
 /// Not `Sendable`: it reads the files of the reader actor that owns it.
 struct RoadGraph {
     /// What is kept before everything is dropped and read again as needed, in vertices, junction points and branches:
-    /// a few megabytes, and more than a day's ride passes.
+    /// a few megabytes, and more than a day's trip passes.
     static let maximumSize = 100_000
 
     /// A road with what matching asks of it.
@@ -63,7 +63,7 @@ struct RoadGraph {
     /// The places on roads `fix` can stand for, each with its cost: at most ``MatchModel/maximumPlaces``, the nearest,
     /// and each in every direction the road may be travelled.
     ///
-    /// - Parameter held: The roads the rider may have been on just before, which are looked for a little further away.
+    /// - Parameter held: The roads the user may have been on just before, which are looked for a little further away.
     mutating func places(
         near fix: PositionFix, holding held: Set<RoadSegment.ID> = []
     ) throws(QueryError) -> [MatchPlace] {
@@ -105,7 +105,7 @@ struct RoadGraph {
     private static let spotRise = 5.0
 
     /// Where `road` comes close to `position`: usually once, and once for each leg of a switchback, of which the
-    /// nearest alone would send the rider from one leg to the other.
+    /// nearest alone would send the user from one leg to the other.
     static func spots(on road: Road, near position: CLLocationCoordinate2D) -> [Spot] {
         let line = road.segment.geometry
         guard line.count > 1 else { return [] }

@@ -1,4 +1,6 @@
 /// How completely a trail's geometry could be assembled.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum GeometryStatus: Sendable, Equatable {
     /// One continuous leg that uses every member way.
     case ordered

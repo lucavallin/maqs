@@ -5,7 +5,8 @@ internal import SQLite3
 ///
 /// A file is always named by its last path component, never its full path, which holds the app's container.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum QueryError: Error, Equatable, LocalizedError {
     /// SQLite could not open the file: it is missing, or the URL is not a local file.
     case cannotOpen(file: String)

@@ -17,7 +17,9 @@ import Foundation
 ///   expression fails to parse.
 /// - Any other source in the JSON is fetched by MapLibre directly, past the package's tile gateway: it is asked for
 ///   inside installed regions and with `MaqsConfiguration.onlineTiles` off too, and offline it draws only what MapLibre
-///   cached. An app that needs the map offline adds no remote source.
+///   cached. An app that needs the map offline adds no remote source. A still picture with such a source fails when the
+///   source can't be reached: `MapSnapshotter` throws ``MapError/snapshotFailed`` rather than returning a picture with
+///   `isComplete` false.
 public enum MapStyle: Sendable, Equatable {
     /// The package's own muted style.
     case `default`

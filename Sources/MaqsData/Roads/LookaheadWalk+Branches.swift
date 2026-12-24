@@ -106,9 +106,9 @@ extension LookaheadWalk {
 
     /// The junction point `entry` reaches next and the stretch that leads to it.
     ///
-    /// The segment's far end counts even at distance 0, so a rider at the very end continues from its node; a point
+    /// The segment's far end counts even at distance 0, so a user at the very end continues from its node; a point
     /// inside the segment must lie strictly ahead. The first stretch from a position is the whole stretch around it,
-    /// so the walk never turns back onto the rider's own stretch.
+    /// so the walk never turns back onto the user's own stretch.
     static func next(_ entry: Entry) -> (point: JunctionPoint, stretch: Stretch) {
         let points = entry.points
         switch entry.direction {

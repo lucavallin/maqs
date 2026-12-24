@@ -1,4 +1,6 @@
 /// Why a position has no elevation.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum MissingReason: Sendable, Equatable {
     /// No installed region or online source has a tile there, or the tile has no data for it.
     case noData

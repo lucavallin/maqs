@@ -1,6 +1,6 @@
 import Foundation
 
-/// A place the rider may be at: a road, a direction along it and how far along it, with a cost (``MatchModel``).
+/// A place the user may be at: a road, a direction along it and how far along it, with a cost (``MatchModel``).
 struct MatchPlace: Sendable {
     let road: RoadSegment.ID
     let direction: TravelDirection
@@ -10,7 +10,7 @@ struct MatchPlace: Sendable {
     var cost: Double
 }
 
-/// What the fixes so far say: how likely each place near the last one is, and how likely it is that the rider is on
+/// What the fixes so far say: how likely each place near the last one is, and how likely it is that the user is on
 /// none of the known roads. It is the forward pass of a hidden Markov model with those as its states.
 struct MatchState: Sendable {
     /// The last fix that counted, with the time of the last one that came.
@@ -53,10 +53,10 @@ struct MatchState: Sendable {
         self.offRoad = offRoad - least
     }
 
-    /// This state at the time of `next` when the rider stands still there; nil when `next` says something new.
+    /// This state at the time of `next` when the user stands still there; nil when `next` says something new.
     ///
-    /// The fixes of a rider who waits at a light repeat one position, each with another error. Counted one by one, their
-    /// jumping back and forth would first turn the rider round and then take them off the road.
+    /// The fixes of a user who waits at a light repeat one position, each with another error. Counted one by one, their
+    /// jumping back and forth would first turn the user round and then take them off the road.
     func resting(at next: PositionFix) -> MatchState? {
         guard let speed = next.speed, speed >= 0, speed < MatchModel.standingSpeed, next.accuracy >= fix.accuracy,
               Geodesy.distance(fix.coordinate, next.coordinate) <= MatchModel.standingReach(accuracy: next.accuracy),
@@ -96,7 +96,7 @@ struct MatchState: Sendable {
         let onRoad = MatchModel.total(together)
         if offRoad + MatchModel.margin <= onRoad { return .offKnownRoads }
         guard !hasRival, onRoad + MatchModel.margin <= offRoad else { return .unsure }
-        // Gone when the files were replaced while the rider stood still.
+        // Gone when the files were replaced while the user stood still.
         guard let road = try graph.road(place.road) else { return .offKnownRoads }
         return .road(RoadPosition(segment: road.segment, direction: place.direction, along: place.along))
     }

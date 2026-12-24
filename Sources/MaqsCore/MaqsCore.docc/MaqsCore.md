@@ -16,7 +16,9 @@ last refresh error. The module builds for iOS and macOS alike and draws nothing.
 ``MaqsConfiguration/backgroundSessionIdentifier`` so downloads go on while the app is suspended.
 
 The module uses system frameworks only and never calls the GitHub API: the manifest comes through the release's
-`releases/latest/download/` address. Its error messages are in English; an app that localizes switches on the cases.
+`releases/latest/download/` address. Its error messages are in English; an app that localizes switches on the cases it
+has a text for. Any version, a minor one too, can add a case to one of the module's enums, such as ``Layer`` or
+``DownloadError``, so give a `switch` over one a `default`.
 
 ## Topics
 

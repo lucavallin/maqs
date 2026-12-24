@@ -1,7 +1,7 @@
-/// Finds the road a rider is on, one position after another.
+/// Finds the road a user is on, one position after another.
 ///
 /// It weighs the fixes together, not only the last one, so it doesn't jump to a parallel road, and it follows a turn
-/// or a U-turn within a few fixes. When the rider leaves the roads the curvature layer knows it says so, and when the
+/// or a U-turn within a few fixes. When the user leaves the roads the curvature layer knows it says so, and when the
 /// fixes fit several answers it is ``RoadMatch/unsure``.
 ///
 /// ```swift
@@ -11,7 +11,7 @@
 /// }
 /// ```
 ///
-/// One matcher follows one rider. Several can share a ``Roads``, and each keeps following when
+/// One matcher follows one user. Several can share a ``Roads``, and each keeps following when
 /// ``Roads/setFiles(_:)`` replaces the files. It makes no request, and it neither stores nor logs a position.
 public actor RoadMatcher {
     private let roads: Roads
@@ -27,7 +27,7 @@ public actor RoadMatcher {
     /// calls can't both continue from the same state.
     public nonisolated var unownedExecutor: UnownedSerialExecutor { roads.unownedExecutor }
 
-    /// Takes the next fix and says which road the rider is on.
+    /// Takes the next fix and says which road the user is on.
     ///
     /// Give it every fix, about one a second. After a gap of more than 30 seconds, or a jump faster than 100 metres a
     /// second, it starts afresh with this fix.
@@ -40,10 +40,10 @@ public actor RoadMatcher {
     /// it, the clock was set back or that fix had a wrong date, and the matcher starts afresh. A wrong date in the
     /// future so holds the answer for 30 seconds at most.
     ///
-    /// While the rider stands still (a speed below 1 m/s) the answer stays as it was; without a speed the matcher
+    /// While the user stands still (a speed below 1 m/s) the answer stays as it was; without a speed the matcher
     /// can't tell, and after a long stop it may lose the road.
     ///
-    /// - Returns: The road and the position on it, ``RoadMatch/offKnownRoads`` when the rider is on none of them, or
+    /// - Returns: The road and the position on it, ``RoadMatch/offKnownRoads`` when the user is on none of them, or
     ///   ``RoadMatch/unsure``. The position's segment is the one the files hold now.
     /// - Throws: ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than
     ///   16 MiB, or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file. The
@@ -69,7 +69,7 @@ public actor RoadMatcher {
         }.get()
     }
 
-    /// Forgets the fixes so far, for a new ride.
+    /// Forgets the fixes so far, for a new trip.
     public func reset() {
         state = nil
         lastMatch = .unsure

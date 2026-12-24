@@ -34,7 +34,9 @@ and the package then sends nothing. The package never logs a position in the cle
 Decoded tiles are cached up to ``TerrainConfiguration/memoryCacheBytes``, 64 MiB by default, and the cache is emptied
 when the system reports memory pressure. ``Terrain/clearTileCaches()`` erases both caches, for an app that lets the user
 erase its data: the online tiles on disk place the observer as their requests did. The module builds for iOS and macOS
-alike and draws nothing. Its error messages are in English; an app that localizes switches on the cases.
+alike and draws nothing. Its error messages are in English; an app that localizes switches on the cases it
+has a text for. Any version, a minor one too, can add a case to one of the module's enums, such as ``TerrainError`` or
+``MissingReason``, so give a `switch` over one a `default`.
 
 ## Topics
 

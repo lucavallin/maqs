@@ -3,7 +3,8 @@ internal import MaqsPMTiles
 
 /// Why a PMTiles file could not be read. A file that throws any of these is damaged, truncated or not a PMTiles archive.
 ///
-/// Messages are in English. An app that localizes switches on the cases and supplies its own text.
+/// Messages are in English. An app that localizes switches on the cases and supplies its own text. A later version can
+/// add a case, also a minor one: give the `switch` a `default` that shows `errorDescription`.
 public enum PMTilesError: Error, Equatable, LocalizedError {
     /// The file does not start with the PMTiles magic bytes.
     case notPMTiles

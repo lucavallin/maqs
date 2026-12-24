@@ -1,12 +1,12 @@
 import CoreLocation
 
-/// A corner ahead of a rider, measured along the path of a ``Lookahead``.
+/// A corner ahead of a user, measured along the path of a ``Lookahead``.
 public struct UpcomingCorner: Sendable, Equatable {
     /// Which way the corner turns in the direction of travel.
     public let turn: Turn
     /// The corner's radius in metres, as ``Corner/minRadius``.
     public let minRadius: Double
-    /// Metres ahead of the position to where the corner begins; negative while the rider is in the corner.
+    /// Metres ahead of the position to where the corner begins; negative while the user is in the corner.
     public let entry: Double
     /// Metres ahead of the position to the tightest point; never negative.
     public let apex: Double

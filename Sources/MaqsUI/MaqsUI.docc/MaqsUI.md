@@ -25,7 +25,8 @@ type. MapLibre's binary is iOS-only, so the map draws on iOS and iPadOS. On macO
 value types that describe the map's configuration and content, but ``MaqsMap``, ``MaqsMapView``,
 ``MapAttributionView``, ``MapMarker``, ``MarkerContent``, ``MapSnapshotter``, ``MapSnapshotRequest`` and ``MapSnapshot``
 drop out. Error messages are in English; an app that
-localizes switches on the cases.
+localizes switches on the cases it has a text for. Any version, a minor one too, can add a case to ``MapError``,
+``MapHit`` or another of the module's enums, so give a `switch` over one a `default`.
 
 ## Topics
 

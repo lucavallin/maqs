@@ -1,4 +1,6 @@
 /// What a place is, as the places layer classifies it.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum PlaceKind: Sendable, Hashable {
     /// A mountain pass (`mountain_pass=yes`).
     case pass

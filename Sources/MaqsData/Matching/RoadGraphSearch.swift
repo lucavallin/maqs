@@ -1,6 +1,6 @@
 /// The ways along the roads from one place, up to a limit, by shortest distance.
 ///
-/// It follows the roads as the rider can: on in the place's direction, onto any road at a junction, never against a
+/// It follows the roads as the user can: on in the place's direction, onto any road at a junction, never against a
 /// one-way and never turning round. Turning round on a road is judged apart (``stepCost(to:straight:deviation:)``).
 struct RoadGraphSearch {
     /// A road entered in a direction.
@@ -36,7 +36,7 @@ struct RoadGraphSearch {
             let entrance = isForward ? 0 : road.segment.length
             for point in isForward ? road.points : road.points.reversed() {
                 let ahead = isForward ? point.along - entry.along : entry.along - point.along
-                // Not the end this road is entered at: a rider on it is past the choice between the roads there.
+                // Not the end this road is entered at: a user on it is past the choice between the roads there.
                 guard ahead > 0 || (ahead == 0 && point.along != entrance) else { continue }
                 guard entry.distance + ahead <= limit else { break }
                 for branch in try graph.branches(at: point) {
@@ -68,7 +68,7 @@ struct RoadGraphSearch {
             cost = min(cost, MatchModel.stepCost(route: route, straight: straight, deviation: deviation))
         }
         if place.road == start.road {
-            // Below zero when the error of the fixes moves the rider back a little.
+            // Below zero when the error of the fixes moves the user back a little.
             let moved = place.direction == .forward ? place.along - start.along : start.along - place.along
             let turning = place.direction == start.direction ? 0 : MatchModel.turningRound
             cost = min(cost, turning + MatchModel.stepCost(route: moved, straight: straight, deviation: deviation))

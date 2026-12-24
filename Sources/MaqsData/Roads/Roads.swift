@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 
 /// Road segments from the installed curvature files: what lies near a position, a segment by its way id, and the
-/// corners ahead of a rider on a road. ``RoadMatcher`` finds the road a rider is on.
+/// corners ahead of a user on a road. ``RoadMatcher`` finds the road a user is on.
 ///
 /// Several files are read together (Triveneto and Veneto may both be installed); a way found in more than one
 /// comes back once, from the first file in the order given. With no files every query answers empty.
@@ -44,7 +44,7 @@ public actor Roads {
     /// The segments within `within` metres of `position`, nearest first.
     ///
     /// Each result carries the nearest point's distance along the segment and the drawing-direction heading there.
-    /// The nearest is not always the road the rider is on; ``RoadMatcher`` finds that one. A way found in more than
+    /// The nearest is not always the road the user is on; ``RoadMatcher`` finds that one. A way found in more than
     /// one file is returned once, from the first file.
     ///
     /// - Parameters:
@@ -107,7 +107,7 @@ public actor Roads {
         try SegmentRows.lookUp(id, in: files)?.segment
     }
 
-    /// The corners coming up within `distance` metres of a rider on a road (``RoadMatcher``).
+    /// The corners coming up within `distance` metres of a user on a road (``RoadMatcher``).
     ///
     /// The walk follows the road from the position through every open file, from junction to junction: the ends of
     /// segments and, in a file with the curvature layer's `junctions` table, the nodes where roads meet a segment
@@ -120,10 +120,10 @@ public actor Roads {
     /// what is left it takes the smallest turn, measured over 20 m either side of the junction (or the whole
     /// stretch, when shorter); ties go to the lower way id, then `forward`. Each guess is a ``Fork``, and the corners
     /// past it are marked ``UpcomingCorner/afterFork``; ask again on every position update and a wrong guess is
-    /// corrected once the rider is through the junction.
+    /// corrected once the user is through the junction.
     ///
     /// The walk never enters a segment against its effective one-way (``RoadSegment/oneway``), except that it keeps
-    /// to the rider's own segment in the direction given, straight on past junctions and across a ring's closing
+    /// to the user's own segment in the direction given, straight on past junctions and across a ring's closing
     /// node. The exemption ends at the first junction where the walk takes any other branch: another road, or
     /// another pass of the same way. It never travels the stretch between two junctions twice, so a loop
     /// ends the walk.

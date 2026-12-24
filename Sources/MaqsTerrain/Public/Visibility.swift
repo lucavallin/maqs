@@ -1,6 +1,8 @@
 import CoreLocation
 
 /// Whether the observer can see one target.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum Visibility: Sendable {
     /// Nothing known hides the target and no ground along the line is missing.
     /// - Parameters:

@@ -1,4 +1,4 @@
-/// A junction where a ``Lookahead`` had more than one way on and guessed which one the rider takes.
+/// A junction where a ``Lookahead`` had more than one way on and guessed which one the user takes.
 public struct Fork: Sendable, Equatable {
     /// Metres ahead of the position.
     public let distance: Double
@@ -13,6 +13,8 @@ public struct Fork: Sendable, Equatable {
     /// How the branch was chosen: by the road number, the name or the road class the path carried, or, when none of
     /// those narrowed the branches, by the smallest turn alone. Staying on the same road number is a far likelier
     /// guess than the smallest turn.
+    ///
+    /// A later version can add a case, also a minor one: give a `switch` over it a `default`.
     public enum Reason: Sendable, Equatable {
         /// The branch carries the path's last road number (`ref`).
         case sameRef

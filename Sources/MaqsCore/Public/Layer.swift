@@ -1,6 +1,8 @@
 /// A data layer of a region pack, as named in `manifest.json` and `docs/data-format.md`.
 ///
 /// Apps declare the layers they need in ``MaqsConfiguration/layers``; only those are listed in the catalog and downloaded.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum Layer: String, Codable, Sendable, CaseIterable, Hashable, CodingKeyRepresentable {
     /// Shortbread vector tiles (PMTiles).
     case basemap

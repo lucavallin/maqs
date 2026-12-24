@@ -26,7 +26,7 @@ packs. The latest release is `data-2026-12`, with all eighteen regions and
 every layer but `boundaries`, which comes with the next one. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0040).
+behind it.
 
 | | |
 |---|---|
@@ -86,9 +86,15 @@ The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. 
 | `MaqsCore` | the region catalog from the latest manifest, verified downloads and installs, the online tile sources | built and tested, unreleased |
 | `MaqsTerrain` | elevation at a point, along a route, on a grid or along a profile, and line of sight, from installed packs or online tiles | built and tested, unreleased |
 | `MaqsData` | trail search, places along a bearing, road segments and the corners ahead, administrative areas and their outlines, from the installed files | built and tested, unreleased |
-| `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks and markers, the trails and places overlays and the credits, and still pictures of it; iOS only | built and tested, unreleased |
+| `MaqsUI` | a SwiftUI map over MapLibre Native, from installed packs or online, with the app's lines, growing tracks, markers and filled areas, the trails and places overlays and the credits, and still pictures of it; iOS only | built and tested, unreleased |
 
-No package version is tagged yet.
+The package's versions are the `v` tags among [the repository's tags](https://github.com/lucavallin/maqs/tags), the first one `v0.1.0`; the `data-` tags are data releases. While there is no `v` tag, pin a revision. From `v0.1.0` on, depend on it like this:
+
+```swift
+.package(url: "https://github.com/lucavallin/maqs", .upToNextMinor(from: "0.1.0"))
+```
+
+Before 1.0 a new minor version may change the API, so `.upToNextMinor` keeps you on fixes until you choose to move. From 1.0 on only a major version changes it, with one exception that holds in every version: a minor version may add a case to a public enum, such as `MapHit`, `Layer` or `DownloadError`. Give a `switch` over one a `default`.
 
 `MaqsCore` uses system frameworks only. A minimal use, from the main actor:
 
@@ -191,7 +197,7 @@ let targets = try await places.places(in: cone, kinds: [.peak], limit: 20)
     .map { SightTarget(coordinate: $0.place.coordinate, elevation: $0.place.elevation) }
 let looks = try await terrain.visibility(of: targets, from: Observer(coordinate: here))
 
-// Which road the rider is on, from every position the app receives, and the corners ahead on it. One matcher per ride.
+// Which road the user is on, from every position the app receives, and the corners ahead on it. One matcher per trip.
 let matcher = RoadMatcher(roads: roads)
 switch try await matcher.update(PositionFix(coordinate: here, accuracy: 5, time: .now, course: 40, speed: 14)) {
 case .road(let position):
@@ -214,7 +220,7 @@ if let area = try await areas.search("belluno").first {
 }
 ```
 
-`RoadMatcher` weighs the positions of a ride together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
+`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
 
 `MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` and `areas` from the `MaqsData` one):
 
@@ -292,7 +298,7 @@ VoiceOver reaches each marker the map draws, as a button that taps it, or as tex
 
 `isInteractive = false` makes a map nobody can move, for a list row for example: touches go to what lies behind it, `onTap` and `onLongPress` stay silent, VoiceOver reads its markers as text, and the app's calls still move it. The licences ask for the credits on that map too. `MapAttributionView` still takes taps there, as a view of its own; where touches can't reach it either, under `allowsHitTesting(false)` for example, show every one of `credits` or put them one tap away.
 
-`MapSnapshotter` draws still pictures: a `MapSnapshotRequest` says where to look (a centre and a zoom, or a box with room around it), the size in points and pixels per point, light or dark, and which areas, lines and markers to draw. They look as on a map where none is active or selected, so give the line that matters a `color`; a track goes in as a `MapLine` of its `segments`, and a line in several colours as several lines end to end. The trails and places of the installed regions are not drawn. The credits are written along the bottom, unless the request's `drawsCredits` is false or the picture is too small for them (today's fit on 150 by 120 points, or on 210 by 80); whenever the picture's own `drawsCredits` is false, show its `credits` beside it. `point(for:)` says where a coordinate is, for drawing on top. A picture inside an installed region needs no network. Where a tile could not be had the picture is still drawn, with a hole and `isComplete` false. A call never takes longer than its `timeout` (15 s), the wait behind other pictures included. Ask while the app is in the foreground, for the size the picture is shown at: the largest, 4,096 pixels a side, takes some 200 MB while it is made. For a widget, draw it in the app and give the extension the image.
+`MapSnapshotter` draws still pictures: a `MapSnapshotRequest` says where to look (a centre and a zoom, or a box with room around it), the size in points and pixels per point, light or dark, and which areas, lines and markers to draw. They look as on a map where none is active or selected, so give the line that matters a `color`; a track goes in as a `MapLine` of its `segments`, and a line in several colours as several lines end to end. The trails and places of the installed regions are not drawn. The credits are written along the bottom, unless the request's `drawsCredits` is false or the picture is too small for them (today's fit on 150 by 120 points, or on 210 by 80); whenever the picture's own `drawsCredits` is false, show its `credits` beside it. `point(for:)` says where a coordinate is, for drawing on top. A picture inside an installed region needs no network. Where a tile could not be had the picture is still drawn, with a hole and `isComplete` false; only a custom style's own remote source that can't be reached makes it fail. A call never takes longer than its `timeout` (15 s), the wait behind other pictures included. Ask while the app is in the foreground, for the size the picture is shown at: the largest, 4,096 pixels a side, takes some 200 MB while it is made. For a widget, draw it in the app and give the extension the image.
 
 A custom style needs a vector source named `basemap`, a vector source named `landcover` for land cover, and a `raster-dem` source named `terrain` for hillshade; the package fills in the tiles, fonts and sprite. Any other source in it is fetched by MapLibre directly, so it needs the network even inside an installed region. [`docs/architecture.md`](docs/architecture.md#map) has the contract and the design rules, and ADR 0017 in [`docs/decisions.md`](docs/decisions.md) has the reasons.
 
@@ -853,7 +859,7 @@ scripts/
 docs/
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
-├── decisions.md                   # ADRs 0001–0040 in one file
+├── decisions.md                   # every ADR in one file
 └── superpowers/                   # historical: one dated spec and plan per piece of work, as written before it
                                    #   was built: pipeline skeleton, data layers, manifest and config formats,
                                    #   MaqsCore, release workflow, MaqsTerrain, MaqsData, MaqsUI
@@ -879,7 +885,7 @@ docs/
 
 - **Using the package:** add `https://github.com/lucavallin/maqs` as a Swift
   package dependency and link the products you need, then follow
-  [Swift package](#swift-package). No version is tagged yet, so pin a revision.
+  [Swift package](#swift-package), which also says which version to ask for.
 - **Developing the package:** Xcode with the iOS 18 SDK or later. From a clean
   checkout, `swift build` and `swift test` work with no network and no Python:
   the tests read the committed fixtures. Open `Package.swift` in Xcode for the
@@ -1102,16 +1108,16 @@ changed is copied from the latest release instead of cut again;
 
 ### The package
 
-No version is tagged yet; consumers pin a revision. `MaqsVersion` and
-`TerrainVersion` carry the version the User-Agent sends, and CI checks they
-agree. A breaking format change bumps the layer's `layer_schema_version`, and a
-release can carry both versions side by side: a client takes the newest entry it
-can read and ignores what it does not know (the compatibility rule in
-`docs/data-format.md`).
+What a version may change, and how an app asks for one, is under [Swift
+package](#swift-package). `MaqsVersion` and `TerrainVersion` carry the version
+the User-Agent sends, and CI checks they agree. A breaking format change bumps
+the layer's `layer_schema_version`, and a release can carry both versions side
+by side: a client takes the newest entry it can read and ignores what it does
+not know (the compatibility rule in `docs/data-format.md`).
 
 Before a version is tagged:
 
-1. Walk through the demo app by hand, steps 1–9 of [Demo app](#demo-app), on a
+1. Walk through the demo app by hand, every step of [Demo app](#demo-app), on a
    simulator and on a device.
 2. Profile a Release build of the demo on a physical iPhone: Time Profiler with
    its Hangs instrument and the SwiftUI instrument over the walk's map steps;
@@ -1179,7 +1185,7 @@ position and stay.
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
   manifest, `sources.json` and the compatibility rule.
-- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0040 in one file: the
+- [`docs/decisions.md`](docs/decisions.md) — every ADR in one file: the
   Phase 0 verification, Mapterhorn terrain, MaqsUI and macOS, VersaTiles as the
   one provider, road curvature, trail sources, the base pack, the consuming apps'
   requirements, regions, geometry encoding, the data-layer formulas, the
@@ -1220,16 +1226,18 @@ Recorded where they are decided; collected here.
 The pipeline, the monthly data releases and the package's four products are
 built. Next:
 
-- **Settle the public API, then tag the first package version,** so consumers
-  can pin a version rather than a revision. Open before the tag: how the public
-  enums may grow, and the background-session handler's `@Sendable` signature
-  (ADR 0017).
+- **Tag the first package version** once the walk and the measurements on a
+  real iPhone in [Releasing](#the-package) are done, so consumers can pin a
+  version rather than a revision.
+- **Routes computed on the phone** with no network, curvy ones included. It is
+  designed and measured on a Mac and the simulator (ADR 0035), and is only built
+  once its speed and memory hold on an iPhone.
 - **More trail sources beside OSM.** The Province of Bolzano's hiking routes,
   SAT, Regione del Veneto, Regione FVG and OSM2CAI were surveyed (ADR 0006);
   each needs its own ADR and adapter.
 
 Out of scope: servers or anything with a bill, rendering tiles from scratch,
-routing, app-specific styles, third-party Swift dependencies beyond MapLibre,
+app-specific styles, third-party Swift dependencies beyond MapLibre,
 map rendering on macOS, and a second map provider or terrain source.
 
 Tried and dropped (ADR 0024): building `terrain-hd` with versatiles instead of

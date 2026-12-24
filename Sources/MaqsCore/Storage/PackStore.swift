@@ -126,7 +126,8 @@ struct PackStore: Sendable {
         } catch {
             throw StorageError.cannotCreateDirectory(destination.deletingLastPathComponent().lastPathComponent)
         }
-        // Readable once the phone has been unlocked once, so a ride can be recorded with the screen locked. The files hold public data.
+        // Readable once the phone has been unlocked once, so an app can record a trip with the screen locked. The files
+        // hold public data.
         do {
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                                                   ofItemAtPath: source.path(percentEncoded: false))

@@ -1,4 +1,6 @@
 /// Where a pack is in its install lifecycle, as SwiftUI observes it in ``MaqsState/packs``.
+///
+/// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum PackState: Sendable, Equatable {
     /// Nothing is installed and no install is queued or running.
     case notInstalled

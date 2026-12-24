@@ -149,7 +149,7 @@ struct LookaheadWalk {
                     alternatives: open.filter { $0.key != choice.key }.map(\.branch), reason: reason))
             }
             // Straight on along the same segment continues its step; across a closing node it starts a new one, but
-            // the walk is still on the rider's segment.
+            // the walk is still on the user's segment.
             entering = chosen.key != straightOn
             onStart = onStart && stays(chosen.key)
             entry = chosen
