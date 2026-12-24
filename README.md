@@ -21,9 +21,8 @@ Two halves live here:
 
 **Status:** the pipeline builds all six layers of a region (basemap, land
 cover, terrain, trails, places, curvature) and the bundled base packs. The
-latest release is `data-2026-12`, with four regions; the other fourteen come
-with the next one. The package's four products are built and tested; no package
-version is tagged yet.
+latest release is `data-2026-12`, with all eighteen regions. The package's four
+products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
 behind it (ADRs 0001–0037).
 
@@ -1122,8 +1121,6 @@ built. Next:
 - **More trail sources beside OSM.** The Province of Bolzano's hiking routes,
   SAT, Regione del Veneto, Regione FVG and OSM2CAI were surveyed (ADR 0006);
   each needs its own ADR and adapter.
-- **More regions** are one `config/regions.yaml` entry each, when there is a
-  need for them.
 
 Out of scope: servers or anything with a bill, rendering tiles from scratch,
 routing and map-matching, app-specific styles, third-party Swift dependencies

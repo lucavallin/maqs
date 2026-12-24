@@ -302,11 +302,11 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 - After each cut the step writes the box into the header's bounds and its middle into the centre: the region's box for the basemap, the land cover and the terrain, and the union of its regions' boxes for a base pack. There is no exception for files cut without a border, where the bounds were already right.
 - The step cuts into a part file and moves it into place once the header is written, so an interrupted build leaves no output with the wrong bounds.
 - Validation refuses one of these files when its bounds aren't its box.
-- The change is part of the build key (ADR 0036). No release has published keys yet, so nothing extra is cut for it.
+- The change is part of the build key (ADR 0036). No release had published keys when it changed, so nothing extra was cut for it.
 - The routing in `MaqsUI` stays: it reads the bounds correctly, and the files were wrong.
 
 *Consequences.*
-- The files of `data-2026-11` and `data-2026-12` stay as they are. The next release corrects them, without an app update; every tile file then has a new hash, so a client sees an update for each region.
+- The files of `data-2026-11` stay as they are. `data-2026-12` was built again on 2026-12-24 (run 51468429290): the 54 basemap, land cover and terrain files on it have their region's box in the header, read back from the release. That needs no app update; every tile file has a new hash, so a client sees an update for each region.
 - The map no longer uses a ring tile that lies wholly outside the box. The region itself is complete to its edge, because every tile that touches the box is answered locally. Beyond that, tiles come from online, and offline a base pack answers or the map stays blank. The design of 2026-10-08 added the ring so that the map would not go blank at the edge. For the map that purpose is gone; `MaqsTerrain` finds tiles by their number, not by the bounds, and still uses the ring's terrain. Whether the basemap and the land cover should keep a ring is open.
 - The `bounds` in the archive's JSON metadata stay as `versatiles` writes them. The package doesn't read them.
 
@@ -606,9 +606,9 @@ The accepted failure mode stays, for fewer files and a shorter time. Tile files 
 
 **Rejected:** uploading under temporary names and renaming at the end (a rename per file still leaves a gap between the first rename and the manifest, and the workflow would have to delete assets itself), and a new tag for every run (every client and rule here expects one `data-YYYY-MM` per month).
 
-Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have a `digest`, `size` and the state `uploaded`; and `gh release upload --help` ("existing assets are deleted before new assets are uploaded"). Not run on GitHub yet.
+Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have a `digest`, `size` and the state `uploaded`; and `gh release upload --help` ("existing assets are deleted before new assets are uploaded"). The first run on GitHub, 51468429290, replaced 33 files and added 112.
 
-**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, an estimated 16 to 20 GB with eighteen of them, and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads.
+**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads.
 
 - **Why 25:** the files are on the disk once. `download-artifact` unpacks while it reads and writes no zip, *Lay out dist/* moves the folders within one disk, and `gh` uploads the files from where they are. So the need is the upper estimate, and the rest is room for growth. The figure goes up when regions are added.
 - **Rejected:** the exact size, from the run's artifact list. That endpoint asks for `actions: read`, which the job doesn't have.
@@ -617,7 +617,7 @@ Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have
 
 - **`extract`** is a single job. It runs `maqs fetch` for one extract after another and uploads them together as the artifact `osm-extracts`, kept one day, without compression. `maqs regions --json` still decides which, so a subset run downloads only what its targets need, and a run that needs none skips the job.
 - **One retry, after 20 seconds,** for a network blip. More tries didn't help a refused runner. The first extract that fails twice ends the job, so a refused runner asks for nothing more. Before it ends, `curl -4` prints what the server answers over IPv4, because `maqs fetch` names only the last address it tried, which was an IPv6 one on runners that have no IPv6.
-- **9 GB of free disk and 45 minutes.** The thirteen extracts are about 6 GB, and the upload writes no copy, so 9 GB is half as much again. Nine of that run's jobs brought 3.9 GB in 6 min 46 s together, set-up and upload included, so 6 GB should take about 10 minutes; 45 minutes is enough at 2.5 MB/s.
+- **9 GB of free disk and 45 minutes.** The thirteen extracts are about 6 GB, and the upload writes no copy, so 9 GB is half as much again. Nine of that run's jobs brought 3.9 GB in 6 min 46 s together, set-up and upload included, so 6 GB was expected in about 10 minutes; the first run (51468429290) took 15 min 33 s for 6.2 GB. 45 minutes is enough at 2.5 MB/s.
 - **A leg** downloads the artifact, moves its own extracts to `.cache/geofabrik` and deletes the others before the 9 GB disk check. It stops when one of its own is missing, because `maqs build` would ask Geofabrik for it, on every leg. Each leg now reads all of the run's extracts from GitHub's storage, up to 6 GB, for the ones it needs. That costs Geofabrik nothing.
 - **One date.** Downloaded within minutes of each other, the extracts almost always come from the same daily update, which Geofabrik publishes at about 23:30 UTC (seen once, in the `Last-Modified` headers of 2026-12-23). A run started shortly before that can still get two dates, and the regions that merge extracts still refuse the mix.
 
