@@ -16,7 +16,12 @@ public actor Trails {
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a trails file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
-        self.files = try LayerFile.openAll(files, as: .trails)
+        try self.init(files: files, limit: ReadBudget.call)
+    }
+
+    /// ``init(files:)`` with another limit for each call's ``ReadBudget``, for tests.
+    init(files: [URL], limit: Int) throws(QueryError) {
+        self.files = try LayerFile.openAll(files, as: .trails, limit: limit)
     }
 
     /// Replaces the files this reader answers from, opening every one or none: when one fails the previous files
@@ -75,6 +80,7 @@ public actor Trails {
         var found: [(summary: TrailSummary, fileIndex: Int)] = []
         var seen: Set<TrailID> = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(TrailRows.areaSQL)
             defer { statement.reset() }
             try area.bind(to: statement)
@@ -101,6 +107,7 @@ public actor Trails {
     ///   16 MiB or SQLite finds a file damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file.
     public func trail(_ id: TrailID) throws(QueryError) -> Trail? {
         for file in files {
+            file.connection.budget.restart()
             if let trail = try TrailRows.trail(in: file, where: "t.source = ?1 AND t.source_id = ?2", bind: { statement throws(QueryError) in
                 try statement.bind(id.source as String?, at: 1)
                 try statement.bind(id.sourceID as String?, at: 2)
@@ -118,6 +125,7 @@ public actor Trails {
     ///   than 16 MiB or SQLite finds the file damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read it.
     public func trail(region: String, featureID: Int64) throws(QueryError) -> Trail? {
         guard let file = files.first(where: { $0.region == region }) else { return nil }
+        files.budget?.restart()
         return try TrailRows.trail(in: file, where: "t.id = ?1", bind: { statement throws(QueryError) in
             try statement.bind(featureID, at: 1)
         })

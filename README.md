@@ -594,7 +594,6 @@ MaqsData/
 ├── Matching/
 │   ├── MatchModel.swift           # what makes a road likely: the formulas and their weights
 │   ├── RoadGraph.swift            # the roads near a fix and those that meet at a junction, kept between fixes
-│   ├── ReadBudget.swift           # the most one step may read and follow, whatever a file holds
 │   ├── RoadGraphSearch.swift      # the way along the roads from one place to another, and how long it is
 │   ├── MatchState.swift           # what the fixes so far say, one step per fix, and the answer
 │   └── TrackMatcher.swift         # the likeliest way through a whole track, and the stretches of road on it
@@ -609,6 +608,7 @@ MaqsData/
 │   └── Polyline6.swift            # decoding the files' encoded polylines
 ├── Store/
 │   ├── SQLite.swift               # read-only immutable connections: no locks, no journal, no -wal or -shm
+│   ├── ReadBudget.swift           # the most one call may read, keep and do, whatever a file holds
 │   ├── LayerFile.swift            # opening a layer file and checking its metadata, tables and schema version
 │   └── FullText.swift             # the FTS5 rule every search shares: quoted words, the last a prefix, ss and ß
 ├── Logging.swift

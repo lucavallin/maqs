@@ -87,8 +87,8 @@ struct LayerFile {
     /// - Throws: ``QueryError/cannotOpen(file:)``, ``QueryError/incompatibleFile(file:missing:)``,
     ///   ``QueryError/corruptData(file:detail:)``, ``QueryError/wrongLayer(file:expected:found:)``,
     ///   ``QueryError/unsupportedSchemaVersion(file:version:)`` or ``QueryError/unreadable(file:)``.
-    static func open(_ url: URL, as layer: Layer) throws(QueryError) -> LayerFile {
-        let connection = try Connection(url: url)
+    static func open(_ url: URL, as layer: Layer, budget: ReadBudget = ReadBudget()) throws(QueryError) -> LayerFile {
+        let connection = try Connection(url: url, budget: budget)
         let file = connection.fileName
         // SQLite loads a schema row as a view whenever its stored type, read as text up to the first NUL, is `view` in
         // any ASCII case (it refuses any other spelling of a view as a malformed schema), and LIKE reads it the same
@@ -137,6 +137,14 @@ struct LayerFile {
                          hasJunctionColumn: hasJunctionColumn, hasFrenchNames: hasFrenchNames)
     }
 
+    /// Counts `amount` units of the reader's ``ReadBudget`` for something found in this file.
+    ///
+    /// - Throws: ``QueryError/overBudget(file:)`` when the call is over its limit.
+    func spend(_ amount: Int) throws(QueryError) {
+        connection.budget.count(amount)
+        guard !connection.budget.isExceeded else { throw .overBudget(file: fileName) }
+    }
+
     /// `metadata.data_date`, the day the file was built from its sources (`YYYY-MM-DD`).
     func dataDate() throws(QueryError) -> String? {
         let statement = try connection.prepare("SELECT data_date FROM metadata")
@@ -148,8 +156,14 @@ struct LayerFile {
     /// each file is logged once the whole set has opened. Values read from the file (a `layer` or `region` in an
     /// error, the region opened) are logged private: the file is untrusted, so they are not a package-defined domain.
     ///
-    /// - Throws: what ``open(_:as:)`` throws, and ``QueryError/duplicateRegion(_:)`` when two files hold one region.
-    static func openAll(_ urls: [URL], as layer: Layer) throws(QueryError) -> [LayerFile] {
+    /// The files share a ``ReadBudget`` of `limit` units, which each file is opened with anew.
+    ///
+    /// - Throws: what ``open(_:as:budget:)`` throws, and ``QueryError/duplicateRegion(_:)`` when two files hold one
+    ///   region.
+    static func openAll(
+        _ urls: [URL], as layer: Layer, limit: Int = ReadBudget.call
+    ) throws(QueryError) -> [LayerFile] {
+        let budget = ReadBudget(limit: limit)
         let interval = signposter.beginInterval(
             "open", id: signposter.makeSignpostID(), "\(urls.count, privacy: .public) files")
         defer { signposter.endInterval("open", interval) }
@@ -159,7 +173,8 @@ struct LayerFile {
             let name = url.lastPathComponent
             let file: LayerFile
             do throws(QueryError) {
-                file = try open(url, as: layer)
+                budget.restart()
+                file = try open(url, as: layer, budget: budget)
             } catch {
                 logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
                 throw error
@@ -211,4 +226,9 @@ struct LayerFile {
         }
         return Int(clamping: statement.int64(at: 0))
     }
+}
+
+extension [LayerFile] {
+    /// What the current call has read, of all files of the reader together; nil without files, which read nothing.
+    var budget: ReadBudget? { first?.connection.budget }
 }

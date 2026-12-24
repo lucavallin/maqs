@@ -27,7 +27,7 @@ extension LookaheadWalk {
             try statement.bind(stored.rowID, at: 1)
             while try statement.step() {
                 // A point's nodes are looked through for each one added.
-                try budget?.spend(ReadBudget.row + (inside.last ?? start).nodes.count + end.nodes.count, in: stored.file)
+                try stored.file.spend((inside.last ?? start).nodes.count + end.nodes.count)
                 let node = statement.int64(at: 0)
                 let along = try Self.rowAlong(
                     statement.double(at: 1), length: segment.length, row: stored.rowID, in: stored.file)
@@ -147,17 +147,18 @@ extension LookaheadWalk {
             queued = Set(point.nodes)
         }
 
-        /// Adds the `ways` along `row` of file `index` that no earlier file gave, and queues the nodes at the junction
-        /// points they leave from. `read` reads the row, and is called only when one of the ways is new.
+        /// Adds the `ways` along road `id` of file `index` that no earlier file gave, and queues the nodes at the
+        /// junction points they leave from. `read` reads the road, and is called only when one of the ways is new.
         mutating func add(
-            _ row: SegmentRows.Row, _ ways: [(direction: TravelDirection, along: Double)], file index: Int,
+            _ id: RoadSegment.ID, _ ways: [(direction: TravelDirection, along: Double)], file index: Int,
             reading read: () throws(QueryError) -> (stored: SegmentRows.StoredSegment, points: [JunctionPoint])
         ) throws(QueryError) {
             let new = ways.filter { way in
-                seen[BranchKey(row.wayID, way.direction, way.along)].map { index < $0 } ?? true
+                seen[BranchKey(id, way.direction, way.along)].map { index < $0 } ?? true
             }
             guard !new.isEmpty else { return }
             let (stored, points) = try read()
+            try stored.file.spend(new.count * (ReadBudget.branch + points.count))
             for here in points where new.contains(where: { $0.along == here.along }) {
                 for node in here.nodes where queued.insert(node).inserted {
                     probes.append(NodeProbe(node: node, coordinate: here.coordinate, slack: here.slack))
@@ -200,12 +201,13 @@ extension LookaheadWalk {
                 try box.bind(to: ends)
                 try ends.bind(probe.node, at: 5)
                 while try ends.step() {
-                    let row = SegmentRows.row(ends)
-                    try budget?.spend(row.size, in: file)
+                    let road = SegmentRows.Ends(ends)
                     var ways: [(direction: TravelDirection, along: Double)] = []
-                    if row.startNode == probe.node { ways.append((.forward, 0)) }
-                    if row.endNode == probe.node { ways.append((.backward, row.length)) }
-                    try search.add(row, ways, file: index) { () throws(QueryError) in try read(row, file: index) }
+                    if road.startNode == probe.node { ways.append((.forward, 0)) }
+                    if road.endNode == probe.node { ways.append((.backward, road.length)) }
+                    try search.add(road.wayID, ways, file: index) { () throws(QueryError) in
+                        try read(road.rowID, of: ends, file: index)
+                    }
                 }
 
                 guard file.hasJunctions else { continue }
@@ -214,11 +216,10 @@ extension LookaheadWalk {
                 defer { through.reset() }
                 try through.bind(probe.node, at: 1)
                 while try through.step() {
-                    let row = SegmentRows.row(through)
-                    try budget?.spend(row.size, in: file)
-                    let along = try Self.rowAlong(through.double(at: 14), length: row.length, row: row.rowID, in: file)
-                    try search.add(row, [(.forward, along), (.backward, along)], file: index) { () throws(QueryError) in
-                        try read(row, file: index)
+                    let road = SegmentRows.Ends(through)
+                    let along = try Self.rowAlong(through.double(at: 14), length: road.length, row: road.rowID, in: file)
+                    try search.add(road.wayID, [(.forward, along), (.backward, along)], file: index) {
+                        () throws(QueryError) in try read(road.rowID, of: through, file: index)
                     }
                 }
             }
@@ -230,15 +231,13 @@ extension LookaheadWalk {
         }
     }
 
-    /// `row` of file `index`, read and given its junction points once per walk (``segmentsRead``).
-    private mutating func read(_ row: SegmentRows.Row, file index: Int) throws(QueryError)
+    /// The current row of `statement`, row `rowID` of file `index`, read and given its junction points once per walk
+    /// (``segmentsRead``).
+    private mutating func read(_ rowID: Int64, of statement: Statement, file index: Int) throws(QueryError)
         -> (stored: SegmentRows.StoredSegment, points: [JunctionPoint]) {
-        let key = RowKey(file: index, row: row.rowID)
-        if let known = segmentsRead[key] {
-            try budget?.spend(known.points.count, in: files[index])
-            return known
-        }
-        let stored = try SegmentRows.stored(from: row, in: files[index], budget: budget)
+        let key = RowKey(file: index, row: rowID)
+        if let known = segmentsRead[key] { return known }
+        let stored = try SegmentRows.stored(from: SegmentRows.row(statement), in: files[index])
         let segment = (stored: stored, points: try junctionPoints(of: stored))
         segmentsRead[key] = segment
         return segment

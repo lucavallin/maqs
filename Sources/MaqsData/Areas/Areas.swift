@@ -21,7 +21,12 @@ public actor Areas {
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a boundaries file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
-        self.files = try LayerFile.openAll(files, as: .boundaries)
+        try self.init(files: files, limit: ReadBudget.call)
+    }
+
+    /// ``init(files:)`` with another limit for each call's ``ReadBudget``, for tests.
+    init(files: [URL], limit: Int) throws(QueryError) {
+        self.files = try LayerFile.openAll(files, as: .boundaries, limit: limit)
     }
 
     /// Replaces the files this reader answers from, opening every one or none: when one fails the previous files
@@ -65,6 +70,7 @@ public actor Areas {
                             position.longitude + margin, position.latitude + margin)
         var found: [Area] = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(AreaRows.boxSQL)
             defer { statement.reset() }
             try box.bind(to: statement)
@@ -84,6 +90,7 @@ public actor Areas {
     ///   ``QueryError/corruptData(file:detail:)`` when it finds one damaged.
     public func area(_ id: Area.ID) throws(QueryError) -> Area? {
         for file in files {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(AreaRows.areaSQL)
             defer { statement.reset() }
             try statement.bind(id, at: 1)
@@ -147,6 +154,7 @@ public actor Areas {
         let expression = FullText.matchExpression(words)
         var found: [Area] = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             // No LIMIT: an area an earlier file holds would take a place in it. A file has a few thousand areas at most.
             let statement = try file.connection.prepare(AreaRows.searchSQL)
             defer { statement.reset() }
@@ -177,6 +185,7 @@ public actor Areas {
     ///   16 MiB, or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file.
     public func outline(of id: Area.ID, simplified: Bool = true) throws(QueryError) -> AreaOutline? {
         for file in files {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(AreaRows.outlineSQL(simplified: simplified))
             defer { statement.reset() }
             try statement.bind(id, at: 1)
@@ -197,18 +206,21 @@ public actor Areas {
     /// - Throws: ``QueryError/unreadable(file:)`` when SQLite cannot read a file and
     ///   ``QueryError/corruptData(file:detail:)`` when it finds one damaged.
     public func roadLengths(in id: Area.ID) throws(QueryError) -> [String: Double] {
-        for file in files {
-            guard try AreaRows.holds(id, in: file) else { continue }
-            let statement = try file.connection.prepare(AreaRows.roadLengthsSQL)
-            defer { statement.reset() }
-            try statement.bind(id, at: 1)
-            var lengths: [String: Double] = [:]
-            while try statement.step() {
-                lengths[statement.text(at: 0) ?? ""] = statement.double(at: 1)
-            }
-            return lengths
+        files.budget?.restart()
+        guard let file = try firstFile(holding: id) else { return [:] }
+        return try Self.roadLengths(in: id, of: file)
+    }
+
+    /// ``roadLengths(in:)`` from `file`.
+    static func roadLengths(in id: Area.ID, of file: LayerFile) throws(QueryError) -> [String: Double] {
+        let statement = try file.connection.prepare(AreaRows.roadLengthsSQL)
+        defer { statement.reset() }
+        try statement.bind(id, at: 1)
+        var lengths: [String: Double] = [:]
+        while try statement.step() {
+            lengths[statement.text(at: 0) ?? ""] = statement.double(at: 1)
         }
-        return [:]
+        return lengths
     }
 
     // MARK: Several files
@@ -218,6 +230,7 @@ public actor Areas {
     private func areas(_ sql: String, bind: (Statement) throws(QueryError) -> Void) throws(QueryError) -> [Area] {
         var found: [Area] = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(sql)
             defer { statement.reset() }
             try bind(statement)
@@ -234,6 +247,14 @@ public actor Areas {
             if try isFirst(index, toHold: area.id) { areas.append(area) }
         }
         return areas
+    }
+
+    /// The file that answers for area `id`; nil when none holds it.
+    func firstFile(holding id: Area.ID) throws(QueryError) -> LayerFile? {
+        for file in files {
+            if try AreaRows.holds(id, in: file) { return file }
+        }
+        return nil
     }
 
     /// Whether no file before the one at `index` holds area `id`. It asks the files, not the results so far: an earlier

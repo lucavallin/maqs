@@ -96,6 +96,7 @@ enum TrailRows {
     }
 
     private static func path(_ geometry: String, of rowID: Int64, in file: LayerFile) throws(QueryError) -> [[CLLocationCoordinate2D]] {
+        try file.spend(Polyline6.decodedSize(geometry))
         do throws(PolylineError) {
             return try Polyline6.decodeLegs(geometry)
         } catch {

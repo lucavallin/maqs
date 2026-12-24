@@ -18,33 +18,61 @@ enum SegmentRows {
         var startNode: Int64
         var endNode: Int64
         var encodedGeometry: String
+    }
 
-        /// What reading the row costs of a ``ReadBudget``. A vertex takes 16 bytes, and two characters of text at least.
-        var size: Int {
-            [name, ref, highway, surface, junction, maxspeed]
-                .reduce(ReadBudget.row + 8 * encodedGeometry.utf8.count) { $0 + ($1?.utf8.count ?? 0) }
+    /// What a junction asks of a `segments` row, without reading its texts.
+    struct Ends {
+        let rowID: Int64
+        let wayID: Int64
+        let length: Double
+        let startNode: Int64
+        let endNode: Int64
+
+        /// The current row of a statement that selected ``select(_:adding:)``.
+        init(_ statement: Statement) {
+            rowID = statement.int64(at: 0)
+            wayID = statement.int64(at: 1)
+            length = statement.double(at: 9)
+            startNode = statement.int64(at: 11)
+            endNode = statement.int64(at: 12)
         }
     }
 
     /// A segment with the file and row it was read from, so the lookahead can read the row's other tables.
-    struct StoredSegment {
+    ///
+    /// A class, because a walk holds each road several times: in what it has read, and once for each way along it.
+    final class StoredSegment {
         let segment: RoadSegment
         let rowID: Int64
         let file: LayerFile
+
+        init(segment: RoadSegment, rowID: Int64, file: LayerFile) {
+            self.segment = segment
+            self.rowID = rowID
+            self.file = file
+        }
     }
 
     /// The segment of way `id` from the first file that holds it, with where it is stored; nil when none does.
-    static func lookUp(
-        _ id: RoadSegment.ID, in files: [LayerFile], budget: ReadBudget? = nil
-    ) throws(QueryError) -> StoredSegment? {
+    ///
+    /// `osm_way_id` has no index, so this reads every row of a file. That is no more than the file's own size, and with
+    /// many regions installed a rider's few roads that are gone would use up a step's budget. So each file's scan has a
+    /// budget of its own.
+    static func lookUp(_ id: RoadSegment.ID, in files: [LayerFile]) throws(QueryError) -> StoredSegment? {
         for file in files {
-            let statement = try file.connection.prepare("\(select(file)) WHERE s.osm_way_id = ?1 ORDER BY s.id LIMIT 1")
+            let found = try file.connection.budget.apart { () throws(QueryError) -> Int64? in
+                let scan = try file.connection.prepare(
+                    "SELECT id FROM segments WHERE osm_way_id = ?1 ORDER BY id LIMIT 1")
+                defer { scan.reset() }
+                try scan.bind(id, at: 1)
+                return try scan.step() ? scan.int64(at: 0) : nil
+            }
+            guard let found else { continue }
+            let statement = try file.connection.prepare("\(select(file)) WHERE s.id = ?1")
             defer { statement.reset() }
-            try statement.bind(id, at: 1)
+            try statement.bind(found, at: 1)
             guard try statement.step() else { continue }
-            let row = row(statement)
-            try budget?.spend(row.size, in: file)
-            return try stored(from: row, in: file, budget: budget)
+            return try stored(from: row(statement), in: file)
         }
         return nil
     }
@@ -80,12 +108,8 @@ enum SegmentRows {
     }
 
     /// `row` with its geometry decoded and its corners read.
-    static func stored(
-        from row: Row, in file: LayerFile, budget: ReadBudget? = nil
-    ) throws(QueryError) -> StoredSegment {
-        StoredSegment(
-            segment: try segment(row, geometry: decode(row, in: file), in: file, budget: budget), rowID: row.rowID,
-            file: file)
+    static func stored(from row: Row, in file: LayerFile) throws(QueryError) -> StoredSegment {
+        StoredSegment(segment: try segment(row, geometry: decode(row, in: file), in: file), rowID: row.rowID, file: file)
     }
 
     /// The columns of ``Row``, from `segments s`, then `extra` as column 14 when given; `junction` is NULL in a file
@@ -118,6 +142,8 @@ enum SegmentRows {
     }
 
     static func decode(_ row: Row, in file: LayerFile) throws(QueryError) -> [CLLocationCoordinate2D] {
+        // Three times, for the distances along the line that every use of it works out.
+        try file.spend(3 * Polyline6.decodedSize(row.encodedGeometry))
         do throws(PolylineError) {
             return try Polyline6.decode(row.encodedGeometry[...])
         } catch {
@@ -126,19 +152,16 @@ enum SegmentRows {
     }
 
     /// The public segment of `row`, with its corners read by `segment_id` in ordinal order.
-    static func segment(
-        _ row: Row, geometry: [CLLocationCoordinate2D], in file: LayerFile, budget: ReadBudget? = nil
-    ) throws(QueryError) -> RoadSegment {
-        RoadSegment(
+    static func segment(_ row: Row, geometry: [CLLocationCoordinate2D], in file: LayerFile) throws(QueryError) -> RoadSegment {
+        try file.spend(ReadBudget.road)
+        return RoadSegment(
             id: row.wayID, name: row.name, ref: row.ref, highway: row.highway, surface: row.surface,
             junction: row.junction, maxspeed: row.maxspeed, oneway: row.oneway, length: row.length, score: row.score,
             startNode: row.startNode, endNode: row.endNode, geometry: geometry,
-            corners: try corners(ofRow: row.rowID, in: file, budget: budget))
+            corners: try corners(ofRow: row.rowID, in: file))
     }
 
-    private static func corners(
-        ofRow rowID: Int64, in file: LayerFile, budget: ReadBudget?
-    ) throws(QueryError) -> [Corner] {
+    private static func corners(ofRow rowID: Int64, in file: LayerFile) throws(QueryError) -> [Corner] {
         let statement = try file.connection.prepare(
             "SELECT ordinal, apex_lon, apex_lat, min_radius_m, direction, entry_m, apex_m, exit_m "
                 + "FROM corners WHERE segment_id = ?1 ORDER BY ordinal")
@@ -146,7 +169,6 @@ enum SegmentRows {
         try statement.bind(rowID, at: 1)
         var corners: [Corner] = []
         while try statement.step() {
-            try budget?.spend(ReadBudget.row, in: file)
             guard let direction = statement.text(at: 4), let turn = Turn(rawValue: direction) else {
                 throw .corruptData(file: file.fileName, detail: "a corner of segment \(rowID) has no left or right direction")
             }

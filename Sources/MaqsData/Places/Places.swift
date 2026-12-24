@@ -16,7 +16,12 @@ public actor Places {
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a places file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
-        self.files = try LayerFile.openAll(files, as: .places)
+        try self.init(files: files, limit: ReadBudget.call)
+    }
+
+    /// ``init(files:)`` with another limit for each call's ``ReadBudget``, for tests.
+    init(files: [URL], limit: Int) throws(QueryError) {
+        self.files = try LayerFile.openAll(files, as: .places, limit: limit)
     }
 
     /// Replaces the files this reader answers from, opening every one or none: when one fails the previous files
@@ -63,6 +68,7 @@ public actor Places {
                 "cone", interval, "\(rows, privacy: .public) rows, \(found.count, privacy: .public) found")
         }
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(Self.sql(for: file, kinds: kinds, ordered: false))
             defer { statement.reset() }
             try Self.bind(box, kinds: kinds, to: statement)
@@ -116,6 +122,7 @@ public actor Places {
         var found: [(place: Place, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(Self.sql(for: file, kinds: kinds, ordered: true))
             defer { statement.reset() }
             try Self.bind(area, kinds: kinds, to: statement)
@@ -152,6 +159,7 @@ public actor Places {
         var found: [(place: Place, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare(Self.searchSQL(for: file, kinds: kinds))
             defer { statement.reset() }
             do throws(QueryError) {
@@ -180,6 +188,7 @@ public actor Places {
     ///   when it finds one damaged.
     public func place(_ id: PlaceID) throws(QueryError) -> Place? {
         for file in files {
+            file.connection.budget.restart()
             let statement = try file.connection.prepare("\(Self.select(from: file)) WHERE p.osm_type = ?1 AND p.osm_id = ?2")
             defer { statement.reset() }
             try statement.bind(id.osmType as String?, at: 1)
@@ -196,6 +205,7 @@ public actor Places {
     ///   ``QueryError/corruptData(file:detail:)`` when it finds the file damaged.
     public func place(region: String, featureID: Int64) throws(QueryError) -> Place? {
         guard let file = files.first(where: { $0.region == region }) else { return nil }
+        files.budget?.restart()
         let statement = try file.connection.prepare("\(Self.select(from: file)) WHERE p.id = ?1")
         defer { statement.reset() }
         try statement.bind(featureID, at: 1)

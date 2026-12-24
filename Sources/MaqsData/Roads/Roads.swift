@@ -26,7 +26,12 @@ public actor Roads {
     /// - Throws: ``QueryError`` naming the first file that cannot be opened, is not a curvature file, is damaged, or
     ///   repeats another file's region.
     public init(files: [URL]) throws(QueryError) {
-        self.files = try LayerFile.openAll(files, as: .curvature)
+        try self.init(files: files, limit: ReadBudget.call)
+    }
+
+    /// ``init(files:)`` with another limit for each call's ``ReadBudget``, for tests.
+    init(files: [URL], limit: Int) throws(QueryError) {
+        self.files = try LayerFile.openAll(files, as: .curvature, limit: limit)
         self.graph = RoadGraph(files: self.files)
     }
 
@@ -58,13 +63,14 @@ public actor Roads {
     ///   heading at the nearest point.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a position or a bound out of range, before any file is read;
     ///   ``QueryError/corruptData(file:detail:)`` for a stored geometry that is not a valid polyline, a stored value
-    ///   longer than 16 MiB or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read
-    ///   a file.
+    ///   longer than 16 MiB, a file SQLite finds damaged, or one with far more roads near the position than a real map
+    ///   has; ``QueryError/unreadable(file:)`` when SQLite cannot read a file.
     public func segments(near position: CLLocationCoordinate2D, within: Double = 50, limit: Int = 20) throws(QueryError) -> [NearbySegment] {
         guard Geodesy.isValid(position) else { throw .invalidInput("position must be a real coordinate") }
         guard (1...500).contains(within) else { throw .invalidInput("within must be within 1...500 metres") }
         guard (1...100).contains(limit) else { throw .invalidInput("limit must be within 1...100") }
 
+        files.budget?.restart()
         let box = QueryArea(around: position, reaching: within)
 
         var found: [Candidate] = []
@@ -83,6 +89,7 @@ public actor Roads {
                 let geometry = try SegmentRows.decode(row, in: file)
                 guard let hit = Geodesy.nearestPoint(on: geometry, to: Self.position(position, beside: geometry)),
                       hit.distance <= within else { continue }
+                try file.spend(ReadBudget.road)
                 found.append(Candidate(row: row, geometry: geometry, file: file, fileIndex: index, hit: hit))
             }
             seen.formUnion(thisFile)
@@ -107,7 +114,8 @@ public actor Roads {
     ///   stored value longer than 16 MiB or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite
     ///   cannot read a file.
     public func segment(_ id: RoadSegment.ID) throws(QueryError) -> RoadSegment? {
-        try SegmentRows.lookUp(id, in: files)?.segment
+        files.budget?.restart()
+        return try SegmentRows.lookUp(id, in: files)?.segment
     }
 
     /// The corners coming up within `distance` metres of a user on a road (``RoadMatcher``).
@@ -143,13 +151,15 @@ public actor Roads {
     ///   it stopped.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a distance out of range or an `along` that is not finite, before
     ///   any file is read; ``QueryError/unknownSegment(_:)`` when no open file holds the segment;
-    ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB,
-    ///   or a file SQLite finds damaged; ``QueryError/unreadable(file:)`` when SQLite cannot read a file.
+    ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB, a
+    ///   file SQLite finds damaged, or one with far more roads on the way than a real map has;
+    ///   ``QueryError/unreadable(file:)`` when SQLite cannot read a file.
     public func cornersAhead(from position: RoadPosition, distance: Double = 1_000) throws(QueryError) -> Lookahead {
         guard distance > 0, distance <= 10_000 else {
             throw .invalidInput("distance must be above 0 and at most 10000 metres")
         }
         guard position.along.isFinite else { throw .invalidInput("along must be a finite number") }
+        files.budget?.restart()
         let interval = signposter.beginInterval(
             "lookahead", id: signposter.makeSignpostID(), "\(self.files.count, privacy: .public) files")
         var lookahead: Lookahead?

@@ -33,6 +33,7 @@ enum TrailSearch {
         // Tiers 1 and 2 read the same rows: one scan per file, kept for both.
         var plain: [Candidate] = []
         for (index, file) in files.enumerated() {
+            file.connection.budget.restart()
             plain += try scan(plainSQL, in: file, index: index, difficulty: difficulty)
         }
         var tiers = TierCollector()
@@ -44,6 +45,7 @@ enum TrailSearch {
             let expression = FullText.matchExpression(words)
             var matches: [Candidate] = []
             for (index, file) in files.enumerated() {
+                file.connection.budget.restart()
                 matches += try fullText(expression, in: file, index: index, difficulty: difficulty)
             }
             tiers.add(matches, near: near)

@@ -16,10 +16,12 @@ extension Areas {
     ///
     /// - Returns: The lengths, and the ways not found; both empty without stretches.
     /// - Throws: ``QueryError/unreadable(file:)`` when SQLite cannot read a file and
-    ///   ``QueryError/corruptData(file:detail:)`` when it finds one damaged.
+    ///   ``QueryError/corruptData(file:detail:)`` when it finds one damaged, when an area lies in one that is not
+    ///   larger, or when a file holds far more pieces of a way than a real one.
     public func coveredRoads(by stretches: [RoadStretch]) throws(QueryError) -> CoveredRoads {
         let covered = Self.joined(stretches)
         let ways = covered.keys.sorted()
+        files.budget?.restart(adding: ways.count * files.count * Self.unitsPerWay)
         var unknown = Set(ways)
         var lengths: [Area.ID: [String: Double]] = [:]
         for (index, file) in files.enumerated() {
@@ -33,7 +35,9 @@ extension Areas {
                     unknown.remove(way)
                     let from = pieces.double(at: 0)
                     let to = pieces.double(at: 1)
-                    let length = (covered[way] ?? []).reduce(0) { $0 + max(0, min($1.to, to) - max($1.from, from)) }
+                    let stretches = covered[way] ?? []
+                    try file.spend(stretches.count)
+                    let length = stretches.reduce(0) { $0 + max(0, min($1.to, to) - max($1.from, from)) }
                     guard length > 0 else { continue }
                     let area = pieces.int64(at: 2)
                     let highway = pieces.text(at: 3) ?? ""
@@ -44,7 +48,8 @@ extension Areas {
         }
         // The pieces add up to the total in another order there, so rounding can put a sum a hair above it.
         for (id, classes) in lengths {
-            let totals = try roadLengths(in: id)
+            guard let file = try firstFile(holding: id) else { continue }
+            let totals = try Self.roadLengths(in: id, of: file)
             let capped = classes.compactMap { highway, length in
                 totals[highway].flatMap { $0 > 0 ? (highway, min(length, $0)) : nil }
             }
@@ -52,6 +57,9 @@ extension Areas {
         }
         return CoveredRoads(lengths: lengths, unknownWays: unknown)
     }
+
+    /// What one way may add to the ``ReadBudget`` in each file. A way in several municipalities takes about 1,000.
+    private static let unitsPerWay = 5_000
 
     /// What `stretches` cover of each way: stretches that don't overlap, by where they begin.
     private static func joined(_ stretches: [RoadStretch]) -> [RoadSegment.ID: [RoadStretch]] {
@@ -70,17 +78,24 @@ extension Areas {
     }
 
     /// Area `id` and the areas above it in the file at `index`, without those an earlier file holds and answers for.
+    ///
+    /// - Throws: ``QueryError/corruptData(file:detail:)`` for an area that lies in one of its own level or a smaller
+    ///   one, so the way up ends at a region after three areas at most.
     private func areas(from id: Area.ID, countedIn index: Int) throws(QueryError) -> [Area.ID] {
         var counted: [Area.ID] = []
-        var seen: Set<Area.ID> = []
+        var depth = Int.max
         var next: Area.ID? = id
-        // A damaged file could name an area as its own ancestor.
-        while let area = next, seen.insert(area).inserted {
+        while let area = next {
             let statement = try files[index].connection.prepare(AreaRows.parentSQL)
             defer { statement.reset() }
             try statement.bind(area, at: 1)
             guard try statement.step() else { break }
-            next = statement.isNull(at: 0) ? nil : statement.int64(at: 0)
+            let level = AreaRows.depth(try AreaRows.level(statement, at: 0, of: area, in: files[index]))
+            guard level < depth else {
+                throw .corruptData(file: files[index].fileName, detail: "area \(area) holds one that is not smaller")
+            }
+            depth = level
+            next = statement.isNull(at: 1) ? nil : statement.int64(at: 1)
             if try isFirst(index, toHold: area) { counted.append(area) }
         }
         return counted

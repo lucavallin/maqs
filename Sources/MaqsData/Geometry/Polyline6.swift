@@ -27,6 +27,8 @@ enum Polyline6 {
     static func decode(_ text: Substring) throws(PolylineError) -> [CLLocationCoordinate2D] {
         let bytes = text.utf8
         var coordinates: [CLLocationCoordinate2D] = []
+        // An array that grows by doubling would take three times the memory for a moment.
+        coordinates.reserveCapacity(decodedSize(text) / MemoryLayout<CLLocationCoordinate2D>.stride)
         var index = bytes.startIndex
         var latitude: Int64 = 0
         var longitude: Int64 = 0
@@ -47,6 +49,20 @@ enum Polyline6 {
             coordinates.append(CLLocationCoordinate2D(latitude: Double(latitude) / scale, longitude: Double(longitude) / scale))
         }
         return coordinates
+    }
+
+    /// The bytes that the points of `text` take once decoded, with what an array takes for each leg or ring of a joined
+    /// text. It is known before decoding, because every value ends in the one character below `_`.
+    static func decodedSize(_ text: some StringProtocol) -> Int {
+        var size = 0
+        for byte in text.utf8 {
+            if byte == UInt8(ascii: ";") || byte == UInt8(ascii: ",") {
+                size += 64
+            } else if byte < UInt8(ascii: "_") {
+                size += MemoryLayout<CLLocationCoordinate2D>.stride / 2
+            }
+        }
+        return size
     }
 
     /// Decodes a trail's legs, joined by `;` (`|` is part of the polyline alphabet); an empty text has no legs.

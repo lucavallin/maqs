@@ -93,7 +93,7 @@ struct RoadGraphSearch {
                 // This road at this very place: straight on is still this entry, and the other way is a U-turn.
                 if branch.road == heading.road, abs(branch.along - point.along) < 1 { continue }
                 // All open entries are looked through for the nearest.
-                try graph.spend(ReadBudget.row + open.count, on: road)
+                try graph.spend(ReadBudget.branch + open.count, on: road)
                 open.append(Entry(
                     heading: Heading(road: branch.road, direction: branch.direction), along: branch.along,
                     distance: entry.distance + ahead, origin: (index, point.along)))

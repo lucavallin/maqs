@@ -94,8 +94,6 @@ struct LookaheadWalk {
 
     let files: [LayerFile]
     private let distance: Double
-    /// Counts what is read, for a match.
-    let budget: ReadBudget?
     /// The segments read for branches during this walk, with their junction points. The walk meets the segment it is
     /// on again at every junction it passes, and reading one decodes its geometry and queries its corners and its
     /// junction rows. The files are immutable and the walk lasts one call, so nothing here goes stale.
@@ -109,10 +107,9 @@ struct LookaheadWalk {
     private var path: [PathStep] = []
     private var forks: [Fork] = []
 
-    init(files: [LayerFile], distance: Double, budget: ReadBudget? = nil) {
+    init(files: [LayerFile], distance: Double) {
         self.files = files
         self.distance = distance
-        self.budget = budget
     }
 
     /// Walks from `along` metres on `start` in `direction`, which may run against the segment's one-way: the walk
@@ -127,6 +124,10 @@ struct LookaheadWalk {
         var entering = true
         var onStart = true
         while true {
+            // This road's points, its corners and the stretches travelled on it are looked through once a stretch.
+            try entry.stored.file.spend(
+                ReadBudget.branch + entry.points.count + entry.segment.corners.count
+                    + (covered[entry.segment.id]?.count ?? 0))
             let (point, stretch) = Self.next(entry)
             if entering {
                 step = StepStart(along: entry.along, distance: entryDistance)
@@ -142,9 +143,16 @@ struct LookaheadWalk {
             let straightOn = BranchKey(entry.segment.id, entry.direction, point.along)
             let staying = Self.across(entry, at: point)
             func stays(_ key: BranchKey) -> Bool { key == straightOn || key == staying }
-            let open = try branches(at: point).filter { isOpen($0, exempt: onStart && stays($0.key)) }
+            var open: [Entry] = []
+            for branch in try branches(at: point) {
+                try branch.stored.file.spend(covered[branch.segment.id]?.count ?? 0)
+                if isOpen(branch, exempt: onStart && stays(branch.key)) { open.append(branch) }
+            }
             guard var chosen = open.first else { return finish(.noContinuation(at: nodeDistance)) }
             if open.count > 1 {
+                // The turn onto each branch is measured along its line and this road's.
+                let vertices = open.reduce(entry.segment.geometry.count) { $0 + $1.segment.geometry.count }
+                try entry.stored.file.spend(vertices * MemoryLayout<CLLocationCoordinate2D>.stride)
                 let (choice, reason) = choose(among: open, arrivingOn: entry, over: stretch)
                 chosen = choice
                 forks.append(Fork(

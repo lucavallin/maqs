@@ -21,15 +21,20 @@ final class Connection {
 
     /// The file's last path component, the only name an error or a log line carries.
     let fileName: String
+    /// Counts what is read and the work inside each query. SQLite's handler points to it without retaining it.
+    let budget: ReadBudget
     private let handle: OpaquePointer
     private var statements: [String: Statement] = [:]
 
+    /// How many instructions of SQLite's virtual machine run between two looks at the budget: some 20 microseconds.
+    private static let instructionsPerCheck = 1_000
+
     /// Opens `url` with `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` as `file:<percent-encoded path>?immutable=1` and
-    /// limits its values to ``maximumValueBytes``.
+    /// limits its values to ``maximumValueBytes`` and its work to `budget`.
     ///
     /// SQLite reads nothing yet: a file that is not a database fails at the first statement, as ``QueryError/corruptData(file:detail:)``.
     /// - Throws: ``QueryError/cannotOpen(file:)`` when the URL is not a local file or SQLite cannot open it.
-    init(url: URL) throws(QueryError) {
+    init(url: URL, budget: ReadBudget) throws(QueryError) {
         let fileName = url.lastPathComponent
         guard url.isFileURL, let uri = Self.immutableURI(for: url) else { throw .cannotOpen(file: fileName) }
         var handle: OpaquePointer?
@@ -42,6 +47,14 @@ final class Connection {
         // Extended codes tell a short read (a truncated file) from other I/O failures.
         sqlite3_extended_result_codes(handle, 1)
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Self.maximumValueBytes)
+        // A query that filters rows out gives none to count, so SQLite counts its own work, and ends it over the limit.
+        sqlite3_progress_handler(handle, Int32(Self.instructionsPerCheck), { context in
+            guard let context else { return 0 }
+            let budget = Unmanaged<ReadBudget>.fromOpaque(context).takeUnretainedValue()
+            budget.count(Connection.instructionsPerCheck * ReadBudget.instruction)
+            return budget.isExceeded ? 1 : 0
+        }, Unmanaged.passUnretained(budget).toOpaque())
+        self.budget = budget
         self.handle = handle
         self.fileName = fileName
     }
@@ -78,7 +91,7 @@ final class Connection {
             // SQL with no statement in it prepares to nothing with SQLITE_OK; that is a misuse, not a damaged file.
             throw .sqlite(code == SQLITE_OK ? SQLITE_MISUSE : code, file: fileName)
         }
-        return Statement(handle: pointer, fileName: fileName)
+        return Statement(handle: pointer, fileName: fileName, budget: budget)
     }
 
     /// The column names of `table` (`PRAGMA table_info`); empty when the file has no such table.
@@ -109,13 +122,16 @@ final class Connection {
 final class Statement {
     private let handle: OpaquePointer
     private let fileName: String
+    /// Held here too, because a statement can outlive its connection and SQLite then still counts in it.
+    private let budget: ReadBudget
     /// The result code (extended codes are on) of the last `step` that failed; `SQLITE_OK` after ``reset()``.
     /// Its low byte is the primary code: `SQLITE_ERROR` for an FTS5 syntax error, never for a damaged file.
     private(set) var failureCode: Int32 = SQLITE_OK
 
-    fileprivate init(handle: OpaquePointer, fileName: String) {
+    fileprivate init(handle: OpaquePointer, fileName: String, budget: ReadBudget) {
         self.handle = handle
         self.fileName = fileName
+        self.budget = budget
     }
 
     deinit { sqlite3_finalize(handle) }
@@ -146,10 +162,17 @@ final class Statement {
     }
 
     /// Advances to the next row: `true` when there is one, `false` when the statement is done.
+    ///
+    /// - Throws: ``QueryError/overBudget(file:)`` when the call has read too much, here or before.
     func step() throws(QueryError) -> Bool {
+        budget.count(ReadBudget.row)
+        guard !budget.isExceeded else { throw .overBudget(file: fileName) }
         switch sqlite3_step(handle) {
-        case SQLITE_ROW: true
-        case SQLITE_DONE: false
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        case let code where code & 0xFF == SQLITE_INTERRUPT:
+            failureCode = code
+            throw .overBudget(file: fileName)
         case let code:
             failureCode = code
             throw .sqlite(code, file: fileName)
@@ -173,6 +196,7 @@ final class Statement {
     func text(at column: Int32) -> String? {
         guard let bytes = sqlite3_column_text(handle, column) else { return nil }
         let count = Int(sqlite3_column_bytes(handle, column))
+        budget.count(count * ReadBudget.character)
         return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
     }
 

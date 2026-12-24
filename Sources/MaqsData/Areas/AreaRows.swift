@@ -28,7 +28,7 @@ enum AreaRows {
     /// Parameter 1 is the relation id.
     static let roadLengthsSQL = "SELECT highway, length_m FROM area_roads WHERE area_relation_id = ?1"
     /// Parameter 1 is the relation id.
-    static let parentSQL = "SELECT parent_relation_id FROM areas WHERE osm_relation_id = ?1"
+    static let parentSQL = "SELECT level, parent_relation_id FROM areas WHERE osm_relation_id = ?1"
     /// Parameter 1 is the way id. Pieces of one way don't overlap.
     static let piecesSQL = """
         SELECT from_m, to_m, area_relation_id, highway FROM road_pieces WHERE osm_way_id = ?1 ORDER BY from_m
@@ -50,9 +50,7 @@ enum AreaRows {
     /// The area in the current row of a statement that selected ``columns`` first.
     static func area(_ statement: Statement, in file: LayerFile) throws(QueryError) -> Area {
         let id = statement.int64(at: 0)
-        guard let level = Area.Level(rawValue: statement.text(at: 1) ?? "") else {
-            throw .corruptData(file: file.fileName, detail: "area \(id) has no known level")
-        }
+        let level = try level(statement, at: 1, of: id, in: file)
         var names: [String: String] = [:]
         for (key, column) in [("it", 3), ("de", 4), ("fr", 5), ("fur", 6), ("sl", 7), ("en", 8)] as [(String, Int32)] {
             if let value = statement.text(at: column) { names[key] = value }
@@ -62,6 +60,16 @@ enum AreaRows {
             parent: statement.isNull(at: 9) ? nil : statement.int64(at: 9))
     }
 
+    /// The level of area `id` in `column` of the current row.
+    static func level(
+        _ statement: Statement, at column: Int32, of id: Area.ID, in file: LayerFile
+    ) throws(QueryError) -> Area.Level {
+        guard let level = Area.Level(rawValue: statement.text(at: column) ?? "") else {
+            throw .corruptData(file: file.fileName, detail: "area \(id) has no known level")
+        }
+        return level
+    }
+
     /// The polygons of a stored outline: `,` between polygons, `;` between the rings of one (neither is in the
     /// polyline alphabet). An outline without a polygon, or with a ring that is not closed, is damaged like one that
     /// cannot be decoded: a point test on it would give a wrong answer, not an error. It reads ring by ring and stops at
@@ -69,6 +77,7 @@ enum AreaRows {
     static func polygons(
         _ outline: String, of id: Area.ID, in file: LayerFile
     ) throws(QueryError) -> [[[CLLocationCoordinate2D]]] {
+        try file.spend(Polyline6.decodedSize(outline))
         var polygons: [[[CLLocationCoordinate2D]]] = [[]]
         let bytes = outline.utf8
         var start = bytes.startIndex
@@ -116,7 +125,8 @@ enum AreaRows {
         return a.id < b.id
     }
 
-    private static func depth(_ level: Area.Level) -> Int {
+    /// 0 for the largest level.
+    static func depth(_ level: Area.Level) -> Int {
         switch level {
         case .region: 0
         case .district: 1

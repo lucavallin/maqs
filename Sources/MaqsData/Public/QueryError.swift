@@ -18,7 +18,8 @@ public enum QueryError: Error, Equatable, LocalizedError {
     case incompatibleFile(file: String, missing: String)
     /// Two files of one reader hold the same region.
     case duplicateRegion(String)
-    /// The file is damaged: it is not SQLite, it is truncated, or a value in it cannot be decoded. `detail` says what
+    /// The file is damaged: it is not SQLite, it is truncated, a value in it cannot be decoded, or one query met far more
+    /// data in it than any real file has, which would take hundreds of megabytes or seconds to read. `detail` says what
     /// failed, never the SQL text.
     case corruptData(file: String, detail: String)
     /// The file could not be read: an I/O or permission failure. On iOS that includes a file under Complete data
@@ -57,6 +58,11 @@ public enum QueryError: Error, Equatable, LocalizedError {
         case .cancelled:
             "The query was stopped before it finished. Start it again to get an answer."
         }
+    }
+
+    /// The error for a call that read more than its ``ReadBudget`` allows, the last of it from `file`.
+    static func overBudget(file: String) -> QueryError {
+        .corruptData(file: file, detail: "more data at one place than any real map has")
     }
 
     /// The error for a failed SQLite call on `file`.

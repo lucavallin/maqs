@@ -8,18 +8,19 @@ import CoreLocation
 ///
 /// Not `Sendable`: it reads the files of the reader actor that owns it.
 struct RoadGraph {
-    /// What is kept before everything is dropped and read again as needed, in vertices, junction points and branches:
-    /// a few megabytes, and more than a day's trip passes. One step can go above it, by what its ``ReadBudget`` allows.
-    static let maximumSize = 100_000
+    /// What is kept before everything is dropped and read again as needed, in the units of a ``ReadBudget``: about 16 MB.
+    /// One step can go above it, by what its budget allows.
+    static let maximumSize = 16_000_000
 
     /// A road with what matching asks of it.
     struct Road {
-        let segment: RoadSegment
+        let stored: SegmentRows.StoredSegment
         /// Metres along the road to each vertex of its geometry.
         let offsets: [Double]
         /// The places where other roads can meet it, its two ends included, in drawing order.
         let points: [LookaheadWalk.JunctionPoint]
-        let file: LayerFile
+
+        var segment: RoadSegment { stored.segment }
 
         /// Whether traffic may go in `direction`.
         func allows(_ direction: TravelDirection) -> Bool {
@@ -47,29 +48,35 @@ struct RoadGraph {
 
     private let files: [LayerFile]
     private let maximumSize: Int
-    private let budget: ReadBudget
+    /// The lookahead's own reading of a junction, with every road it has read. It has no other use here.
+    private var walk: LookaheadWalk
     private var roads: [RoadSegment.ID: Road] = [:]
     private var branches: [Int64: [Branch]] = [:]
     /// Roads asked for by id that no open file holds.
     private var missing: Set<RoadSegment.ID> = []
-    /// The vertices, junction points and branches kept, and the roads known to be missing.
+    /// What is kept, in the units of a ``ReadBudget``.
     private(set) var size = 0
 
-    init(files: [LayerFile], maximumSize: Int = RoadGraph.maximumSize, budget: Int = ReadBudget.step) {
+    init(files: [LayerFile], maximumSize: Int = RoadGraph.maximumSize) {
         self.files = files
         self.maximumSize = maximumSize
-        self.budget = ReadBudget(limit: budget)
+        walk = LookaheadWalk(files: files, distance: 0)
     }
 
-    /// Starts the work for one more fix: drops what is kept when it has grown too large, and gives a new budget.
+    /// Starts the work for one more fix: drops what is kept when it has grown too large, and starts the budget again.
     mutating func startStep() {
-        if size > maximumSize { (roads, branches, missing, size) = ([:], [:], [], 0) }
-        budget.restart()
+        if size > maximumSize { drop() }
+        files.budget?.restart()
     }
 
-    /// Counts what a search does on `road`, as ``ReadBudget`` counts what is read.
+    private mutating func drop() {
+        (roads, branches, missing, size) = ([:], [:], [], 0)
+        walk = LookaheadWalk(files: files, distance: 0)
+    }
+
+    /// Counts what a search does on `road`.
     func spend(_ amount: Int, on road: Road) throws(QueryError) {
-        try budget.spend(amount, in: road.file)
+        try road.stored.file.spend(amount)
     }
 
     // MARK: Places near a fix
@@ -87,16 +94,15 @@ struct RoadGraph {
         // The nearest so far, never more than are wanted.
         var found: [(road: Road, spot: Spot)] = []
         var seen: Set<RoadSegment.ID> = []
-        for file in files {
+        for (index, file) in files.enumerated() {
             let statement = try file.connection.prepare("SELECT s.id, s.osm_way_id FROM segments s "
                 + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition) ORDER BY s.id")
             defer { statement.reset() }
             try box.bind(to: statement)
             while try statement.step() {
-                try budget.spend(ReadBudget.row, in: file)
                 let id = statement.int64(at: 1)
                 guard seen.insert(id).inserted,
-                      let near = try road(id, atRow: statement.int64(at: 0), in: file, near: fix.coordinate,
+                      let near = try road(id, atRow: statement.int64(at: 0), ofFile: index, near: fix.coordinate,
                                           within: held.contains(id) ? heldReach : reach) else { continue }
                 found += near.spots.map { (near.road, $0) }
                 guard found.count > MatchModel.maximumPlaces else { continue }
@@ -181,12 +187,12 @@ struct RoadGraph {
         // Only a road that was dropped, or known before the files changed, gets here: finding one by id reads the
         // whole table. One that is gone is remembered, as a state asks for it again with every fix.
         if missing.contains(id) { return nil }
-        guard let stored = try SegmentRows.lookUp(id, in: files, budget: budget) else {
+        guard let stored = try SegmentRows.lookUp(id, in: files) else {
             missing.insert(id)
-            size += 1
+            size += ReadBudget.row
             return nil
         }
-        return try keep(stored)
+        return keep(stored, points: try walk.junctionPoints(of: stored))
     }
 
     /// Makes sure that road `id`, on which a place near `fix` was found before, is kept: ``road(_:)`` would read the
@@ -199,61 +205,73 @@ struct RoadGraph {
     /// The roads that lead on from `point`, the one it lies on included, without those against a one-way.
     mutating func branches(at point: LookaheadWalk.JunctionPoint) throws(QueryError) -> [Branch] {
         if let node = point.nodes.first, let known = branches[node] { return known }
-        // The lookahead's own reading of a junction. The walk has no other use here.
-        var walk = LookaheadWalk(files: files, distance: 0, budget: budget)
+        let entries: [LookaheadWalk.Entry]
+        do throws(QueryError) {
+            entries = try walk.branches(at: point)
+        } catch {
+            // What the walk has read by then isn't in `size`, and every further try would add to it.
+            drop()
+            throw error
+        }
         var found: [Branch] = []
-        for entry in try walk.branches(at: point) {
+        for entry in entries {
             let road = if let known = roads[entry.segment.id] { known } else { keep(entry.stored, points: entry.points) }
             guard road.allows(entry.direction) else { continue }
             found.append(Branch(road: entry.segment.id, direction: entry.direction, along: entry.along))
         }
         for node in point.nodes { branches[node] = found }
-        size += (found.count + 1) * point.nodes.count
+        size += (found.count + 1) * ReadBudget.branch
         return found
     }
 
     /// Road `id`, stored at `row` of `file`, with its places within `reach` metres of `position`; nil when it has none.
     /// The box of a road can hold a position that the road itself is far from. Such a road is not kept.
     private mutating func road(
-        _ id: RoadSegment.ID, atRow row: Int64, in file: LayerFile, near position: CLLocationCoordinate2D,
+        _ id: RoadSegment.ID, atRow row: Int64, ofFile index: Int, near position: CLLocationCoordinate2D,
         within reach: Double
     ) throws(QueryError) -> (road: Road, spots: [Spot])? {
         func spots(_ line: [CLLocationCoordinate2D], _ offsets: [Double], _ length: Double) -> [Spot] {
             Self.spots(on: line, offsets: offsets, length: length, near: position).filter { $0.distance <= reach }
         }
         if let known = roads[id] {
+            try spend(known.offsets.count, on: known)
             let found = spots(known.segment.geometry, known.offsets, known.segment.length)
             return found.isEmpty ? nil : (known, found)
         }
+        let file = files[index]
         let statement = try file.connection.prepare("\(SegmentRows.select(file)) WHERE s.id = ?1")
         defer { statement.reset() }
         try statement.bind(row, at: 1)
         guard try statement.step() else { return nil }
-        let stored = SegmentRows.row(statement)
-        try budget.spend(stored.size, in: file)
-        let line = try SegmentRows.decode(stored, in: file)
-        let found = spots(line, Self.offsets(of: line), stored.length)
+        let columns = SegmentRows.row(statement)
+        let line = try SegmentRows.decode(columns, in: file)
+        let found = spots(line, Self.offsets(of: line), columns.length)
         guard !found.isEmpty else { return nil }
-        let segment = try SegmentRows.segment(stored, geometry: line, in: file, budget: budget)
-        return (try keep(SegmentRows.StoredSegment(segment: segment, rowID: stored.rowID, file: file)), found)
+        let segment = try SegmentRows.segment(columns, geometry: line, in: file)
+        let stored = SegmentRows.StoredSegment(segment: segment, rowID: row, file: file)
+        let points = try walk.junctionPoints(of: stored)
+        walk.segmentsRead[LookaheadWalk.RowKey(file: index, row: row)] = (stored, points)
+        return (keep(stored, points: points), found)
     }
 
     /// Metres along `line` to each of its vertices.
     private static func offsets(of line: [CLLocationCoordinate2D]) -> [Double] {
         var offsets = [0.0]
+        offsets.reserveCapacity(line.count)
         for (a, b) in zip(line, line.dropFirst()) { offsets.append(offsets[offsets.count - 1] + Geodesy.distance(a, b)) }
         return offsets
     }
 
-    private mutating func keep(_ stored: SegmentRows.StoredSegment) throws(QueryError) -> Road {
-        keep(stored, points: try LookaheadWalk(files: files, distance: 0, budget: budget).junctionPoints(of: stored))
-    }
-
     private mutating func keep(_ stored: SegmentRows.StoredSegment, points: [LookaheadWalk.JunctionPoint]) -> Road {
-        let line = stored.segment.geometry
-        let road = Road(segment: stored.segment, offsets: Self.offsets(of: line), points: points, file: stored.file)
-        roads[stored.segment.id] = road
-        size += line.count + points.count
+        let segment = stored.segment
+        let road = Road(stored: stored, offsets: Self.offsets(of: segment.geometry), points: points)
+        roads[segment.id] = road
+        // A vertex takes 16 bytes and its offset 8.
+        size += ReadBudget.road + 24 * segment.geometry.count
+            + ReadBudget.row * (points.reduce(0) { $0 + $1.nodes.count } + segment.corners.count)
+        for text in [segment.name, segment.ref, segment.highway, segment.surface, segment.junction, segment.maxspeed] {
+            size += text?.utf8.count ?? 0
+        }
         return road
     }
 }

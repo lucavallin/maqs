@@ -14,11 +14,11 @@ import Testing
     }
 
     private func graph(
-        _ ways: [RoadNetwork.Way], maximumSize: Int = RoadGraph.maximumSize, budget: Int = ReadBudget.step
+        _ ways: [RoadNetwork.Way], maximumSize: Int = RoadGraph.maximumSize, limit: Int = ReadBudget.call
     ) throws -> RoadGraph {
         let url = directory.url.appending(path: "\(UUID().uuidString).sqlite")
         try RoadNetwork(ways).write(to: url, junctions: .derived)
-        return RoadGraph(files: try LayerFile.openAll([url], as: .curvature), maximumSize: maximumSize, budget: budget)
+        return RoadGraph(files: try LayerFile.openAll([url], as: .curvature, limit: limit), maximumSize: maximumSize)
     }
 
     private func place(_ road: Int64, _ direction: TravelDirection, _ along: Double) -> MatchPlace {
@@ -217,7 +217,7 @@ import Testing
             let x = Double(index) * 100
             ways.append(Way(100 + index, [(index, x, 0), (index + 1, x + 100, 0)]))
         }
-        var bounded = try graph(ways, maximumSize: 20)
+        var bounded = try graph(ways, maximumSize: 10_000)
         var unbounded = try graph(ways)
         var largest = 0
         for x in stride(from: 5.0, to: 3_900, by: 45) {
@@ -233,47 +233,11 @@ import Testing
             #expect(search.distance(to: target) == sameSearch.distance(to: target))
             largest = max(largest, bounded.size)
         }
-        #expect(largest < 80)
-        #expect(unbounded.size > 160)
+        #expect(largest < 40_000)
+        #expect(unbounded.size > 60_000)
         // A road that was dropped is found again by its id; one in no file is not.
         #expect(try bounded.road(100)?.segment.id == 100)
         #expect(try bounded.road(1) == nil)
-    }
-
-    // MARK: Crafted files
-
-    /// Whether `error` says that a file holds more than one step may read.
-    private func isOverTheBudget(_ error: any Error) -> Bool {
-        if case .corruptData(let file, let detail) = error as? QueryError {
-            file.hasSuffix(".sqlite") && detail.contains("more roads at one place")
-        } else {
-            false
-        }
-    }
-
-    /// `count` roads that go round the origin half a kilometre away, so the box of each holds it.
-    private func roundTheOrigin(_ count: Int64) -> [RoadNetwork.Way] {
-        (0..<count).map { index in
-            let r = 500 + Double(index)
-            return Way(1_000 + index, [
-                (10 * index, -r, -r), (10 * index + 1, r, -r), (10 * index + 2, r, r), (10 * index + 3, -r, r),
-            ])
-        }
-    }
-
-    @Test func roadsWhoseBoxHoldsThePositionAreNotKept() throws {
-        var graph = try graph(Self.roads + roundTheOrigin(200))
-        #expect(try graph.places(near: fix(x: 50, y: 0)).map(\.road) == [100, 100])
-        // Three vertices and three junction points of the one road.
-        #expect(graph.size == 6)
-    }
-
-    @Test func tooManyRoadsRoundAPositionAreAnError() throws {
-        var graph = try graph(Self.roads + roundTheOrigin(200), budget: 40_000)
-        #expect { try graph.places(near: fix(x: 50, y: 0)) } throws: { isOverTheBudget($0) }
-        // Elsewhere the file still answers.
-        graph.startStep()
-        #expect(try graph.places(near: fix(x: 5_000, y: 0)).isEmpty)
     }
 
     @Test func onlyTheNearestPlacesAreCompared() throws {
@@ -286,40 +250,21 @@ import Testing
         #expect(places.map(\.road) == [115, 116, 114, 117, 113, 118, 112, 119])
     }
 
-    @Test func aJunctionWithTooManyBranchesIsAnError() throws {
-        // Three hundred short roads that leave one node.
-        let star = (0..<300 as Range<Int64>).map { index in
-            let angle = Double(index) / 300 * 2 * .pi
-            return Way(1_000 + index, [(2, 100, 0), (1_000 + index, 100 + 40 * cos(angle), 40 * sin(angle))])
-        }
-        let ways = [Way(100, [(1, 0, 0), (2, 100, 0)])] + star
-        var small = try graph(ways, budget: 30_000)
-        #expect { _ = try RoadGraphSearch(from: place(100, .forward, 40), within: 80, in: &small) } throws: {
-            isOverTheBudget($0)
-        }
-        // The real budget has room for it.
-        var graph = try graph(ways)
-        let search = try RoadGraphSearch(from: place(100, .forward, 40), within: 80, in: &graph)
-        #expect(search.distance(to: place(1_299, .forward, 10)).map { abs($0 - 70) < 0.5 } == true)
-    }
-
-    @Test func aLongChainOfTinyRoadsIsAnError() throws {
-        // Four hundred roads of 6 m, one after the other.
-        let chain = (0..<400 as Range<Int64>).map { index in
-            Way(1_000 + index, [(index, Double(index) * 6, 0), (index + 1, Double(index + 1) * 6, 0)])
-        }
-        var graph = try graph(chain, budget: 60_000)
-        #expect { _ = try RoadGraphSearch(from: place(1_000, .forward, 0), within: 1_500, in: &graph) } throws: {
-            isOverTheBudget($0)
-        }
-    }
-
     @Test func aRoadInNoFileIsLookedForOnce() throws {
         // Looking for one reads the whole table, and a state can go on asking for it.
         var graph = try graph(Self.roads)
         #expect(try graph.road(1) == nil)
-        #expect(graph.size == 1)
+        let size = graph.size
+        #expect(size > 0)
         #expect(try graph.road(1) == nil)
-        #expect(graph.size == 1)
+        #expect(graph.size == size)
+    }
+
+    @Test func aRoadIsKeptWithItsTexts() throws {
+        // Not only by its vertices: a crafted file can give a short road a name of megabytes.
+        var short = try graph([Way(100, [(1, 0, 0), (2, 100, 0)])])
+        var long = try graph([Way(100, [(1, 0, 0), (2, 100, 0)], name: String(repeating: "a", count: 100_000))])
+        for index in 0..<2 { _ = index == 0 ? try short.road(100) : try long.road(100) }
+        #expect(long.size - short.size == 100_000)
     }
 }

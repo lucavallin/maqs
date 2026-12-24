@@ -210,17 +210,23 @@ import Testing
         }
     }
 
-    @Test func areasThatHoldEachOtherEnd() async throws {
-        let circle = [
-            AreaRow(id: 1, relationID: 10, level: "district", name: "A", parent: 11, polygons: Self.ground),
-            AreaRow(id: 2, relationID: 11, level: "district", name: "B", parent: 10, polygons: Self.ground),
+    /// Every level has to be larger than the one below, so no chain of areas is longer than three.
+    @Test("an area that lies in one that is not larger is damage", arguments: [
+        ("district", "district", 10), ("municipality", "district", nil), ("municipality", "municipality", nil),
+        ("region", "region", nil),
+    ] as [(String, String, Int64?)])
+    func anAreaInOneThatIsNotLargerIsDamage(parent: String, child: String, grandparent: Int64?) async throws {
+        let areas = [
+            AreaRow(id: 1, relationID: 10, level: child, name: "A", parent: 11, polygons: Self.ground),
+            AreaRow(id: 2, relationID: 11, level: parent, name: "B", parent: grandparent, polygons: Self.ground),
         ]
-        let url = directory.url.appending(path: "circle.sqlite")
+        let url = directory.url.appending(path: "chain.sqlite")
         let piece = RoadPieceRow(wayID: 7, from: 0, to: 40, area: 10)
         let totals = [10, 11].map { AreaRoadsRow(area: $0, highway: "secondary", length: 40) }
-        try LayerFileWriter.boundaries(areas: circle, pieces: [piece], roads: totals, to: url)
-        let covered = try await Areas(files: [url]).coveredRoads(by: [stretch(7, 0, 40)])
-        #expect(covered.lengths == [10: ["secondary": 40], 11: ["secondary": 40]])
+        try LayerFileWriter.boundaries(areas: areas, pieces: [piece], roads: totals, to: url)
+        await #expect(throws: QueryError.corruptData(file: "chain.sqlite", detail: "area 11 holds one that is not smaller")) {
+            _ = try await Areas(files: [url]).coveredRoads(by: [stretch(7, 0, 40)])
+        }
     }
 
     @Test func withoutStretchesNothingIsCovered() async throws {
