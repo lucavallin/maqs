@@ -1790,7 +1790,7 @@ The phone's numbers are **not measured**. The `track append` signpost interval i
 
 ## 0040 — Administrative areas as a data layer
 
-**Date:** 2026-12-24 · **Status:** accepted; twelve regions built locally, none published yet
+**Date:** 2026-12-24 · **Status:** accepted; all eighteen regions built locally, none published yet
 
 **Context.** The regions carry trails, places and roads, but nothing that says which municipality, province or region a point is in, or what an area's outline is. OpenStreetMap has both, as `boundary=administrative` relations, in the extracts the data layers already read. Two things stand between those relations and a usable outline: some borders run out to sea, and a full outline has far more points than a phone should draw.
 
@@ -1836,7 +1836,9 @@ These sizes and times are without the roads. With them, measured in four regions
 | `switzerland` | 215,460 | 224,036 | 21.1 MB | 20 s |
 | `rhone-alpes` | 272,042 | 284,670 | 23.2 MB | 20 s |
 
-In these four the step takes up to 2.6 GB of memory. `bayern` is not measured. A stand-in for it, bayern's areas with 352,687 real segments, peaked at 4.6 GB for the road part.
+In these four the step takes up to 2.6 GB of memory. The other regions were then built with roads too, curvature and boundaries together, from the extract and with the cutting: 32 to 122 s each. `bayern`, the largest (122 s, 32 MB), and `provence-alpes-cote-d-azur` peaked at 6.1 GB, the others at 3.8 to 4.1 GB. GitHub's runners have 16 GB.
+
+`expect.areas` in `config/regions.yaml` is 0.6 to 2 times the counts of these builds.
 
 As a check, the roads inside each outline were measured from the two finished files with separate code: the 26 cantons agree within 0.06 % each and 0.001 % together. A municipality is small enough for the roads on its border to matter, so there the total was compared with the road length 6 m inside and 6 m outside its outline: all 5,198 municipalities of the three regions lie between the two.
 

@@ -25,7 +25,7 @@ packs. The latest release is `data-2026-12`, with all eighteen regions and
 every layer but `boundaries`, which comes with the next one. The package's four
 products are built and tested; no package version is tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
-behind it (ADRs 0001–0038).
+behind it (ADRs 0001–0040).
 
 | | |
 |---|---|
@@ -109,7 +109,7 @@ if let pack = await maqs.installedPack(.region("veneto")) {
 }
 ```
 
-`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks.
+`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing.
 
 The `userAgent` names your app, because the free tile providers ask for an identifying User-Agent. On iOS, forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` to `maqs.handleEventsForBackgroundURLSession(identifier:completionHandler:)`. After a relaunch, call `install` again for the packs the user had asked for, because the package does not remember them; the call joins a download that is still running, or reuses one that finished after a size and hash check, instead of downloading it again. Set `onlineTiles` to `false` and the package hands out no online tile source, so no position leaves the device through it. [`docs/architecture.md`](docs/architecture.md#swift-package) explains discovery and installs, and ADR 0014 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
 
@@ -773,7 +773,7 @@ scripts/
 docs/
 ├── architecture.md                # the pipeline, the releases, the package's modules
 ├── data-format.md                 # every file's format, the manifest, the compatibility rule
-├── decisions.md                   # ADRs 0001–0037 in one file
+├── decisions.md                   # ADRs 0001–0040 in one file
 └── superpowers/                   # historical: one dated spec and plan per piece of work, as written before it
                                    #   was built: pipeline skeleton, data layers, manifest and config formats,
                                    #   MaqsCore, release workflow, MaqsTerrain, MaqsData, MaqsUI
@@ -1099,7 +1099,7 @@ position and stay.
   releases and the package work.
 - [`docs/data-format.md`](docs/data-format.md) — every file's format, the
   manifest, `sources.json` and the compatibility rule.
-- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0037 in one file: the
+- [`docs/decisions.md`](docs/decisions.md) — ADRs 0001–0040 in one file: the
   Phase 0 verification, Mapterhorn terrain, MaqsUI and macOS, VersaTiles as the
   one provider, road curvature, trail sources, the base pack, the consuming apps'
   requirements, regions, geometry encoding, the data-layer formulas, the

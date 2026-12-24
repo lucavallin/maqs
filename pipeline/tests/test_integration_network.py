@@ -126,7 +126,7 @@ def test_test_region_builds_end_to_end(tmp_path):
     assert basemap["bytes"] + terrain["bytes"] < 5_000_000
     trails_db, trails_overlay = by_name["trails"]["outputs"]
     assert trails_overlay["tile_type"] == "mvt" and trails_overlay["min_zoom"] == 6
-    # Ranges are ~60-200 % of the live counts (10 trails, 22 places, 136 segments, 623 corners).
+    # Ranges are ~60-200 % of the live counts (10 trails, 32 places, 141 segments, 590 corners).
     assert 6 <= trails_db["rows"]["trails"] <= 20
     # Terrain is built first in the same run, so trails must have sampled it.
     trails_kinds = by_name["trails"]["anomaly_kinds"]
@@ -138,7 +138,7 @@ def test_test_region_builds_end_to_end(tmp_path):
     finally:
         conn.close()
     assert with_ascent >= 8  # all 10 live trails had an ascent on 2026-10-15
-    assert 15 <= by_name["places"]["outputs"][0]["rows"]["places"] <= 45
+    assert 19 <= by_name["places"]["outputs"][0]["rows"]["places"] <= 64
     curvature_rows = by_name["curvature"]["outputs"][0]["rows"]
     assert 80 <= curvature_rows["segments"] <= 280
     assert 400 <= curvature_rows["corners"] <= 1250

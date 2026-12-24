@@ -11,6 +11,6 @@ public enum PackStatus: Sendable, Equatable {
     /// ``PackSummary/layers`` for a ``LayerAvailability/unreadable(offeredVersions:)`` entry before offering it.
     case updateAvailable(release: String, bytes: Int64)
     /// Installed, but configured layers the release offers are missing (the app's layer set or the release's grew, or a
-    /// layer's files are no longer on disk).
+    /// layer's files are no longer on disk). The installed files stay in use; ``Maqs/install(_:)`` fetches the rest.
     case partiallyInstalled(missing: Set<Layer>)
 }
