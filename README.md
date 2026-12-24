@@ -748,9 +748,10 @@ Tests/
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
 │   │                               #   kinds, roads, the lookahead and both matchers, areas, the
 │   │                               #   point-in-outline test, covered roads, curvature, polylines, geodesy, files
-│   │                               #   removed under an open reader, errors, the synthetic files' schema
+│   │                               #   removed under an open reader, the limit of a call on crafted files,
+│   │                               #   errors, the synthetic files' schema
 │   │                               #   against the fixtures; QueryMeasurement prints timings
-│   └── Support/                    # LayerFileWriter (+Database) and LayerFileRows, RoadNetwork,
+│   └── Support/                    # LayerFileWriter (+Database, +RTree) and LayerFileRows, RoadNetwork,
 │                                   #   SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
