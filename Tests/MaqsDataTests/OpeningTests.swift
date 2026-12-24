@@ -223,12 +223,12 @@ extension Layer {
         }
     }
 
-    @Test("two metadata rows are corrupt, and so is none", arguments: [2, 0])
-    func metadataRows(rows: Int) throws {
+    @Test("two metadata rows are corrupt, and so is none", arguments: [(2, "more than one row"), (0, "no row")])
+    func metadataRows(rows: Int, found: String) throws {
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "rows.sqlite")
         try write(.trails, to: url, metadataRows: rows)
-        #expect(throws: QueryError.corruptData(file: "rows.sqlite", detail: "metadata has \(rows) rows, not 1")) {
+        #expect(throws: QueryError.corruptData(file: "rows.sqlite", detail: "metadata has \(found)")) {
             _ = try LayerFile.open(url, as: .trails)
         }
     }

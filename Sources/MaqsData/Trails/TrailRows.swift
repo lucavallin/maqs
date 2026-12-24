@@ -24,15 +24,23 @@ enum TrailRows {
         AND t.secondary_of IS NULL AND (?5 IS NULL OR t.difficulty BETWEEN ?5 AND ?6)
         """
 
-    /// The one row selected by `clause` (over the alias `t`) with its path, or nil when there is none.
-    static func trail(
-        in file: LayerFile, where clause: String, bind: (Statement) throws(QueryError) -> Void
-    ) throws(QueryError) -> Trail? {
+    /// The row of the trail with key `id`, or nil when the file has none.
+    static func row(of id: TrailID, in file: LayerFile) throws(QueryError) -> Int64? {
+        guard try Connection.canBeStored(id.source), try Connection.canBeStored(id.sourceID) else { return nil }
+        let statement = try file.connection.prepare("SELECT id FROM trails WHERE source = ?1 AND source_id = ?2")
+        defer { statement.reset() }
+        try statement.bind(id.source as String?, at: 1)
+        try statement.bind(id.sourceID as String?, at: 2)
+        return try statement.step() ? statement.int64(at: 0) : nil
+    }
+
+    /// The trail in row `rowID` with its path, or nil when the file has no such row.
+    static func trail(atRow rowID: Int64, in file: LayerFile) throws(QueryError) -> Trail? {
         let statement = try file.connection.prepare(
-            "SELECT \(summaryColumns), \(detailColumns) FROM trails t WHERE \(clause)",
+            "SELECT \(summaryColumns), \(detailColumns) FROM trails t WHERE t.id = ?1",
             longest: Connection.maximumValueBytes)
         defer { statement.reset() }
-        try bind(statement)
+        try statement.bind(rowID, at: 1)
         guard try statement.step() else { return nil }
         let summary = summary(statement, region: file.region)
         let geometry = statement.text(at: 30) ?? ""

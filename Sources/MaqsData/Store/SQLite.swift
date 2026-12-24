@@ -57,9 +57,8 @@ final class Connection {
         }
         // Extended codes tell a short read (a truncated file) from other I/O failures.
         sqlite3_extended_result_codes(handle, 1)
-        sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Self.maximumValueBytes)
-        // Pages of a mapped file are read past the counters ``WorkLimit`` looks at. This is Apple's default.
-        sqlite3_exec(handle, "PRAGMA mmap_size = 0", nil, nil, nil)
+        // For the schema, which SQLite reads before the first statement runs. Each statement sets its own limit.
+        sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Self.shortValueBytes)
         // A query that filters rows out gives none to count, so SQLite counts its own work, and ends it over the limit.
         let work = WorkLimit(handle: handle, budget: budget)
         sqlite3_progress_handler(handle, Int32(Self.instructionsPerCheck), { context in
@@ -75,6 +74,8 @@ final class Connection {
             return 1
         }, Unmanaged.passUnretained(work).toOpaque())
         self.budget = budget
+        // Pages of a mapped file are read past the counters ``WorkLimit`` looks at. This is Apple's default.
+        sqlite3_exec(handle, "PRAGMA mmap_size = 0", nil, nil, nil)
         self.work = work
         self.handle = handle
         self.fileName = fileName
@@ -92,7 +93,8 @@ final class Connection {
     /// stepped), the call returns a fresh statement that is not cached, so the outer read is never reset under it.
     ///
     /// - Parameter longest: The longest value the query may read, in bytes. A query that reads longer ones than
-    ///   ``shortValueBytes`` must not join tables or ask for one row twice.
+    ///   ``shortValueBytes`` must ask for one row by its `id` and nothing else: SQLite loads a value it compares or
+    ///   joins by for every row it passes, and nothing counts its length.
     func prepare(_ sql: String, longest: Int32 = Connection.shortValueBytes) throws(QueryError) -> Statement {
         if let cached = statements[sql] {
             if !cached.isBusy {
@@ -121,6 +123,18 @@ final class Connection {
     /// The column names of `table` (`PRAGMA table_info`); empty when the file has no such table.
     func columns(of table: String) throws(QueryError) -> Set<String> {
         let statement = try prepare("SELECT name FROM pragma_table_info(?1)")
+    /// Whether a query can find `key`: a file with a longer one is refused by the query that meets it.
+    ///
+    /// - Throws: ``QueryError/invalidInput(_:)`` as ``Statement`` does when it binds such a text.
+    static func canBeStored(_ key: String) throws(QueryError) -> Bool {
+        try checkLength(key)
+        return key.utf8.count <= Int(shortValueBytes)
+    }
+
+    fileprivate static func checkLength(_ text: String) throws(QueryError) {
+        guard text.utf8.count <= Int(maximumValueBytes) else { throw .invalidInput("text must be at most 16 MiB") }
+    }
+
         defer { statement.reset() }
         try statement.bind(table, at: 1)
         var names: Set<String> = []
@@ -218,9 +232,12 @@ final class Statement {
     /// - Throws: ``QueryError/invalidInput(_:)`` for text longer than ``Connection/maximumValueBytes``. The connection's
     ///   length limit would refuse it as `SQLITE_TOOBIG`, an error that reads as a damaged file, but text that long is a
     ///   query argument, such as a search or an id, not a stored value.
+    /// Text over ``Connection/shortValueBytes`` lets the query read stored values as long as itself. So a key that long is
+    /// not looked for at all (``Connection/canBeStored(_:)``).
+    ///
     func bind(_ value: String?, at index: Int32) throws(QueryError) {
         guard let value else { return try check(sqlite3_bind_null(handle, index)) }
-        guard value.utf8.count <= Int(Connection.maximumValueBytes) else { throw .invalidInput("text must be at most 16 MiB") }
+        try Connection.checkLength(value)
         longestBound = max(longestBound, Int32(value.utf8.count))
         limitValues()
         let code = value.utf8CString.withUnsafeBufferPointer { buffer in

@@ -101,10 +101,11 @@ struct LayerFile {
         defer { views.reset() }
         guard try !views.step() else { throw .corruptData(file: file, detail: "the file defines a view") }
         try require("metadata", columns: metadataColumns, in: connection)
-        let metadataRows = try count("metadata", in: connection)
-        guard metadataRows == 1 else {
-            throw .corruptData(file: file, detail: "metadata has \(metadataRows) rows, not 1")
-        }
+        // Not `count(*)`: SQLite goes through the whole table for it in one instruction, which nothing can end.
+        let rows = try connection.prepare("SELECT 1 FROM metadata LIMIT 2")
+        defer { rows.reset() }
+        guard try rows.step() else { throw .corruptData(file: file, detail: "metadata has no row") }
+        guard try !rows.step() else { throw .corruptData(file: file, detail: "metadata has more than one row") }
         let metadata = try connection.prepare("SELECT layer, schema_version, region FROM metadata")
         defer { metadata.reset() }
         guard try metadata.step(), let found = metadata.text(at: 0), !metadata.isNull(at: 1),
@@ -228,16 +229,6 @@ struct LayerFile {
         if let column = columns.first(where: { !present.contains($0) }) {
             throw .incompatibleFile(file: connection.fileName, missing: "\(table).\(column)")
         }
-    }
-
-    /// The rows of `table`, one of this module's own table names.
-    private static func count(_ table: String, in connection: Connection) throws(QueryError) -> Int {
-        let statement = try connection.prepare("SELECT count(*) FROM \"\(table)\"")
-        defer { statement.reset() }
-        guard try statement.step() else {
-            throw .corruptData(file: connection.fileName, detail: "count(*) of \(table) returned no row")
-        }
-        return Int(clamping: statement.int64(at: 0))
     }
 }
 

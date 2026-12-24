@@ -203,6 +203,21 @@ import Testing
         #expect(files.budget.map { $0.spent > graph.size } == true)
     }
 
+    // MARK: Opening
+
+    /// `count(*)` would go through all of them, in one instruction of SQLite.
+    @Test func manyMetadataRowsAreNotAllRead() throws {
+        let url = directory.url.appending(path: "many.sqlite")
+        try LayerFileWriter.places([], to: url)
+        try LayerFileWriter.execute("""
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000)
+            INSERT INTO metadata SELECT metadata.* FROM metadata, n;
+            """, in: url)
+        #expect(throws: QueryError.corruptData(file: "many.sqlite", detail: "metadata has more than one row")) {
+            _ = try LayerFile.openAll([url], as: .places, limit: 60_000)
+        }
+    }
+
     // MARK: Calls of the readers
 
     @Test func theLookaheadHasALimit() async throws {

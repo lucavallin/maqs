@@ -189,6 +189,7 @@ public actor Places {
     public func place(_ id: PlaceID) throws(QueryError) -> Place? {
         for file in files {
             file.connection.budget.restart()
+            guard try Connection.canBeStored(id.osmType) else { continue }
             let statement = try file.connection.prepare(
                 "SELECT \(Self.columns(of: file)) FROM places p WHERE p.osm_type = ?1 AND p.osm_id = ?2")
             defer { statement.reset() }

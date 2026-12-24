@@ -8,6 +8,9 @@ import Testing
 @Suite struct LongValueTests {
     private let directory: TemporaryDirectory
     private let position = CLLocationCoordinate2D(latitude: 46, longitude: 12)
+    private let ground: [[[CLLocationCoordinate2D]]] = [[[(46.0, 12.0), (46, 13), (47, 13), (46, 12)].map {
+        CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1)
+    }]]
     /// A mebibyte of text, as SQL.
     private let long = "replace(hex(zeroblob(524288)), '0', 'n')"
 
@@ -91,9 +94,6 @@ import Testing
 
     @Test func aPieceOfRoadOfALongClassIsAnError() async throws {
         let url = directory.url.appending(path: "boundaries.sqlite")
-        let ground = [[[(46.0, 12.0), (46, 13), (47, 13), (46, 12)].map {
-            CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1)
-        }]]
         try LayerFileWriter.boundaries(
             areas: [AreaRow(id: 1, relationID: 1, level: "region", name: "R", polygons: ground)],
             pieces: [RoadPieceRow(wayID: 7, from: 0, to: 10, area: 1)],
@@ -103,6 +103,39 @@ import Testing
             """, in: url)
         await expectDamaged("SQLite result code 18") {
             _ = try await Areas(files: [url]).coveredRoads(by: [RoadStretch(way: 7, from: 0, to: 10)])
+        }
+    }
+
+    // MARK: Texts that a query compares
+
+    @Test func aTrailBehindALongKeyIsAnError() async throws {
+        let url = directory.url.appending(path: "trails.sqlite")
+        let rows = (1...2).map { TrailRow(id: $0, name: "Alta Via", legs: [[position, position]]) }
+        try LayerFileWriter.trails(rows, to: url)
+        let last = TrailID(source: rows[1].source, sourceID: rows[1].sourceID)
+        #expect(try await Trails(files: [url]).trail(last) != nil)
+        try LayerFileWriter.execute("UPDATE trails SET source = \(long) WHERE id = 1", in: url)
+        await expectDamaged("SQLite result code 18") { _ = try await Trails(files: [url]).trail(last) }
+    }
+
+    @Test(arguments: [true, false])
+    func anOutlineBehindALongKeyIsAnError(simplified: Bool) async throws {
+        let url = directory.url.appending(path: "boundaries.sqlite")
+        let areas = (1...2).map { AreaRow(id: $0, relationID: $0, level: "region", name: "R", polygons: ground) }
+        try LayerFileWriter.boundaries(areas: areas, to: url)
+        #expect(try await Areas(files: [url]).outline(of: 2, simplified: simplified) != nil)
+        // The same table without the index on the relation ids, so that a search goes through the rows.
+        try LayerFileWriter.execute("""
+            CREATE TABLE plain (
+              id INTEGER PRIMARY KEY, osm_relation_id, level, name, name_it, name_de, name_fr, name_fur, name_sl,
+              name_en, parent_relation_id, min_lon, min_lat, max_lon, max_lat, outline, outline_simple);
+            INSERT INTO plain SELECT * FROM areas;
+            DROP TABLE areas;
+            ALTER TABLE plain RENAME TO areas;
+            """, in: url)
+        try LayerFileWriter.execute("UPDATE areas SET osm_relation_id = \(long) WHERE id = 1", in: url)
+        await expectDamaged("SQLite result code 18") {
+            _ = try await Areas(files: [url]).outline(of: 2, simplified: simplified)
         }
     }
 

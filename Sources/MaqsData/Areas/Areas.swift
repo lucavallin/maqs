@@ -186,12 +186,8 @@ public actor Areas {
     public func outline(of id: Area.ID, simplified: Bool = true) throws(QueryError) -> AreaOutline? {
         for file in files {
             file.connection.budget.restart()
-            let statement = try file.connection.prepare(
-                AreaRows.outlineSQL(simplified: simplified), longest: Connection.maximumValueBytes)
-            defer { statement.reset() }
-            try statement.bind(id, at: 1)
-            guard try statement.step() else { continue }
-            return AreaOutline(polygons: try AreaRows.polygons(statement.text(at: 0) ?? "", of: id, in: file))
+            guard let row = try AreaRows.row(of: id, in: file) else { continue }
+            return AreaOutline(polygons: try AreaRows.polygons(ofRow: row, of: id, simplified: simplified, in: file))
         }
         return nil
     }
@@ -253,7 +249,7 @@ public actor Areas {
     /// The file that answers for area `id`; nil when none holds it.
     func firstFile(holding id: Area.ID) throws(QueryError) -> LayerFile? {
         for file in files {
-            if try AreaRows.holds(id, in: file) { return file }
+            if try AreaRows.row(of: id, in: file) != nil { return file }
         }
         return nil
     }
@@ -262,7 +258,7 @@ public actor Areas {
     /// file's copy may have another name, parent or place, and then it still answers for the area.
     func isFirst(_ index: Int, toHold id: Area.ID) throws(QueryError) -> Bool {
         for file in files.prefix(index) {
-            if try AreaRows.holds(id, in: file) { return false }
+            if try AreaRows.row(of: id, in: file) != nil { return false }
         }
         return true
     }

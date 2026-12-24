@@ -32,28 +32,24 @@ enum AreaRows {
     /// Parameter 1 is the way id. Pieces of one way don't overlap, and come in any order.
     static let piecesSQL = "SELECT from_m, to_m, area_relation_id, highway FROM road_pieces WHERE osm_way_id = ?1"
 
-    /// Parameter 1 is the relation id; column 0 is the outline.
-    static func outlineSQL(simplified: Bool) -> String {
-        "SELECT \(simplified ? "outline_simple" : "outline") FROM areas WHERE osm_relation_id = ?1"
-    }
-
-    /// The polygons of the full outline of area `id`, which is row `rowID` of `file`.
+    /// The polygons of an outline of area `id`, which is row `rowID` of `file`: the one for drawing or the full one.
     static func polygons(
-        ofRow rowID: Int64, of id: Area.ID, in file: LayerFile
+        ofRow rowID: Int64, of id: Area.ID, simplified: Bool = false, in file: LayerFile
     ) throws(QueryError) -> [[[CLLocationCoordinate2D]]] {
         let statement = try file.connection.prepare(
-            "SELECT outline FROM areas WHERE id = ?1", longest: Connection.maximumValueBytes)
+            "SELECT \(simplified ? "outline_simple" : "outline") FROM areas WHERE id = ?1",
+            longest: Connection.maximumValueBytes)
         defer { statement.reset() }
         try statement.bind(rowID, at: 1)
         return try polygons(try statement.step() ? statement.text(at: 0) ?? "" : "", of: id, in: file)
     }
 
-    /// Whether `file` holds area `id`.
-    static func holds(_ id: Area.ID, in file: LayerFile) throws(QueryError) -> Bool {
-        let statement = try file.connection.prepare("SELECT 1 FROM areas WHERE osm_relation_id = ?1")
+    /// The row of area `id`, or nil when `file` doesn't hold it.
+    static func row(of id: Area.ID, in file: LayerFile) throws(QueryError) -> Int64? {
+        let statement = try file.connection.prepare("SELECT id FROM areas WHERE osm_relation_id = ?1")
         defer { statement.reset() }
         try statement.bind(id, at: 1)
-        return try statement.step()
+        return try statement.step() ? statement.int64(at: 0) : nil
     }
 
     /// The area in the current row of a statement that selected ``columns`` first.

@@ -107,12 +107,8 @@ public actor Trails {
     public func trail(_ id: TrailID) throws(QueryError) -> Trail? {
         for file in files {
             file.connection.budget.restart()
-            if let trail = try TrailRows.trail(in: file, where: "t.source = ?1 AND t.source_id = ?2", bind: { statement throws(QueryError) in
-                try statement.bind(id.source as String?, at: 1)
-                try statement.bind(id.sourceID as String?, at: 2)
-            }) {
-                return trail
-            }
+            guard let row = try TrailRows.row(of: id, in: file) else { continue }
+            return try TrailRows.trail(atRow: row, in: file)
         }
         return nil
     }
@@ -125,8 +121,6 @@ public actor Trails {
     public func trail(region: String, featureID: Int64) throws(QueryError) -> Trail? {
         guard let file = files.first(where: { $0.region == region }) else { return nil }
         files.budget?.restart()
-        return try TrailRows.trail(in: file, where: "t.id = ?1", bind: { statement throws(QueryError) in
-            try statement.bind(featureID, at: 1)
-        })
+        return try TrailRows.trail(atRow: featureID, in: file)
     }
 }
