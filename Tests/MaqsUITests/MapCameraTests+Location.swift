@@ -420,6 +420,26 @@ extension SharedGatewaySuite.MapCameraTests {
         try expectLocation(host, Self.red, at: fix)
     }
 
+    /// Nor does it cut short a move the app started, which the map ends before it has a fix to go to.
+    @Test func aLocationImageSetBeforeTheFirstFixLeavesARunningMove() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let mapView = host.mapView
+        try await startMove(host) {
+            map.show(TestRegion.center, zoom: 16)
+            map.follow(.position)
+        } isUnderway: {
+            mapView.zoomLevel > 13.2 && mapView.zoomLevel < 15
+        }
+
+        map.userLocationImage = picture(.red)
+
+        #expect(mapView.zoomLevel < 15.5, "the map jumped to zoom \(mapView.zoomLevel)")
+        #expect(map.followMode == .position)
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 16) < 0.01, "zoom \(map.camera.zoom)")
+    }
+
     /// A view without a size follows nothing yet; the mode waits for it, and the image does not lose it.
     @Test func aLocationImageSetBeforeTheViewHasASizeKeepsTheModeChosen() async throws {
         let map = try newMap()
@@ -478,7 +498,8 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(try read() == dot)
     }
 
-    @Test func theLocationImageFollowsTheScheme() async throws {
+    /// A picture that is red on a light map and blue on a dark one.
+    private func adaptivePicture() -> UIImage {
         let (red, blue) = (picture(.red), picture(.blue))
         // Without a display scale UIKit takes a variant's pixels for points.
         let (light, dark) = (UITraitCollection { $0.userInterfaceStyle = .light; $0.displayScale = red.scale },
@@ -486,9 +507,30 @@ extension SharedGatewaySuite.MapCameraTests {
         let asset = UIImageAsset()
         asset.register(red, with: light)
         asset.register(blue, with: dark)
+        return asset.image(with: light)
+    }
+
+    /// The first style comes once the map has read its packs; the image is there before it.
+    @Test func theLocationImageOfADarkMapIsDarkBeforeAStyleHasLoaded() async throws {
+        let map = try newMap()
+        map.userLocation = .provided
+        map.userLocationImage = adaptivePicture()
+        map.provide(location(TestRegion.center))
+        // Kept, because emptying the cache would give the map time to read its packs.
+        let host = try await MapHost.show(map, interfaceStyle: .dark, keepsTileCache: true)
+        defer { host.close() }
+        try #require(host.coordinator.styleLoads == 0)
+
+        #expect(try pixels(locationView(host)).colors == [Self.blue])
+        try await host.waitUntilDrawn()
+        #expect(host.coordinator.loadedStyle == map.styles?.dark)
+        try expectLocation(host, Self.blue, at: TestRegion.center)
+    }
+
+    @Test func theLocationImageFollowsTheScheme() async throws {
         let (map, host) = try await shownMap {
             $0.userLocation = .provided
-            $0.userLocationImage = asset.image(with: light)
+            $0.userLocationImage = adaptivePicture()
         }
         defer { host.close() }
         map.provide(location(TestRegion.center))

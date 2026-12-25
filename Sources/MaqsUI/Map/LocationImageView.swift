@@ -31,9 +31,9 @@ final class LocationImageView: MLNUserLocationAnnotationView {
 extension MaqsMapView.Coordinator {
     // MARK: The app's own image for the location
 
-    /// The app's image as the loaded style's scheme draws it; nil without one, and for one of no size.
+    /// The app's image in the map's scheme; nil without one, and for one of no size.
     var userLocationImage: AppImage? {
-        map?.userLocationImage.flatMap { AppImage($0, dark: styleLoad.loadedDark) }
+        map?.userLocationImage.flatMap { AppImage($0, dark: styleLoad.isDark) }
     }
 
     /// Draws the location with the map's image, or as MapLibre's dot without one. While the location is off there is
@@ -58,10 +58,10 @@ extension MaqsMapView.Coordinator {
         mapView.showsUserLocation = false
         mapView.showsUserLocation = true
         if mode != .none { mapView.setUserTrackingMode(mode, animated: flies, completionHandler: nil) }
+        // Without a fix MapLibre has nowhere to go yet, and a move that runs goes on.
+        guard let fix, let manager = mapView.locationManager else { return }
         // The delegate is the map view: this is how a location manager hands it a fix.
-        if let fix, let manager = mapView.locationManager {
-            manager.delegate?.locationManager(manager, didUpdate: [fix])
-        }
+        manager.delegate?.locationManager(manager, didUpdate: [fix])
         // From here MapLibre glides to the fix at the zoom it is passing, which a flight changes on its way.
         if let move, abs(move.zoom - mapView.zoomLevel) > 0.01 { setCameraWhileFollowing(move) }
     }

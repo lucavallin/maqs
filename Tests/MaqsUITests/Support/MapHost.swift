@@ -18,24 +18,26 @@ import UIKit
 
     var mapView: MLNMapView { coordinator.mapView }
 
-    /// Shows `map` in light mode, with MapLibre's tile cache emptied first. The map must exist first: its initialiser
+    /// Shows `map` in light mode, or in `interfaceStyle`, with MapLibre's tile cache emptied first. The map must exist first: its initialiser
     /// prepares MapLibre's network, which must happen before the first view.
     ///
     /// The cache is shared by every test and kept across runs, and what it holds changes what MapLibre asks for and
     /// draws, so each map starts from an empty one, unless `keepsTileCache` says it is to find the last map's tiles.
     static func show(_ map: MaqsMap, size: CGSize = CGSize(width: 390, height: 600),
-                     layoutDirection: LayoutDirection = .leftToRight, keepsTileCache: Bool = false) async throws -> MapHost {
+                     layoutDirection: LayoutDirection = .leftToRight, interfaceStyle: UIUserInterfaceStyle = .light,
+                     keepsTileCache: Bool = false) async throws -> MapHost {
         NetworkTripwire.install()
-        if keepsTileCache { return try MapHost(map: map, size: size, layoutDirection: layoutDirection) }
-        if let error = await MapNetwork.clearAmbientCache() { throw error }
-        return try MapHost(map: map, size: size, layoutDirection: layoutDirection)
+        if !keepsTileCache, let error = await MapNetwork.clearAmbientCache() { throw error }
+        return try MapHost(map: map, size: size, layoutDirection: layoutDirection, interfaceStyle: interfaceStyle)
     }
 
-    private init(map: MaqsMap, size: CGSize, layoutDirection: LayoutDirection) throws {
+    private init(
+        map: MaqsMap, size: CGSize, layoutDirection: LayoutDirection, interfaceStyle: UIUserInterfaceStyle
+    ) throws {
         self.map = map
         window = UIWindow(frame: CGRect(origin: .zero, size: size))
         // Whatever appearance the simulator has: the view picks its style from the colour scheme.
-        window.overrideUserInterfaceStyle = .light
+        window.overrideUserInterfaceStyle = interfaceStyle
         let controller = UIHostingController(
             rootView: HostedMap(map: map).environment(\.layoutDirection, layoutDirection))
         setRootMap = { controller.rootView = HostedMap(map: $0).environment(\.layoutDirection, layoutDirection) }

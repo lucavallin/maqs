@@ -135,7 +135,10 @@ extension MaqsMapView {
 
         /// Loads `style`, the dark one when `dark` says so, unless it is already loaded or MapLibre has rejected it.
         func apply(_ style: String?, dark: Bool) {
-            guard let json = styleLoad.apply(style, dark: dark) else { return }
+            let wasDark = styleLoad.isDark
+            let json = styleLoad.apply(style, dark: dark)
+            if styleLoad.isDark != wasDark { showUserLocationImage() }
+            guard let json else { return }
             mapView.styleJSON = json
         }
 

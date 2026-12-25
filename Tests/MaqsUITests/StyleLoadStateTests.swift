@@ -98,6 +98,26 @@ import Testing
         #expect(state.loadedDark == true)
     }
 
+    /// What lies over the map before its first style is there is in the scheme that is asked for, whichever it is by then;
+    /// after that it changes with the style, not before.
+    @Test func whatLiesOverTheMapHasTheSchemeAskedForUntilAStyleLoads() {
+        var state = StyleLoadState()
+        #expect(!state.isDark)
+        for asked in [true, false, true] {
+            #expect(state.apply(nil, dark: asked) == nil)
+            #expect(state.isDark == asked)
+        }
+        _ = state.apply(dark, dark: true)
+        #expect(state.isDark)
+        _ = state.didLoad()
+        #expect(state.isDark)
+
+        _ = state.apply(light, dark: false)
+        #expect(state.isDark)
+        _ = state.didLoad()
+        #expect(!state.isDark)
+    }
+
     /// The reload runs after the failure callback, which can run inside MapLibre's setter; a style applied in between
     /// is the newer one, so the reload checks that it is still the applied style.
     @Test func aStyleAppliedBeforeTheReloadRunsSupersedesIt() {

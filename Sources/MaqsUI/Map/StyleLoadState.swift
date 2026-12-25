@@ -9,12 +9,19 @@ struct StyleLoadState {
     /// Whether the loaded style is the dark one. The images of the content follow the scheme of the style that loaded.
     private(set) var loadedDark = false
     private var appliedDark = false
+    /// Whether the scheme the map was last asked for is the dark one, also while there is no style for it yet.
+    private var askedDark = false
     /// A style MapLibre failed to load.
     private var failed: String?
+
+    /// Whether an image over the map is the dark variant: as the loaded style, and until one has loaded as the scheme the
+    /// map is asked for, so that it does not start in the other one.
+    var isDark: Bool { loaded == nil ? askedDark : loadedDark }
 
     /// The JSON to hand MapLibre for `style`, the dark one when `dark` says so; `nil` when there is no style yet, when it
     /// is the one already handed over, or when MapLibre has rejected it.
     mutating func apply(_ style: String?, dark: Bool) -> String? {
+        askedDark = dark
         guard let style, style != applied, style != failed else { return nil }
         applied = style
         appliedDark = dark
