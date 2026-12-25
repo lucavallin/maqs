@@ -256,21 +256,19 @@ import MaqsTestSupport
         #expect(!downloadExists("sc.bin"))
     }
 
-    @Test("a download joins a running task for its key that it did not start, as after a relaunch")
-    func joinsRestoredTask() async throws {
+    @Test("a download joins a running task for its key and networks that it did not start, as after a relaunch",
+          arguments: [DownloadNetwork.any, .unmetered])
+    func joinsRestoredTask(network: DownloadNetwork) async throws {
         let gate = StubGate()
         defer { gate.release() }
         let reached = routeHeld("o.bin", body: "restored", gate: gate)
         let session = session()
-        let restored = session.urlSession.downloadTask(with: request("o.bin").url)
-        restored.taskDescription = "o.bin"
-        restored.resume()
-        var reachedIterator = reached.makeAsyncIterator()
-        _ = await reachedIterator.next()
+        _ = startRestored("o.bin", network: network, on: session)
+        await waitForRequests([reached])
         let progress = Mutex<[Int64]>([])
         let (joined, joinedContinuation) = AsyncStream<Void>.makeStream()
         let download = Task {
-            try await session.download(self.request("o.bin")) { bytes in
+            try await session.download(self.request("o.bin", network: network)) { bytes in
                 progress.withLock { $0.append(bytes) }
                 joinedContinuation.yield()
             }
@@ -408,6 +406,56 @@ import MaqsTestSupport
                               userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
         session.urlSession(session.urlSession, task: restored, didCompleteWithError: failure)
         for url in layout.resumeDataURLs(fileName: "k.bin") { #expect(!exists(url)) }
+    }
+
+    @Test("a restored task that may use a metered network is stopped for an unmetered install; one kept off them never is",
+          arguments: [(DownloadNetwork.any, DownloadNetwork.unmetered, true), (.any, .any, false),
+                      (.unmetered, .any, false), (.unmetered, .unmetered, false)])
+    func stopsRestoredTasks(running: DownloadNetwork, wanted: DownloadNetwork, stopped: Bool) async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = [routeHeld("s.bin", body: "s", gate: gate), routeHeld("other.bin", body: "o", gate: gate)]
+        let session = session()
+        let restored = startRestored("s.bin", network: running, on: session)
+        let other = startRestored("other.bin", network: running, on: session)
+        await waitForRequests(reached)
+        await session.stopRestoredTasks(notAllowedBy: wanted, keys: ["s.bin"])
+        #expect((restored.state != .running) == stopped)
+        #expect(other.state == .running)
+        // `StubURLProtocol` gives a cancelled task no resume data, as a server that takes ranges would.
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled,
+                              userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
+        session.urlSession(session.urlSession, task: restored, didCompleteWithError: failure)
+        #expect(exists(layout.resumeDataURL(fileName: "s.bin", network: running)) == !stopped)
+    }
+
+    @Test("a transfer a caller of this process waits for is not stopped with the restored ones")
+    func sparesItsOwnTransfers() async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("own.bin", body: "own", gate: gate)
+        let session = session()
+        let download = Task { try await session.download(self.request("own.bin")) { _ in } }
+        await waitForRequests([reached])
+        await session.stopRestoredTasks(notAllowedBy: .unmetered, keys: ["own.bin"])
+        gate.release()
+        try await download.value
+        #expect(try downloaded("own.bin") == "own")
+        #expect(server.requests.count == 1)
+    }
+
+    @Test("a download over the networks of a stopped task starts afresh")
+    func startsAfreshAfterAStop() async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("z.bin", body: "fresh", gate: gate)
+        let session = session()
+        _ = startRestored("z.bin", network: .any, on: session)
+        await waitForRequests([reached])
+        await session.stopRestoredTasks(notAllowedBy: .unmetered, keys: ["z.bin"])
+        try await session.download(request("z.bin", network: .any)) { _ in }
+        #expect(try downloaded("z.bin") == "fresh")
+        #expect(server.requests.count == 2)
     }
 
     @Test("a task with no caller that fails keeps its resume data for downloads over the same networks")

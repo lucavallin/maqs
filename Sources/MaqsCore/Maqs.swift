@@ -21,7 +21,8 @@ public actor Maqs {
     private let store: PackStore
     private let manifestClient: ManifestClient
     private let sourcesClient: SourcesClient
-    private nonisolated let downloadSession: DownloadSession
+    /// Internal so tests can stand in for a task restored after a relaunch.
+    nonisolated let downloadSession: DownloadSession
     private let installer: Installer
     /// The manifest behind the catalog, and when it was fetched.
     private var manifest: (manifest: Manifest, fetchedAt: Date)?
@@ -178,7 +179,13 @@ public actor Maqs {
     /// expensive (``DownloadNetwork/unmetered``). A call that joins an install keeps that install's choice; to change
     /// it, call ``cancelInstall(_:)`` and install again. A file that is only partly there when the choice changes is
     /// downloaded from its start; a complete one is used either way. The choice is not remembered: pass it again after
-    /// a relaunch. A transfer still running then with the other choice is replaced when its pack is asked for.
+    /// a relaunch. A transfer still running from before may use any network until then: an unmetered call stops it at
+    /// once, also while the pack is queued, and the file starts over. A call for any network lets an unmetered one go
+    /// on, and replaces it if it has not finished when the pack's turn comes.
+    ///
+    /// An unmetered install that waits for a network holds up every later one, also one for any network, because
+    /// installs run one at a time. An app that does not want that keeps such a pack back until there is Wi-Fi, or
+    /// cancels it.
     ///
     /// After an update the previous files of the changed layers are removed, so a URL from an earlier
     /// ``InstalledPack`` that was not opened yet may no longer exist: read ``installedPack(_:)`` again after this
@@ -390,6 +397,9 @@ public actor Maqs {
                 line.append(QueuedInstall(ticket: ticket))
             }
             if line.first?.ticket != ticket { await publish { $0.packs[pack] = .queued } }
+            // Before the wait, which can be long: until its turn, nothing else stops a restored transfer of this pack
+            // from going on over mobile data.
+            await downloadSession.stopRestoredTasks(notAllowedBy: network, keys: downloadKeys(of: pack))
             try await waitForTurn(ticket)
             try Task.checkCancellation()
             // Registered as bundled while it waited: the app's own file is installed, there is nothing to download.

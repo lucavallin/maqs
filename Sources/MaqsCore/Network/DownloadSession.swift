@@ -12,6 +12,7 @@ import Synchronization
 /// One task runs per key: a `download(_:progress:)` for a key whose task is running, started in this process or
 /// restored after a relaunch, waits for that task, and every caller waiting on it gets the same outcome. The one
 /// exception is a restored task over other networks than the request allows: it is cancelled and replaced (ADR 0043).
+/// One that may use mobile data is cancelled earlier, when an unmetered install of its pack is registered.
 final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// One file to fetch.
     struct Request: Sendable {
@@ -67,7 +68,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         /// Every task that completed in this process, so a caller never waits on a task an `allTasks` snapshot still
         /// listed but that will not call back again. One integer per task for the life of the process.
         var completedTaskIDs: Set<Int> = []
-        /// Restored tasks cancelled because their request allows other networks than the download that replaced them.
+        /// Restored tasks cancelled because their request allows other networks than the install that wants their file.
         /// Whatever resume data they end with is dropped: their choice of network is no longer wanted.
         var replacedTaskIDs: Set<Int> = []
 
@@ -75,6 +76,20 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             guard let key = Request.validKey(task.taskDescription), let transfer = transfers[key],
                   transfer.task.taskIdentifier == task.taskIdentifier else { return nil }
             return transfer
+        }
+
+        /// Whether `task`, from an `allTasks` snapshot, can still deliver its file: it has not completed, and nothing
+        /// here cancelled it to replace it. The last check is for a snapshot older than the cancellation, which no test
+        /// reaches: `allTasks` leaves a cancelled task out at once (macOS 27, 2026-12-25).
+        func isRunning(_ task: URLSessionTask) -> Bool {
+            task.state != .completed && !completedTaskIDs.contains(task.taskIdentifier)
+                && !replacedTaskIDs.contains(task.taskIdentifier)
+        }
+
+        /// Cancels a restored task whose networks are not the ones wanted now.
+        mutating func replace(_ task: URLSessionTask) {
+            replacedTaskIDs.insert(task.taskIdentifier)
+            task.cancel()
         }
     }
 
@@ -152,13 +167,10 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                     state.transfers[request.key]?.waiters.append(waiter)
                     return .joined(transfer.task, bytesWritten: transfer.bytesWritten)
                 }
-                let restoredTasks = running.filter {
-                    $0.state != .completed && !state.completedTaskIDs.contains($0.taskIdentifier)
-                }
+                let restoredTasks = running.filter { state.isRunning($0) }
                 for task in restoredTasks where Self.network(of: task) != request.network {
                     logger.info("replacing a restored download over other networks than now asked for")
-                    state.replacedTaskIDs.insert(task.taskIdentifier)
-                    task.cancel()
+                    state.replace(task)
                 }
                 if let restored = restoredTasks.first(where: { Self.network(of: $0) == request.network }) {
                     let bytesWritten = restored.countOfBytesReceived
@@ -189,6 +201,27 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 if Task.isCancelled { cancelKeepingResumeData(task, key: request.key) } else { task.resume() }
             }
         }
+    }
+
+    /// Cancels every task for one of `keys` that nobody in this process waits for, left from before a relaunch, when it
+    /// may use a network that `network` rules out, and drops the resume data it ends with. An install calls this when it
+    /// is registered, so such a task does not go on over mobile data until the pack's turn comes.
+    ///
+    /// Only `.unmetered` rules a network out. For `.any` this does nothing: a restored unmetered task costs the user
+    /// nothing while the pack waits, and the file is used if it finishes. If it has not by then, ``download(_:progress:)``
+    /// replaces it, because it may be waiting for a network that does not come.
+    func stopRestoredTasks(notAllowedBy network: DownloadNetwork, keys: Set<String>) async {
+        guard network == .unmetered else { return }
+        let running = await urlSession.allTasks.compactMap { $0 as? URLSessionDownloadTask }
+        let stopped = state.withLock { state in
+            let unwanted = running.filter { task in
+                task.taskDescription.map(keys.contains) == true && Self.network(of: task) == .any
+                    && state.isRunning(task) && state.transfer(for: task) == nil
+            }
+            for task in unwanted { state.replace(task) }
+            return unwanted.count
+        }
+        if stopped > 0 { logger.info("stopped \(stopped, privacy: .public) restored downloads over any network") }
     }
 
     /// Cancels the transfer for `key`, keeping resume data at the key's resume URL when the server allows it; every

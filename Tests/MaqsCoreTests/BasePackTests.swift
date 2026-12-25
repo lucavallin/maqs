@@ -165,6 +165,107 @@ import MaqsTestSupport
         #expect(await maqs.installedPack(base) != nil)
     }
 
+    // MARK: Metered networks
+
+    /// The `DownloadSession` key of the base pack's one file.
+    func baseKey() throws -> String {
+        Installer.FileJob(layer: .basemap, entry: try #require(manifest.base[0].entries(for: .basemap)?.first)).key
+    }
+
+    /// Waits until the finished download of `key` is in the downloads folder, looking again after each change to it.
+    func waitForDownload(_ key: String) async throws {
+        let layout = StorageLayout(root: tmp.url)
+        let folder = open(layout.downloadsDirectory.path(percentEncoded: false), O_EVTONLY)
+        try #require(folder >= 0)
+        let (changes, signal) = AsyncStream<Void>.makeStream()
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: folder, eventMask: .write)
+        // `@Sendable`, or the handlers belong to the main actor and trap on the source's queue.
+        source.setEventHandler { @Sendable in signal.yield() }
+        source.setCancelHandler { @Sendable in close(folder) }
+        source.activate()
+        defer { source.cancel() }
+        var iterator = changes.makeAsyncIterator()
+        while !exists(layout.downloadURL(fileName: key)) { try #require(await iterator.next() != nil) }
+    }
+
+    /// Starts a task for the base pack's one file that no install waits for, as after a relaunch.
+    func startRestoredBase(_ maqs: Maqs, network: DownloadNetwork) throws -> URLSessionDownloadTask {
+        let entry = try #require(manifest.base[0].entries(for: .basemap)?.first)
+        var request = URLRequest(url: entry.url)
+        request.allowsExpensiveNetworkAccess = network == .any
+        let task = maqs.downloadSession.urlSession.downloadTask(with: request)
+        task.taskDescription = try baseKey()
+        task.resume()
+        return task
+    }
+
+    /// Yields once `task` no longer runs.
+    func ended(_ task: URLSessionTask) -> (stream: AsyncStream<Void>, observation: NSKeyValueObservation) {
+        let (stream, signal) = AsyncStream<Void>.makeStream()
+        return (stream, task.observe(\.state, options: [.initial]) { task, _ in
+            if task.state != .running { signal.yield() }
+        })
+    }
+
+    @Test("an unmetered install stops a restored transfer over any network while it is still queued behind another pack")
+    func queuedUnmeteredStopsRestored() async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        let regionEntry = try #require(manifest.regions[0].entries(for: .basemap)?.first)
+        let baseEntry = try #require(manifest.base[0].entries(for: .basemap)?.first)
+        let body = try Data(contentsOf: try Fixtures.url("test/test-basemap.v1.pmtiles"))
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = [regionEntry, baseEntry].map { routeHeld($0, on: server, gate: gate, body: body) }
+        let restored = try startRestoredBase(maqs, network: .any)
+        let first = Task { try await maqs.install(region) }
+        await waitForRequests(reached)
+        let (ended, observation) = ended(restored)
+        defer { observation.invalidate() }
+
+        let second = Task { try await maqs.install(base, network: .unmetered) }
+        await waitForRequests([ended])
+        // Both answers are still held, so only a cancellation can have stopped it, and the base pack has not had its turn.
+        #expect(restored.state != .running)
+        #expect(maqs.state.packs[base] == .queued)
+        #expect(server.requests.count { $0.url == baseEntry.url } == 1)
+
+        gate.release()
+        try await first.value
+        try await second.value
+        #expect(server.requests.filter { $0.url == baseEntry.url }.map(\.allowsExpensiveNetworkAccess) == [true, false])
+        #expect(await maqs.installedPack(base) != nil)
+    }
+
+    @Test("a queued install over any network leaves a restored unmetered transfer running, and uses the file it finishes")
+    func queuedAnyKeepsRestoredUnmetered() async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        let regionEntry = try #require(manifest.regions[0].entries(for: .basemap)?.first)
+        let baseEntry = try #require(manifest.base[0].entries(for: .basemap)?.first)
+        let body = try Data(contentsOf: try Fixtures.url("test/test-basemap.v1.pmtiles"))
+        let (regionGate, baseGate) = (StubGate(), StubGate())
+        defer { regionGate.release(); baseGate.release() }
+        let reached = [routeHeld(regionEntry, on: server, gate: regionGate, body: body),
+                       routeHeld(baseEntry, on: server, gate: baseGate, body: body)]
+        let restored = try startRestoredBase(maqs, network: .unmetered)
+        let first = Task { try await maqs.install(region) }
+        await waitForRequests(reached)
+        let second = Task { try await maqs.install(base, network: .any) }
+        try await waitUntil { maqs.state.packs[base] == .queued }
+        #expect(restored.state == .running)
+        baseGate.release()
+        try await waitForDownload(try baseKey())
+        #expect(maqs.state.packs[base] == .queued)
+
+        regionGate.release()
+        try await first.value
+        try await second.value
+        // One request: the file the restored transfer finished was used, over the networks it began with.
+        #expect(server.requests.filter { $0.url == baseEntry.url }.map(\.allowsExpensiveNetworkAccess) == [false])
+        #expect(await maqs.installedPack(base) != nil)
+    }
+
     @Test("a queued install cancelled ends at once while the running one goes on; the next queued one runs after it")
     func cancelQueued() async throws {
         let maqs = try maqs()

@@ -6,7 +6,8 @@ public enum DownloadNetwork: Sendable {
     /// is about something else, changes nothing.
     ///
     /// With a background session (``MaqsConfiguration/backgroundSessionIdentifier``) the download waits until there is
-    /// such a network, and the pack stays ``PackState/downloading(_:)`` meanwhile. With a foreground session it fails
+    /// such a network, and the pack stays ``PackState/downloading(_:)`` meanwhile. Every later install, also one over
+    /// ``any`` network, stays queued behind it. With a foreground session it fails
     /// with ``DownloadError/network(statusCode:)`` without a status.
     case unmetered
 }

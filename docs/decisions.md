@@ -2105,6 +2105,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **Without such a network, a background install waits and a foreground one fails.** That is what the two kinds of session do by themselves. The wait shows as `downloading`, and it ends with an error after seven days, the system's limit for one file.
 - **A task is never reused for the other choice.** The choice is part of a task's request and cannot be changed afterwards. Resume data carries that request, so each choice keeps its own resume file, `.resume` and `.unmetered.resume`. A new task reads the one for its choice and deletes both. The task made from it is checked as well: when its request has the other choice, it is dropped and the file starts over.
 - **A restored task with the other choice is replaced.** After a relaunch the app may ask for the pack with another choice than the running task has. Joining it would download over mobile data what was asked to stay off it. It is cancelled, and resume data it ends with is dropped, because it belongs to a choice nobody wants any more.
+- **An unmetered call stops such a task at once, a call for any network waits for the pack's turn.** A task over any network may be on mobile data, and a queued pack can wait long, also behind an unmetered install that waits for Wi-Fi. So the install cancels it when it is registered. An unmetered task costs the user nothing, so a call for any network leaves it running and uses its file if it finishes. If it has not finished by the pack's turn it is replaced, since it may be waiting for a network that does not come.
 - **A call that joins an install keeps that install's choice.** Two callers cannot both be right about one transfer, and the first one's is running. To change it, an app cancels and installs again.
 - **Complete files are used either way.** They cost nothing more.
 
@@ -2112,7 +2113,9 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 
 **Consequences.**
 - Changing the choice in the middle of a file throws away what was downloaded of it, also from metered to unmetered.
-- After a relaunch, a restored task goes on with its old choice until its pack's turn comes, or for good when the app does not ask for the pack again. At most two tasks can be in that state, because one install runs at a time and downloads two files at once.
+- Between a launch and the app's call, a restored task goes on with its old choice, for good when the app does not ask for the pack again. One launch leaves at most two such tasks, because one install runs at a time and downloads two files at once. An app that is relaunched again and again without asking for the same packs can gather more.
+- A restored task whose file a newer catalog no longer lists is not stopped: an install looks only for the files it would download now.
+- An unmetered install that waits for a network holds up every later install, also one over any network, because installs run one at a time. An app can keep a waiting pack back itself: call `install` for it once there is Wi-Fi, or cancel it to let the others through.
 - An app cannot tell a download that waits for a network from a slow one: both are `downloading`. A state of its own would need `urlSession(_:taskIsWaitingForConnectivity:)`, whose use with a background session was not looked into.
 - Low Data Mode is a separate setting of the system (`allowsConstrainedNetworkAccess`), and neither choice looks at it.
 
