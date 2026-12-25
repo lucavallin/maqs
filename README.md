@@ -789,7 +789,7 @@ Tests/
     │                               #   and still pictures behind a network tripwire, and MapLibre's tile cache cleared;
     │                               #   TrackAppendMeasurement and AreaFillMeasurement print timings
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AnyTileServer, Pixels, MapPixels,
-                                    #   ArtworkPlaces, AccessibilityTree, Waiting
+                                    #   ArtworkPlaces, AccessibilityTree, MapDelegateProxy, Waiting
 ```
 
 ### `Examples/MaqsDemo/` — the demo app

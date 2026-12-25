@@ -158,6 +158,66 @@ extension SharedGatewaySuite {
             #expect(try Pixels(image).colors == [Self.green], "a move added the image again")
         }
 
+        /// Two markers on either side of a tile border, by which the map has only the left one's tile. A short move of the
+        /// camera brings the other's, and then the camera holds still while the marker goes on. Whether that
+        /// keeps the map from becoming idle is a matter of timing, so here the map is never told that it is. Ranked markers need no order, but VoiceOver has to find them.
+        @Test(arguments: [false, true])
+        func theOtherMarkersAreSettledWhileItMoves(ranked: Bool) async throws {
+            let tile = 360 / pow(2, 13.0)
+            func beside(_ right: Double, up: Double = 0) -> CLLocationCoordinate2D {
+                CLLocationCoordinate2D(latitude: place(up: up).latitude,
+                                       longitude: (center.longitude / tile).rounded() * tile + right * tile / 512)
+            }
+            func other(_ id: String, _ color: UIColor, right: Double) -> MapMarker {
+                MapMarker(id: id, coordinate: beside(right), content: .artwork(MarkerArtwork(image: square(color))),
+                          rank: ranked ? 1 : nil)
+            }
+            // Ranked ones give way to each other, so they stand apart.
+            let right = ranked ? 40.0 : 10
+            let position = square(.green)
+            let (host, map, pixels) = try await show { map in
+                map.markers = [other("right", .blue, right: right), other("left", .red, right: -right)]
+                map.movingMarker = marker("position", position, at: beside(-260))
+            }
+            defer { host.close() }
+            try await redraw(host) { host.mapView.setCenter(beside(-260), zoomLevel: 13, animated: false) }
+            for _ in 1...2 { try await redraw(host) {} }
+            let coordinator = host.coordinator
+            func spoken() -> Set<String> {
+                Set((0..<host.mapView.accessibilityElementCount()).compactMap {
+                    (host.mapView.accessibilityElement(at: $0) as? MarkerAccessibilityElement)?.accessibilityLabel
+                })
+            }
+            var step = 0
+            func play(for duration: Duration) async throws {
+                let end = ContinuousClock.now + duration
+                while ContinuousClock.now < end {
+                    step += 1
+                    map.movingMarker = marker("position", position, at: beside(Double(step % 50) - 150, up: 200))
+                    try await nextFrame(host, pixels)
+                }
+            }
+            let neverIdle = IdleKeeper(coordinator)
+            host.mapView.delegate = neverIdle
+            defer { host.mapView.delegate = coordinator }
+            let repairs = coordinator.markerOrderRepairs
+
+            host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false)
+            try #require(!spoken().contains("right"), "its tile was there before the move")
+            try await play(for: .seconds(2))
+
+            #expect(spoken() == ["left", "right"])
+            #expect(coordinator.markerOrderRepairs - repairs == (ranked ? 0 : 1))
+            if !ranked { #expect(try color(host, pixels, beside(0)) == Self.red) }
+
+            map.markers.append(other("late", .blue, right: 120))
+            try #require(!spoken().contains("late"), "it was drawn at once")
+            try await play(for: .seconds(2))
+
+            #expect(spoken() == ["left", "right", "late"])
+            #expect(coordinator.markerOrderRepairs - repairs == (ranked ? 0 : 2))
+        }
+
         @Test func theMovingMarkerEndsWhereItWasLastPut() async throws {
             let image = square(.blue)
             let (host, map, pixels) = try await show { $0.movingMarker = marker("position", image, at: center) }
@@ -262,6 +322,7 @@ extension SharedGatewaySuite {
             #expect(style.image(forName: count) == nil)
         }
 
+        /// The marker goes on moving while the other style is on its way, and after it has loaded.
         @Test func itSurvivesAChangeOfScheme() async throws {
             let asset = UIImageAsset()
             asset.register(square(.red), with: UITraitCollection(userInterfaceStyle: .light))
@@ -273,13 +334,25 @@ extension SharedGatewaySuite {
             let coordinator = host.coordinator
             let loads = coordinator.styleLoads
 
-            host.setInterfaceStyle(.dark)
-
-            try await waitUntil {
-                coordinator.styleLoads > loads && coordinator.loadedStyle == map.styles?.dark
-                    && coordinator.idlesSinceStyleLoad > 0
+            var last = center
+            var step = 0.0
+            func move() {
+                step += 1
+                last = place(right: -step, up: 60)
+                map.movingMarker = marker("position", adaptive, at: last)
             }
-            #expect(try color(host, pixels, center) == Self.blue)
+
+            host.setInterfaceStyle(.dark)
+            for _ in 1...5 { move() }
+            try #require(coordinator.styleLoads == loads, "the style loaded before the moves")
+            while coordinator.styleLoads == loads {
+                try await nextFrame(host, pixels)
+                move()
+            }
+
+            try await waitUntil { coordinator.loadedStyle == map.styles?.dark && coordinator.idlesSinceStyleLoad > 0 }
+            #expect(isMoving(host, at: last))
+            #expect(try color(host, pixels, last) == Self.blue)
             let end = place(right: 80)
             try await redraw(host) { map.movingMarker = marker("position", adaptive, at: end) }
             #expect(try color(host, pixels, end) == Self.blue)

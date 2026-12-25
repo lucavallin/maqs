@@ -44,6 +44,14 @@ struct MarkerOrder {
         return true
     }
 
+    /// Whether to put the order right now, on a map that is neither idle nor ends a move because something else keeps it
+    /// drawing. This is asked many times a second, so it waits for the last tile and says yes once for all of them.
+    mutating func tilesCame(at now: ContinuousClock.Instant) -> Bool {
+        guard let asked, now - asked.last >= Self.tileTime else { return false }
+        self.asked = nil
+        return true
+    }
+
     /// Whether `markers` lie in more than one of the tiles the view covers at `zoom`. In a single tile the keys order
     /// them.
     func isAtStake(for markers: [CLLocationCoordinate2D], zoom: Double) -> Bool {

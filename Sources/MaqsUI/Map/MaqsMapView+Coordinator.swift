@@ -50,6 +50,9 @@ extension MaqsMapView {
         @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
         /// When the markers' order may be off, since the style loaded.
         @ObservationIgnored var markerOrder = MarkerOrder()
+        /// When the drawn markers last changed, by new ones or a move of the camera, unless the map has been idle since:
+        /// VoiceOver's elements may be older than what is drawn.
+        @ObservationIgnored var markersChanged: ContinuousClock.Instant?
         /// Where the unranked markers in `maqs-markers` are.
         @ObservationIgnored private(set) var unrankedMarkers: [CLLocationCoordinate2D] = []
         /// How often ``restoreMarkerOrder()`` changed the layer since the style loaded.
@@ -389,6 +392,7 @@ extension MaqsMapView {
             shownMarkers = (keys, map.selectedMarkerID)
             unrankedMarkers = keys.filter { $0.isDrawnInOrder && $0.id != map.selectedMarkerID }.map(\.coordinate)
             markerOrder.tilesWillCome(at: .now)
+            markersChanged = .now
             // Removed once the data that named them is replaced, as a new image went in before the data naming it.
             for name in markerImages.subtracting(used) {
                 style.removeImage(forName: name)
@@ -476,6 +480,7 @@ extension MaqsMapView {
             // The frame this asks for ends in the next idle, which finds nothing to do.
             if markerOrder.becameIdle() { restoreMarkerOrder() }
             // Markers are placed, or given way, once a frame is drawn: VoiceOver's buttons follow.
+            markersChanged = nil
             self.mapView.invalidateMarkerElements()
         }
 
@@ -495,6 +500,7 @@ extension MaqsMapView {
             cameraMove = nil
             noteTilesCovered()
             if markerOrder.moveEnded(at: .now) { restoreMarkerOrder() }
+            markersChanged = .now
             self.mapView.invalidateMarkerElements()
             reportCamera()
         }

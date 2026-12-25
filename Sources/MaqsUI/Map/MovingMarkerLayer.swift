@@ -15,6 +15,8 @@ import UIKit
     private let dark: Bool
     /// The marker the source holds, and what its data came from.
     private var shown: (marker: MapMarker, key: MarkerKey)?
+    /// The marker's images in the style: the shown one's, and those of looks whose data MapLibre could not parse.
+    private var images: Set<String> = []
 
     /// Takes over `style`, which `mapView` just loaded. Nil when it has no source for the marker, which every assembled
     /// style has.
@@ -39,24 +41,27 @@ import UIKit
         }
         let next = marker.map { (marker: $0, key: key(for: $0, in: style)) }
         guard setData(next?.key) else { return }
-        // Removed once the data that named it is replaced, as a new image went in before the data naming it.
-        if let name = shown?.key.imageName, !name.isEmpty, name != next?.key.imageName { style.removeImage(forName: name) }
         shown = next
+        // Removed once the data that named them is replaced, as a new image went in before the data naming it.
+        for name in images where name != next?.key.imageName {
+            style.removeImage(forName: name)
+            images.remove(name)
+        }
     }
 
-    /// What the source is to hold of `marker`, whose image is added to `style` unless the last one looked the same. The
-    /// image has a name of its own, so that `maqs-markers` can drop the image of a marker with the same look.
+    /// What the source is to hold of `marker`, whose image is added to `style` unless it is there. The image has a name of
+    /// its own, so that `maqs-markers` can drop the image of a marker with the same look.
     private func key(for marker: MapMarker, in style: MLNStyle) -> MarkerKey {
-        let images = AppImages()
+        let appImages = AppImages()
         var name = MarkerImages.name(
-            for: marker.content, hidden: marker.isHidden, selected: false, accent: accent, dark: dark, images: images)
+            for: marker.content, hidden: marker.isHidden, selected: false, accent: accent, dark: dark, images: appImages)
         if !name.isEmpty { name = "maqs-moving-" + name }
-        if !name.isEmpty, name != shown?.key.imageName {
+        if !name.isEmpty, images.insert(name).inserted {
             let image = MarkerImages.image(
-                for: marker.content, hidden: marker.isHidden, selected: false, accent: accent, dark: dark, images: images)
+                for: marker.content, hidden: marker.isHidden, selected: false, accent: accent, dark: dark, images: appImages)
             style.setImage(image, forName: name)
         }
-        return MarkerKey(marker, imageName: name, selected: false, dark: dark, images: images)
+        return MarkerKey(marker, imageName: name, selected: false, dark: dark, images: appImages)
     }
 
     private func setData(_ key: MarkerKey?) -> Bool {
@@ -84,11 +89,12 @@ extension MapMarker {
 extension MaqsMapView.Coordinator {
     // MARK: Moving marker
 
-    /// Draws the map's moving marker where it is now. Nothing happens before an assembled style has loaded: the load draws
-    /// it.
+    /// Draws the map's moving marker where it is now, and looks after the other markers, for which the map may not be idle
+    /// in a long time. Nothing happens before an assembled style has loaded: the load draws it.
     func showMovingMarker() {
-        guard let map else { return }
-        movingMarkerLayer?.show(map.movingMarker)
+        guard let map, let movingMarkerLayer else { return }
+        movingMarkerLayer.show(map.movingMarker)
+        settleMarkers()
     }
 
     /// Starts over in a style that just loaded, which does not hold the marker yet.

@@ -14,6 +14,17 @@ extension MaqsMapView.Coordinator {
         markerOrder.covers(MarkerTile.covered(by: corners, zoom: mapView.zoomLevel), at: .now)
     }
 
+    /// Does for the other markers what the map does for them once it is idle, which it may never be while the moving marker
+    /// moves: puts them in order, and has VoiceOver's elements made again. Each once, when the tiles that a camera move or
+    /// new markers asked for have had time to come.
+    func settleMarkers() {
+        let now = ContinuousClock.now
+        if markerOrder.tilesCame(at: now) { restoreMarkerOrder() }
+        guard let markersChanged, now - markersChanged >= MarkerOrder.tileTime else { return }
+        self.markersChanged = nil
+        mapView.invalidateMarkerElements()
+    }
+
     /// Has MapLibre put the unranked markers of all tiles in the app's order again, unless a single tile holds them all.
     ///
     /// Any change of a layer makes MapLibre prepare all the layer's tiles for the next frame, and sort across them. The

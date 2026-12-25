@@ -12,6 +12,7 @@ struct MarkerOrderTests {
         func tilesWillCome(at now: ContinuousClock.Instant) { order.tilesWillCome(at: now) }
         func becameIdle() -> Bool { order.becameIdle() }
         func moveEnded(at now: ContinuousClock.Instant) -> Bool { order.moveEnded(at: now) }
+        func tilesCame(at now: ContinuousClock.Instant) -> Bool { order.tilesCame(at: now) }
         func isAtStake(for markers: [CLLocationCoordinate2D], zoom: Double) -> Bool { order.isAtStake(for: markers, zoom: zoom) }
     }
 
@@ -154,6 +155,21 @@ struct MarkerOrderTests {
         #expect(!order.moveEnded(at: at(1_200)))
         #expect(order.moveEnded(at: at(1_500)))
         #expect(!order.moveEnded(at: at(3_000)))
+    }
+
+    /// Something else keeps the map drawing, and asks at every step of its own: one repair for tiles that come one after the
+    /// other, half a second after the last.
+    @Test func aMapThatIsKeptDrawingRepairsOnceForABatchOfTiles() {
+        let order = Order()
+        order.covers(Self.view(4374.5, 2910.5), at: at(0))
+        order.covers(Self.view(4375, 2910.5), at: at(300))
+        let repairs = stride(from: 0, through: 5_000, by: 33).filter { order.tilesCame(at: at($0)) }
+        #expect(repairs.count == 1)
+        #expect(repairs.allSatisfy { (800..<850).contains($0) })
+        #expect(!order.moveEnded(at: at(6_000)))
+        // As after a repair at the end of a move: a tile may have taken longer.
+        #expect(order.becameIdle())
+        #expect(!order.tilesCame(at: at(9_000)))
     }
 
     /// A tile may take longer than half a second. Only an idle map is known to have them all.
