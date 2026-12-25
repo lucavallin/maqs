@@ -53,6 +53,8 @@ extension MaqsMapView {
         /// When the drawn markers last changed, by new ones or a move of the camera, unless the map has been idle since:
         /// VoiceOver's elements may be older than what is drawn.
         @ObservationIgnored var markersChanged: ContinuousClock.Instant?
+        /// VoiceOver's elements for the markers last listed, by marker id.
+        @ObservationIgnored var markerElements: [String: MarkerAccessibilityElement] = [:]
         /// Where the unranked markers in `maqs-markers` are.
         @ObservationIgnored private(set) var unrankedMarkers: [CLLocationCoordinate2D] = []
         /// How often ``restoreMarkerOrder()`` changed the layer since the style loaded.

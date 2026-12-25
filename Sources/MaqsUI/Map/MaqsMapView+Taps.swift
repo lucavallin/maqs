@@ -15,6 +15,9 @@ extension MaqsMapView.Coordinator {
     /// One element per marker drawn in the view, labelled with its `accessibilityLabel`, else its label, else the
     /// number or plate it shows, else its id: a button whose activation taps the map on it, or text when the app
     /// handles no tap or the map takes no touches.
+    ///
+    /// A marker keeps its element for as long as it is drawn, so VoiceOver does not lose its place: the list is made again
+    /// whenever the map becomes idle, many times a second while something on it moves.
     func markerAccessibilityElements() -> [Any] {
         guard let style = mapView.style else { return [] }
         let layers = Set(["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"].filter {
@@ -31,17 +34,18 @@ extension MaqsMapView.Coordinator {
                 point: mapView.convert(feature.coordinate, toPointTo: mapView), lift: feature.lift)
         }
         let isActionable = map?.onTap != nil && mapView.takesTouches
+        let last = markerElements
+        markerElements = [:]
         return MarkerAccessibility.items(drawn, in: mapView.bounds, isActionable: isActionable).map { item in
-            let element = MarkerAccessibilityElement(accessibilityContainer: mapView)
+            let element = last[item.id] ?? MarkerAccessibilityElement(accessibilityContainer: mapView)
+            markerElements[item.id] = element
             element.accessibilityLabel = item.label
             element.accessibilityIdentifier = item.id
             let kind: UIAccessibilityTraits = item.isActionable ? .button : .staticText
             element.accessibilityTraits = item.isSelected ? [kind, .selected] : kind
             element.accessibilityFrameInContainerSpace = item.frame
-            if item.isActionable {
-                let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
-                element.onActivate = { [weak self] in self?.tap(at: point) }
-            }
+            let point = CGPoint(x: item.frame.midX, y: item.frame.midY)
+            element.onActivate = item.isActionable ? { [weak self] in self?.tap(at: point) } : nil
             return element
         }
     }

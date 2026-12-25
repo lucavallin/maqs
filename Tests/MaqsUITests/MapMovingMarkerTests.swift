@@ -272,6 +272,58 @@ extension SharedGatewaySuite {
             #expect(spoken(host) == ["left", "right"])
         }
 
+        /// Every idle has the list made again, and the moving marker makes the map idle many times a second. VoiceOver stands
+        /// on an element, and goes on from there only while the list still holds that one.
+        @Test func voiceOverKeepsItsPlaceWhileItMoves() async throws {
+            let (host, map, pixels) = try await show { $0.markers = pairAcrossTheBorder(ranked: true) }
+            defer { host.close() }
+            try await redraw(host) { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
+            func element(_ id: String) -> MarkerAccessibilityElement? {
+                elements(host).first { $0.accessibilityIdentifier == id }
+            }
+            func isOver(_ element: MarkerAccessibilityElement, _ coordinate: CLLocationCoordinate2D) -> Bool {
+                let (frame, place) = (element.accessibilityFrameInContainerSpace, host.mapView.convert(coordinate, toPointTo: host.mapView))
+                return abs(frame.midX - place.x) < 1 && abs(frame.midY - place.y) < 1
+            }
+            let left = try #require(element("left")), right = try #require(element("right"))
+            let index = host.mapView.index(ofAccessibilityElement: right)
+            #expect(isOver(left, beside(-40)) && isOver(right, beside(40)))
+
+            try await redraw(host) {}
+            #expect(element("left") === left, "after an idle")
+            try await play(host, map, pixels, for: .seconds(1))
+            #expect(element("left") === left && element("right") === right, "after steps of the marker")
+            #expect(host.mapView.index(ofAccessibilityElement: right) == index)
+
+            try await redraw(host) { host.mapView.setCenter(beside(30, up: 50), zoomLevel: 13, animated: false) }
+            #expect(element("left") === left, "after a move of the camera")
+            #expect(isOver(left, beside(-40)) && isOver(right, beside(40)))
+
+            // It says and does what the marker is now.
+            #expect(!left.accessibilityActivate())
+            var hits: [MapHit] = []
+            map.onTap = { hits = $0.hits }
+            try await redraw(host) {
+                map.markers = pairAcrossTheBorder(ranked: true).map {
+                    MapMarker(id: $0.id, coordinate: $0.coordinate, content: $0.content, rank: $0.rank, accessibilityLabel: "Hut")
+                }
+                map.selectedMarkerID = "left"
+            }
+            #expect(element("left") === left)
+            #expect(left.accessibilityLabel == "Hut")
+            #expect(left.accessibilityTraits.contains([.button, .selected]))
+            #expect(left.accessibilityActivate())
+            #expect(hits == [.marker("left")])
+            map.isInteractive = false
+            #expect(element("left") === left)
+            #expect(!left.accessibilityTraits.contains(.button) && !left.accessibilityActivate())
+
+            try await redraw(host) { map.markers.removeAll { $0.id == "left" } }
+            #expect(elements(host).map(\.accessibilityIdentifier) == ["right"])
+            #expect(element("right") === right)
+            #expect(host.mapView.index(ofAccessibilityElement: left) == NSNotFound)
+        }
+
         @Test func theMovingMarkerEndsWhereItWasLastPut() async throws {
             let image = square(.blue)
             let (host, map, pixels) = try await show { $0.movingMarker = marker("position", image, at: center) }
