@@ -139,7 +139,8 @@ struct MapStyles: Sendable, Equatable {
     /// Called on the main actor for every single tap on the map, with what the tap touched: the app's markers, tracks
     /// and lines and the overlays' trails and places in the 44-point square around the touch, topmost first, each once,
     /// and the one area on top at the touch itself. A tap on nothing has no hits. A tap on the user's location is
-    /// reported like any other, with no hit for the location itself. A double tap zooms the map and is not reported.
+    /// reported like any other, with no hit for the location itself. A double tap zooms the map and is not reported,
+    /// unless ``gestures`` has no ``MapGestures/zoom``.
     @ObservationIgnored public var onTap: ((MapTap) -> Void)?
 
     /// Called on the main actor once for each long press on the map (a half-second hold), when it begins, with where it
@@ -160,6 +161,17 @@ struct MapStyles: Sendable, Equatable {
     public var isInteractive = true {
         // Applied to the view at once, not at SwiftUI's next update, so a touch in the same turn meets the new value.
         didSet { if isInteractive != oldValue { coordinator?.showInteraction() } }
+    }
+
+    /// The gestures with which the user can move the map: all of them, as at first, or for example `[.pan, .zoom]` for a
+    /// map that stays north up and flat under the fingers. ``onTap`` and ``onLongPress`` work whatever is left, and so do
+    /// the app's calls and ``follow(_:)``, which turns the map with the course also without ``MapGestures/rotate``.
+    ///
+    /// It can change at any time. Taking a gesture away ends the one under way, whichever it is, without coasting. While
+    /// ``isInteractive`` is `false` the user has none, whatever this says, and it holds again afterwards.
+    public var gestures: MapGestures = .all {
+        // Applied to the view at once, as `isInteractive` is.
+        didSet { if gestures != oldValue { coordinator?.showGestures() } }
     }
 
     /// Room the app's chrome takes at the map's edges, such as a card along the bottom. The map's centre, the followed

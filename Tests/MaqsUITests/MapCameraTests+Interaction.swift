@@ -4,6 +4,7 @@ import MapLibre
 import SwiftUI
 import Testing
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 @testable import MaqsUI
 
@@ -181,14 +182,279 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(adjustableAgain.accessibilityTraits.contains([.button, .adjustable]))
         #expect(!adjustableAgain.accessibilityTraits.contains(.staticText))
     }
+
+    // MARK: Which gestures a user has
+
+    /// The gestures MapLibre would act on now.
+    private func mapLibresGestures(_ mapView: MLNMapView) -> MapGestures {
+        var gestures: MapGestures = []
+        if mapView.isScrollEnabled { gestures.insert(.pan) }
+        if mapView.isZoomEnabled { gestures.insert(.zoom) }
+        if mapView.isRotateEnabled { gestures.insert(.rotate) }
+        if mapView.isPitchEnabled { gestures.insert(.tilt) }
+        return gestures
+    }
+
+    @Test(arguments: [MapGestures.pan, .zoom, .rotate, .tilt])
+    func eachGestureIsMapLibresOwnSwitch(gesture: MapGestures) async throws {
+        let map = try newMap()
+        #expect(map.gestures == .all)
+        map.gestures.remove(gesture)
+        let host = try await MapHost.show(map)
+        defer { host.close() }
+        let fresh = MLNMapView(frame: .zero, styleJSON: #"{"version":8,"sources":{},"layers":[]}"#)
+        #expect(mapLibresGestures(host.mapView) == MapGestures.all.subtracting(gesture))
+
+        map.gestures = gesture
+
+        #expect(mapLibresGestures(host.mapView) == gesture)
+
+        map.gestures = .all
+
+        #expect(mapLibresGestures(host.mapView) == .all)
+        #expect(host.mapView.gestureRecognizers?.allSatisfy { $0.isEnabled } == true)
+        #expect(host.mapView.toleranceForSnappingToNorth == fresh.toleranceForSnappingToNorth)
+        #expect(host.mapView.anchorRotateOrZoomGesturesToCenterCoordinate
+            == fresh.anchorRotateOrZoomGesturesToCenterCoordinate)
+    }
+
+    @Test func theAppStillTurnsAndTiltsAMapWithoutThoseGestures() async throws {
+        let (map, host) = try await shownMap {
+            $0.gestures = [.pan, .zoom]
+            $0.userLocation = .provided
+        }
+        defer { host.close() }
+        let target = offset(TestRegion.center, lat: 0.01, lon: 0.01)
+        host.mapView.setDirection(90, animated: false)
+        try await waitForIdle(host)
+        try #require(abs(map.camera.heading - 90) < 0.01)
+
+        map.setPitch(40)
+        try await waitForIdle(host)
+        #expect(abs(map.camera.pitch - 40) < 0.01, "pitch \(map.camera.pitch)")
+
+        map.show(target, zoom: 14)
+        try await waitForIdle(host)
+        #expect(near(map.camera.center, target))
+
+        map.zoom(by: 1)
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
+
+        map.resetNorth()
+        try await waitForIdle(host)
+        #expect(abs(signed(map.camera.heading)) < 0.01, "heading \(map.camera.heading)")
+
+        try await followFromAFirstFix(map, host, mode: .course)
+        map.provide(location(TestRegion.center, course: 90))
+        try await waitUntil { abs(map.camera.heading - 90) < 0.01 }
+        #expect(map.followMode == .course)
+    }
+
+    /// Real touches are checked in the demo; here the recognizers that report them are still on and MapLibre's are off.
+    @Test func aMapWithoutAnyGestureStillReportsTaps() async throws {
+        var taps = 0, presses = 0
+        let (map, host) = try await shownMap {
+            $0.gestures = []
+            $0.onTap = { _ in taps += 1 }
+            $0.onLongPress = { _ in presses += 1 }
+        }
+        defer { host.close() }
+        let middle = CGPoint(x: host.mapView.bounds.midX, y: host.mapView.bounds.midY)
+        let ours: [UIGestureRecognizer] = [host.coordinator.tapRecognizer, host.coordinator.longPressRecognizer]
+        let on = (host.mapView.gestureRecognizers ?? []).filter { $0.isEnabled }
+
+        #expect(touchedView(host) != nil)
+        #expect(ours.allSatisfy(on.contains))
+        // MapLibre's tap, which selects the user's location, moves nothing.
+        #expect(on.filter { !ours.contains($0) }.allSatisfy { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 })
+        host.coordinator.tap(at: middle)
+        host.coordinator.longPress(at: middle)
+        #expect(taps == 1)
+        #expect(presses == 1)
+        #expect(map.gestures == [])
+    }
+
+    @Test func nonInteractiveWinsOverGestures() async throws {
+        let (map, host) = try await shownMap {
+            $0.gestures = [.pan, .zoom]
+            $0.isInteractive = false
+        }
+        defer { host.close() }
+        #expect(touchedView(host) == nil)
+
+        map.gestures = [.pan, .tilt]
+
+        #expect(touchedView(host) == nil)
+
+        map.isInteractive = true
+
+        #expect(touchedView(host) != nil)
+        #expect(mapLibresGestures(host.mapView) == [.pan, .tilt])
+
+        map.isInteractive = false
+        map.isInteractive = true
+
+        #expect(mapLibresGestures(host.mapView) == [.pan, .tilt], "ending a gesture under way turns none on")
+    }
+
+    /// MapLibre drops the end of a gesture it hears of after its switch is off, and then never reports the camera again.
+    @Test func takingAGestureAwayEndsTheOneUnderWayFirst() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let mapView = host.mapView
+        let gesture = SwitchedRecognizer()
+        mapView.addGestureRecognizer(gesture)
+        var found: [MapGestures] = [], rates: [CGFloat] = []
+        gesture.onSwitchOff = {
+            found.append(mapLibresGestures(mapView))
+            rates.append(mapView.decelerationRate)
+        }
+
+        map.gestures = [.pan, .zoom]
+
+        #expect(gesture.switches == [false, true])
+        #expect(found == [.all])
+        #expect(rates == [MLNMapViewDecelerationRate.immediate.rawValue], "or the map coasts on")
+        #expect(mapView.decelerationRate == MLNMapViewDecelerationRate.normal.rawValue)
+
+        map.gestures = .all
+
+        #expect(gesture.switches == [false, true], "a gesture more ends none")
+    }
+
+    /// Hands MapLibre a pinch that moves by `drag` points while two fingers are down, zooms in by one level and drags on
+    /// with the finger that is left.
+    private func pinch(_ host: MapHost, drag: CGFloat) throws {
+        let mapView = host.mapView
+        let real = try #require(mapView.gestureRecognizers?.first { $0 is UIPinchGestureRecognizer })
+        mapView.removeGestureRecognizer(real)
+        let pinch = PlayedPinch()
+        mapView.addGestureRecognizer(pinch)
+        defer {
+            mapView.removeGestureRecognizer(pinch)
+            mapView.addGestureRecognizer(real)
+        }
+        let start = CGPoint(x: 100, y: 200)
+        let steps: [(UIGestureRecognizer.State, Int, CGFloat, CGFloat)] = [
+            (.began, 2, 1, 0), (.changed, 2, 1, drag), (.changed, 2, 2, drag),
+            (.changed, 1, 2, drag), (.changed, 1, 2, 2 * drag), (.ended, 0, 2, 2 * drag),
+        ]
+        for (state, touches, scale, moved) in steps {
+            pinch.played = (state, touches, scale, CGPoint(x: start.x + moved, y: start.y + moved))
+            mapView.perform(Selector(("handlePinchGesture:")), with: pinch)
+        }
+    }
+
+    /// MapLibre drags the map along with a pinch, with two fingers and with the one left on the map after it.
+    @Test(arguments: [true, false]) func aPinchDragsTheMapOnlyWithThePan(pans: Bool) async throws {
+        let (map, host) = try await shownMap { $0.gestures = pans ? .all : [.zoom, .rotate, .tilt] }
+        defer { host.close() }
+
+        try pinch(host, drag: 60)
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        let isStill = abs(map.camera.center.latitude - TestRegion.center.latitude) < 1e-5
+            && abs(map.camera.center.longitude - TestRegion.center.longitude) < 1e-5
+        #expect(isStill != pans, "centre \(map.camera.center)")
+    }
+
+    /// MapLibre turns a map within 7 degrees of north to north at the end of any gesture.
+    @Test(arguments: [true, false]) func aPinchTurnsTheMapToNorthOnlyWithTheRotation(rotates: Bool) async throws {
+        let (map, host) = try await shownMap { $0.gestures = rotates ? .all : [.pan, .zoom] }
+        defer { host.close() }
+        host.mapView.setDirection(5, animated: false)
+
+        try pinch(host, drag: 0)
+
+        try await waitForIdle(host)
+        #expect(abs(signed(map.camera.heading) - (rotates ? 0 : 5)) < 0.01, "heading \(map.camera.heading)")
+    }
+
+    /// Any touch ends MapLibre's flight to the location and following with it, a tap too.
+    @Test(arguments: [true, false]) func aTouchEndsTheFlightToTheLocationOnlyWithThePan(pans: Bool) async throws {
+        let (map, host) = try await shownMap {
+            $0.gestures = pans ? .all : [.zoom]
+            $0.userLocation = .provided
+        }
+        defer { host.close() }
+        let mapView = host.mapView
+        let fix = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(fix))
+        try await startMove(host) {
+            map.follow(.none)
+            map.follow(.position)
+        } isUnderway: {
+            mapView.zoomLevel < 12.5
+        }
+
+        mapView.touchesBegan([], with: nil)
+
+        #expect(map.followMode == (pans ? .none : .position))
+        try await waitForIdle(host)
+        #expect((abs(map.camera.center.latitude - fix.latitude) < 1e-5) != pans, "centre \(map.camera.center)")
+    }
+
+    /// VoiceOver's swipes up and down on the user's location zoom the map as a pinch does.
+    @Test func voiceOverZoomsOnlyWithTheZoom() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let mapView = host.mapView
+        map.provide(location(TestRegion.center))
+        try await waitUntil { mapView.userLocation?.location != nil }
+        try await waitForIdle(host)
+        let spoken = try #require(mapView.userLocation.flatMap(mapView.view(for:))?.accessibilityLabel)
+        func puck() throws -> NSObject {
+            try #require(try AccessibilityTree.read {
+                AccessibilityTree.elements(in: mapView).first { $0.accessibilityLabel == spoken }
+            })
+        }
+        let zoom = mapView.zoomLevel
+
+        map.gestures.remove(.zoom)
+
+        let place = try puck()
+        #expect(place.accessibilityTraits.contains(.button), "a tap on it still reaches the app")
+        #expect(!place.accessibilityTraits.contains(.adjustable))
+        place.accessibilityIncrement()
+        place.accessibilityDecrement()
+        place.accessibilityDecrement()
+        #expect(mapView.zoomLevel == zoom)
+
+        map.gestures = [.zoom]
+
+        #expect(try puck().accessibilityTraits.contains([.button, .adjustable]))
+    }
 }
 
 /// Records how it is switched on and off.
 private final class SwitchedRecognizer: UIGestureRecognizer {
     var switches: [Bool] = []
+    var onSwitchOff: () -> Void = {}
 
     override var isEnabled: Bool {
-        didSet { switches.append(isEnabled) }
+        didSet {
+            switches.append(isEnabled)
+            if !isEnabled { onSwitchOff() }
+        }
     }
+}
+
+/// A pinch a test plays, step by step.
+private final class PlayedPinch: UIPinchGestureRecognizer {
+    var played: (state: UIGestureRecognizer.State, touches: Int, scale: CGFloat, location: CGPoint) = (.possible, 0, 1, .zero)
+
+    override var state: UIGestureRecognizer.State {
+        get { played.state }
+        set {}
+    }
+    override var numberOfTouches: Int { played.touches }
+    override var scale: CGFloat {
+        get { played.scale }
+        set {}
+    }
+    override var velocity: CGFloat { 0 }
+    override func location(in view: UIView?) -> CGPoint { played.location }
 }
 #endif

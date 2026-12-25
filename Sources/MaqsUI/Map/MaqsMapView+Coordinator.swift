@@ -125,6 +125,7 @@ extension MaqsMapView {
             mapView.tintColor = Self.locationColor
             map.attach(self)
             showInteraction()
+            showGestures()
             showContentInsets()
             showUserLocation()
         }
@@ -146,6 +147,15 @@ extension MaqsMapView {
             mapView.takesTouches = map.isInteractive
             mapView.invalidateMarkerElements()
             if mapView.window != nil { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
+        }
+
+        /// Lets the user move the map with the gestures the app leaves them. The location is another element for VoiceOver
+        /// with the zoom than without, so VoiceOver is told to read again when that changes.
+        func showGestures() {
+            guard let map, mapView.gestures != map.gestures else { return }
+            let zoomChanges = mapView.gestures.contains(.zoom) != map.gestures.contains(.zoom)
+            mapView.gestures = map.gestures
+            if zoomChanges, mapView.window != nil { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
         }
 
         // MARK: Camera and location
@@ -487,6 +497,16 @@ extension MaqsMapView {
             if markerOrder.moveEnded(at: .now) { restoreMarkerOrder() }
             self.mapView.invalidateMarkerElements()
             reportCamera()
+        }
+
+        /// Asked during the user's gestures only. MapLibre drags the map with the finger a pinch leaves on it, so on a map
+        /// without the pan the pinch is over once a finger is up.
+        func mapView(_ mapView: MLNMapView, shouldChangeFrom oldCamera: MLNMapCamera, to newCamera: MLNMapCamera,
+                     reason: MLNCameraChangeReason) -> Bool {
+            guard !self.mapView.gestures.contains(.pan), reason.contains(.gesturePinch) else { return true }
+            return !(mapView.gestureRecognizers ?? []).contains {
+                $0 is UIPinchGestureRecognizer && $0.state == .changed && $0.numberOfTouches < 2
+            }
         }
 
         /// Every change of MapLibre's tracking comes here: the map's own, a pan (none), a rotation or north-up
