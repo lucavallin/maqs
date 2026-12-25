@@ -162,6 +162,13 @@ public actor Maqs {
 
     // MARK: Packs
 
+    /// Downloads and installs `pack` over any network: ``install(_:network:)`` with ``DownloadNetwork/any``, which says
+    /// how installs run and what they throw. A method of its own, so `Maqs` can conform to an app's own protocol that
+    /// asks for `install(_:)`; a default value of `network` would not allow that.
+    public func install(_ pack: PackID) async throws {
+        try await install(pack, network: .any)
+    }
+
     /// Downloads and installs every configured layer of `pack` that is missing or changed, then publishes
     /// ``PackState/installed(_:)`` and the updated catalog.
     ///
@@ -205,7 +212,7 @@ public actor Maqs {
     ///   ``MaqsError/storage(_:)`` when the files cannot be moved into place, or ``StorageError/corruptRecord(_:)``
     ///   when the pack's `pack.json` was written by a newer version of the package: nothing is downloaded, its files
     ///   stay, and ``remove(_:)`` deletes them. Whatever was installed before stays.
-    public func install(_ pack: PackID, network: DownloadNetwork = .any) async throws {
+    public func install(_ pack: PackID, network: DownloadNetwork) async throws {
         try await startInstall(pack, network: network)?.value
     }
 

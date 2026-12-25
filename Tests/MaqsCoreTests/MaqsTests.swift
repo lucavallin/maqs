@@ -3,6 +3,14 @@ import Testing
 @testable import MaqsCore
 import MaqsTestSupport
 
+/// A protocol as an app writes one for its own tests. That `Maqs` conforms is checked by the compiler: it does not when
+/// `install(_:)` is only `install(_:network:)` with a default value.
+private protocol PackInstalling: Sendable {
+    func install(_ pack: PackID) async throws
+}
+
+extension Maqs: PackInstalling {}
+
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct MaqsTests {
     let server = StubServer()
