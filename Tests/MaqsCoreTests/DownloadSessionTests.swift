@@ -474,6 +474,32 @@ import MaqsTestSupport
         #expect(server.requests.count == 2)
     }
 
+    @Test("a file that finishes just as its task is stopped is kept only with the resume data",
+          arguments: [true, false])
+    func finishAfterAStop(keepingResumeData: Bool) async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("f.bin", body: "late", gate: gate)
+        let session = session()
+        let restored = startRestored("f.bin", network: .any, on: session)
+        await waitForRequests([reached])
+        await session.stopRestoredTasks(keepingResumeData: keepingResumeData) { key, _ in key == "f.bin" }
+
+        // The stub cannot finish a task that was cancelled, so another session's task, which has its answer, stands in
+        // for it: the session knows its tasks by identifier, and each is the first of its own session.
+        let other = URLSession(configuration: server.configuration)
+        let (answered, signal) = AsyncStream<Void>.makeStream()
+        let finished = other.downloadTask(with: request("f.bin").url) { _, _, _ in signal.yield() }
+        finished.resume()
+        await waitForRequests([answered])
+        finished.taskDescription = "f.bin"
+        try #require(finished.taskIdentifier == restored.taskIdentifier)
+        let location = tmp.url.appending(path: "finished.tmp")
+        try Data("late".utf8).write(to: location)
+        session.urlSession(session.urlSession, downloadTask: finished, didFinishDownloadingTo: location)
+        #expect(downloadExists("f.bin") == keepingResumeData)
+    }
+
     @Test("a task with no caller that fails keeps its resume data for downloads over the same networks")
     func orphanFailureKeepsItsNetwork() throws {
         let session = session()

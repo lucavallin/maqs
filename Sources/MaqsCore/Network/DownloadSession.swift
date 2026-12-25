@@ -72,6 +72,8 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         /// Restored tasks cancelled here because they are not wanted any more. No download joins one, and the resume
         /// data in the error it ends with is dropped; `stopRestoredTasks(keepingResumeData:where:)` keeps it itself.
         var stoppedTaskIDs: Set<Int> = []
+        /// The stopped tasks of which nothing is kept, not even a file that was complete when they were stopped.
+        var discardedTaskIDs: Set<Int> = []
 
         func transfer(for task: URLSessionTask) -> Transfer? {
             guard let key = Request.validKey(task.taskDescription), let transfer = transfers[key],
@@ -87,9 +89,10 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 && !stoppedTaskIDs.contains(task.taskIdentifier)
         }
 
-        /// Cancels a restored task that is not wanted any more, without resume data.
+        /// Cancels a restored task that is not wanted any more and keeps nothing of it.
         mutating func stop(_ task: URLSessionTask) {
             stoppedTaskIDs.insert(task.taskIdentifier)
+            discardedTaskIDs.insert(task.taskIdentifier)
             task.cancel()
         }
     }
@@ -221,7 +224,8 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// stops that one.
     ///
     /// With `keepingResumeData` the partial file is kept as on any cancellation, and this returns once the resume data
-    /// is written, so the next download of the key finds it. Without it nothing is kept.
+    /// is written, so the next download of the key finds it. Without it nothing is kept, not even a file that finishes
+    /// at that moment.
     func stopRestoredTasks(keepingResumeData: Bool = false,
                            where isUnwanted: @Sendable (String, DownloadNetwork) -> Bool) async {
         let running = await urlSession.allTasks.compactMap { $0 as? URLSessionDownloadTask }
@@ -239,7 +243,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         logger.info("stopped \(stopped.count, privacy: .public) restored downloads that are not wanted any more")
         guard keepingResumeData else { return }
         for (key, task) in stopped {
-            // As in `cancelKeepingResumeData(_:key:)`, no test gets resume data here: `StubURLProtocol` gives none.
+            // No test gets resume data here (see `cancelKeepingResumeData(_:key:)`).
             guard let data = await task.cancelByProducingResumeData() else { continue }
             state.withLock { state in
                 // A newer download of the key would leave this blob behind.
@@ -278,14 +282,19 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             return
         }
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-        // No transfer means a task restored after a relaunch that nobody has joined: whether it was resumed is
-        // unknown, and the installer hashes the file anyway.
-        let resumed = state.withLock { $0.transfer(for: downloadTask)?.resumed } ?? true
-        // An error body is not the file; didCompleteWithError reports the status.
-        guard Self.isSuccess(status: status, resumed: resumed) else { return }
         do {
-            try Self.moveFinishedDownload(from: location, to: layout.downloadURL(fileName: key))
-            state.withLock { _ = $0.movedTaskIDs.insert(downloadTask.taskIdentifier) }
+            // One lock for the look and the move: a task stopped before it leaves no file, and the file of one stopped
+            // after it is there for whoever stopped the task to delete.
+            try state.withLock { state in
+                guard !state.discardedTaskIDs.contains(downloadTask.taskIdentifier) else { return }
+                // No transfer means a task restored after a relaunch that nobody has joined: whether it was resumed is
+                // unknown, and the installer hashes the file anyway.
+                let resumed = state.transfer(for: downloadTask)?.resumed ?? true
+                // An error body is not the file; didCompleteWithError reports the status.
+                guard Self.isSuccess(status: status, resumed: resumed) else { return }
+                try Self.moveFinishedDownload(from: location, to: layout.downloadURL(fileName: key))
+                state.movedTaskIDs.insert(downloadTask.taskIdentifier)
+            }
         } catch {
             logger.error("could not keep the download of \(key, privacy: .private)")
         }
@@ -417,8 +426,10 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// completed, a newer download of the key may already have used and deleted the blob.
     ///
     /// No test reaches the keep path. `StubURLProtocol` delivers a response in one piece, so a test cannot cancel a
-    /// transfer partway through its body, and the tests that resume start from a blob they write themselves. Resuming
-    /// against GitHub's asset host (a 206, resume data across its signed redirect) is unverified (ADR 0014).
+    /// transfer partway through its body, and the tests that resume start from a blob they write themselves. The same
+    /// goes for `stopRestoredTasks(keepingResumeData:where:)`, whose keep path was run once by hand against a local
+    /// server that takes ranges: the next download went on from where the task was stopped (macOS 27, 2026-12-25).
+    /// Resuming against GitHub's asset host (a 206, resume data across its signed redirect) is unverified (ADR 0014).
     private func cancelKeepingResumeData(_ task: URLSessionDownloadTask, key: String) {
         task.cancel { [self] data in
             guard let data else { return }

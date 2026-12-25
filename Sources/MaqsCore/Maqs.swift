@@ -543,11 +543,12 @@ public actor Maqs {
         }
     }
 
-    /// Deletes every file in the downloads folder that no entry of `manifest` names, resume data included, then stops
-    /// the transfers of such files left from before a relaunch, which no install would ever join. Keys are
-    /// `<sha256>-<file>`, so a file is kept when its name starts with a listed SHA-256 and a hyphen. Skipped while an
-    /// install is queued or running: its plan can come from the previous manifest. One registered while the transfers
-    /// are being stopped plans from `manifest`, so it wants none of them.
+    /// Stops the transfers left from before a relaunch whose file no entry of `manifest` names, which no install would
+    /// ever join, then deletes every such file in the downloads folder, resume data included. In that order, so a
+    /// transfer that finishes meanwhile leaves nothing. Keys are `<sha256>-<file>`, so a file is kept when its name
+    /// starts with a listed SHA-256 and a hyphen. Skipped while an install is queued or running: its plan can come from
+    /// the previous manifest. One registered while the transfers are being stopped plans from `manifest`, so it wants
+    /// none of these files.
     private func pruneDownloads(keeping manifest: Manifest) async {
         guard installs.isEmpty else { return }
         let layers = manifest.regions.map(\.layers) + manifest.base.map(\.layers)
@@ -556,8 +557,8 @@ public actor Maqs {
             let digest = name.prefix { $0 != "-" }
             return digest.count < name.count && listed.contains(String(digest))
         }
-        deleteDownloads { !isListed($0) }
         await downloadSession.stopRestoredTasks { key, _ in !isListed(key) }
+        deleteDownloads { !isListed($0) }
     }
 
     /// Deletes the files in the downloads folder whose names `isStale` picks.
