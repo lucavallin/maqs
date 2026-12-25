@@ -41,7 +41,8 @@ final class OrnamentlessMapView: MLNMapView {
 
     /// MapLibre stops the camera at any touch, a tap too, and following with it while the map still flies to the location.
     /// On a map without the pan a touch does neither. A gesture that is left still stops the camera, but not following: a
-    /// flight it stops ends partway, and the next location takes the map the rest of the way.
+    /// flight it stops ends partway, the next location takes the middle of the map the rest of the way, and the zoom stays
+    /// what the flight had reached.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard gestures.contains(.pan) else { return }
         super.touchesBegan(touches, with: event)

@@ -17,8 +17,8 @@ public struct MapGestures: OptionSet, Sendable {
     ///
     /// A touch by itself no longer stops the map: not a camera move the app started, not the map's first move to the
     /// location it follows, and not the coasting after the user's own pinch or rotation. Another gesture does. One that
-    /// stops the first move to the location leaves ``MaqsMap/followMode`` as it is, and the map goes on to the location
-    /// when the next one comes.
+    /// stops the first move to the location does not end following, and the map goes on to the location when the next one
+    /// comes.
     public static let pan = MapGestures(rawValue: 1 << 0)
     /// Pinching, double tapping, tapping with two fingers, and holding the second of two taps to drag up or down. With
     /// VoiceOver also the swipes up and down on the user's location.
