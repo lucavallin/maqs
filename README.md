@@ -785,7 +785,8 @@ Tests/
     │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
     │                               #   templates, the pause, region offers, style loads, tap runs, pans, the camera,
     │                               #   tiles and queue of still pictures; on the
-    │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
+    │                               #   simulator, real MapLibre views (loading, content, camera, attribution),
+    │                               #   the tiles MapLibre cuts for the markers
     │                               #   and still pictures behind a network tripwire, and MapLibre's tile cache cleared;
     │                               #   TrackAppendMeasurement and AreaFillMeasurement print timings
     └── Support/                    # MapHost, TestRegion, NetworkTripwire, AnyTileServer, Pixels, MapPixels,

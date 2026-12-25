@@ -36,8 +36,9 @@ MapLibre Native is the package's one dependency, linked by `MaqsUI` on iOS. `Pac
 2. Resolves the demo's `Package.resolved` again, as the README's [*Building & testing*](README.md#building--testing) says; `swift.yml` fails while the two pins differ.
 3. Checks the privacy manifests. `find .build/artifacts -name PrivacyInfo.xcprivacy` lists one per slice of the XCFramework (`ios-arm64` and `ios-arm64_x86_64-simulator` at 7.1.0). Run `plutil -lint` on each, and compare `plutil -convert json -o - <file>` with what ADR 0017 records for the previous version.
 4. Checks the signature: `find .build/artifacts/maplibre-gl-native-distribution -name _CodeSignature` lists a `_CodeSignature` folder when the XCFramework or a slice is signed (7.1.0 has neither). SwiftPM checks the downloaded zip against the checksum in `.build/checkouts/maplibre-gl-native-distribution/Package.swift`.
-5. Runs the iOS Simulator tests (above) and builds the demo app and runs its unit tests ([*Demo app*](README.md#demo-app)).
-6. Records the new version, its privacy manifest, its signature and its checksum in a dated amendment to ADR 0017.
+5. Checks which tiles MapLibre cuts for a view: `MapMarkerTilesTests` on the iOS Simulator compares them with the ones `MarkerTile` works out for itself. If they differ, the order of overlapping markers can be wrong by a tile's border: correct `MarkerOrder.swift`, whose maths repeats MapLibre's, and [ADR 0042](docs/decisions.md).
+6. Runs the iOS Simulator tests (above) and builds the demo app and runs its unit tests ([*Demo app*](README.md#demo-app)).
+7. Records the new version, its privacy manifest, its signature and its checksum in a dated amendment to ADR 0017.
 
 ## Pull requests
 

@@ -476,7 +476,7 @@ extension MaqsMapView {
 
         func mapViewDidBecomeIdle(_ mapView: MLNMapView) {
             idlesSinceStyleLoad += 1
-            noteTilesCovered()
+            noteTilesCovered(moved: false)
             // The frame this asks for ends in the next idle, which finds nothing to do.
             if markerOrder.becameIdle() { restoreMarkerOrder() }
             // Markers are placed, or given way, once a frame is drawn: VoiceOver's buttons follow.
@@ -493,12 +493,12 @@ extension MaqsMapView {
 
         /// Called for every frame of a move, which may leave a tile and come back to it.
         func mapView(_ mapView: MLNMapView, regionIsChangingWith reason: MLNCameraChangeReason) {
-            noteTilesCovered()
+            noteTilesCovered(moved: true)
         }
 
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             cameraMove = nil
-            noteTilesCovered()
+            noteTilesCovered(moved: true)
             if markerOrder.moveEnded(at: .now) { restoreMarkerOrder() }
             markersChanged = .now
             self.mapView.invalidateMarkerElements()

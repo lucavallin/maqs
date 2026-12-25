@@ -4,14 +4,19 @@ internal import MapLibre
 import UIKit
 
 extension MaqsMapView.Coordinator {
-    /// Tells ``markerOrder`` which tiles the view covers.
-    func noteTilesCovered() {
-        guard unrankedMarkers.count > 1, canFitBounds else { return }
+    /// The tiles of the markers' source that the view covers; nil where that is not known.
+    var tilesCovered: Set<MarkerTile>? {
         let bounds = mapView.bounds
         let corners = [CGPoint(x: bounds.minX, y: bounds.minY), CGPoint(x: bounds.maxX, y: bounds.minY),
                        CGPoint(x: bounds.maxX, y: bounds.maxY), CGPoint(x: bounds.minX, y: bounds.maxY)]
             .map { mapView.convert($0, toCoordinateFrom: mapView) }
-        markerOrder.covers(MarkerTile.covered(by: corners, zoom: mapView.zoomLevel), at: .now)
+        return MarkerTile.covered(by: corners, zoom: mapView.zoomLevel)
+    }
+
+    /// Tells ``markerOrder`` which tiles the view covers, and whether it `moved` to them.
+    func noteTilesCovered(moved: Bool) {
+        guard unrankedMarkers.count > 1, canFitBounds else { return }
+        markerOrder.covers(tilesCovered, moved: moved, at: .now)
     }
 
     /// Does for the other markers what the map does for them once it is idle, which it may never be while the moving marker

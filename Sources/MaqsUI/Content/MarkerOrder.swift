@@ -10,16 +10,21 @@ struct MarkerOrder {
     /// How long a tile of markers, which is cut on the device, is given to come on a map that never becomes idle.
     static let tileTime: Duration = .milliseconds(500)
 
-    /// The tiles the view covered last.
-    private var covered: Set<MarkerTile> = []
+    /// The tiles the view covered last; nil where that is not known.
+    private var covered: Set<MarkerTile>? = []
     /// Whether tiles may have come since the map was last idle.
     private var mayBeOff = false
     /// When the first and the last of the tiles were asked for that no repair during a move has seen; nil for none.
     private var asked: (first: ContinuousClock.Instant, last: ContinuousClock.Instant)?
 
-    /// The view covers `tiles` now.
-    mutating func covers(_ tiles: Set<MarkerTile>, at now: ContinuousClock.Instant) {
-        let isNew = !tiles.isSubset(of: covered)
+    /// The view covers `tiles` now. Where they are not known, nil, any move may have brought one; without a move, `moved`
+    /// says, none has come, or an idle map would put the order right again and again.
+    mutating func covers(_ tiles: Set<MarkerTile>?, moved: Bool, at now: ContinuousClock.Instant) {
+        let isNew = switch (tiles, covered) {
+        case (nil, nil): moved
+        case (let tiles?, let covered?): !tiles.isSubset(of: covered)
+        default: true
+        }
         covered = tiles
         if isNew { tilesWillCome(at: now) }
     }
@@ -53,8 +58,9 @@ struct MarkerOrder {
     }
 
     /// Whether `markers` lie in more than one of the tiles the view covers at `zoom`. In a single tile the keys order
-    /// them.
+    /// them. Where the tiles are not known, two markers will do: far out, a tile can also lie beside itself.
     func isAtStake(for markers: [CLLocationCoordinate2D], zoom: Double) -> Bool {
+        guard let covered else { return markers.count > 1 }
         var tiles: Set<MarkerTile> = []
         return markers.contains { marker in
             let tile = MarkerTile(containing: marker, zoom: zoom)
@@ -68,6 +74,9 @@ struct MarkerOrder {
 struct MarkerTile: Hashable {
     /// The zoom of a GeoJSON source's smallest tiles. Beyond it MapLibre cuts the same tiles again for each zoom.
     private static let maxZoom = 18
+    /// The most tiles that are looked at for a view, about twice as many as a large tablet needs on a map tilted by 60
+    /// degrees. A corner of the view near the horizon can be any distance away.
+    private static let limit = 128.0
 
     /// The map's zoom, rounded down.
     var zoom: Int
@@ -87,24 +96,25 @@ struct MarkerTile: Hashable {
         self.init(zoom: zoom, x: Int(point.x.rounded(.down)), y: Int(point.y.rounded(.down)))
     }
 
-    /// The tiles a view covers whose corners, in order around it, are `corners`. A turned or tilted view covers fewer
-    /// than its bounding box does.
-    static func covered(by corners: [CLLocationCoordinate2D], zoom: Double) -> Set<MarkerTile> {
+    /// The tiles a view covers whose corners, clockwise from the top left one, are `corners`. A turned or tilted view
+    /// covers fewer than its bounding box does.
+    ///
+    /// Nil where the corners don't tell: below zoom 3 and for a view of more than a quarter of the earth, because they say
+    /// nothing about the way round it, and for one that reaches the horizon or comes near it.
+    static func covered(by corners: [CLLocationCoordinate2D], zoom: Double) -> Set<MarkerTile>? {
         let zoom = whole(zoom)
-        // A view may be wider than half the earth, and its corners then say nothing about the way round.
-        guard zoom > 1 else {
-            let side = 1 << zoom
-            return Set((0..<side).flatMap { x in (0..<side).map { MarkerTile(zoom: zoom, x: x, y: $0) } })
-        }
-        guard let first = corners.first?.longitude.remainder(dividingBy: 360),
-              corners.allSatisfy({ $0.latitude.isFinite && $0.longitude.isFinite }) else { return [] }
+        guard zoom > 2, let first = corners.first?.longitude.remainder(dividingBy: 360),
+              corners.allSatisfy({ $0.latitude.isFinite && $0.longitude.isFinite }) else { return nil }
         let points = corners.map { corner in
             var corner = corner
             corner.longitude = first + (corner.longitude - first).remainder(dividingBy: 360)
             return position(corner, zoom: zoom)
         }
         let xs = points.map(\.x), ys = points.map(\.y)
-        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return [] }
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return nil }
+        let quarter = Double(1 << min(zoom, maxZoom)) / 4
+        guard maxX - minX <= quarter, maxY - minY <= quarter, (maxX - minX + 1) * (maxY - minY + 1) <= limit,
+              isClockwise(points) else { return nil }
         var tiles: Set<MarkerTile> = []
         for x in Int(minX.rounded(.down))...Int(maxX.rounded(.down)) {
             for y in Int(minY.rounded(.down))...Int(maxY.rounded(.down)) where touches(points, x: Double(x), y: Double(y)) {
@@ -114,17 +124,25 @@ struct MarkerTile: Hashable {
         return tiles
     }
 
-    /// Whether the convex shape `points` and the tile at `x`, `y` meet, given that their boxes do: they do unless the tile
-    /// lies outside one of the shape's edges.
+    /// Whether `points` go round a convex shape clockwise, as the corners of a view do. A corner above the horizon is given
+    /// a place behind the camera, and then they don't.
+    private static func isClockwise(_ points: [CGPoint]) -> Bool {
+        points.indices.allSatisfy { index in
+            side(of: points[(index + 2) % points.count], from: points[index], to: points[(index + 1) % points.count]) >= 0
+        }
+    }
+
+    /// Positive for a `point` to the right of the way from `start` to `end`, where y grows downwards; 0 for one on it.
+    private static func side(of point: CGPoint, from start: CGPoint, to end: CGPoint) -> Double {
+        (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x)
+    }
+
+    /// Whether the convex shape `points`, clockwise, and the tile at `x`, `y` meet, given that their boxes do: they do
+    /// unless the tile lies outside one of the shape's edges.
     private static func touches(_ points: [CGPoint], x: Double, y: Double) -> Bool {
         let tile = [CGPoint(x: x, y: y), CGPoint(x: x + 1, y: y), CGPoint(x: x + 1, y: y + 1), CGPoint(x: x, y: y + 1)]
         return points.indices.allSatisfy { index in
-            let start = points[index], end = points[(index + 1) % points.count]
-            func side(_ point: CGPoint) -> Double {
-                (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x)
-            }
-            let inside = points.map(side).max { abs($0) < abs($1) } ?? 0
-            return tile.contains { side($0) * inside >= 0 }
+            tile.contains { side(of: $0, from: points[index], to: points[(index + 1) % points.count]) >= 0 }
         }
     }
 
