@@ -171,6 +171,24 @@ extension StyleAssemblerTests {
         #expect(json((selected["layout"] as? JSON)?["icon-image"]) == #"["get","maqs_image"]"#)
     }
 
+    /// Unranked markers are drawn in the app's order, the last on top; ranked ones by their rank.
+    @Test func unrankedMarkersAreDrawnInTheAppsOrder() throws {
+        let style = try bundled(dark: false, Self.inputs())
+        #expect(json((try layer(style, "maqs-markers")["layout"] as? JSON)?["symbol-sort-key"]) == #"["get","maqs_order"]"#)
+        #expect(json((try layer(style, "maqs-markers-ranked")["layout"] as? JSON)?["symbol-sort-key"])
+            == #"["-",0,["get","maqs_rank"]]"#)
+    }
+
+    /// Each marker says how its image stands on its coordinate: by its centre, unless its data says otherwise.
+    @Test func everyMarkerLayerPlacesTheImageAsItsDataSays() throws {
+        let style = try bundled(dark: false, Self.inputs())
+        for id in ["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"] {
+            let layout = try #require(layer(style, id)["layout"] as? JSON)
+            #expect(json(layout["icon-anchor"]) == #"["coalesce",["get","maqs_anchor"],"center"]"#, "\(id)")
+            #expect(json(layout["icon-offset"]) == #"["coalesce",["get","maqs_offset"],["literal",[0,0]]]"#, "\(id)")
+        }
+    }
+
     /// Every marker layer's labels take the scheme's text colour and casing halo, read from the scheme itself.
     @Test(arguments: [false, true])
     func markerLabelsTakeTheSchemesTextAndHalo(dark: Bool) throws {

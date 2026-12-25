@@ -260,6 +260,149 @@ import UIKit
         #expect(name(.symbol(red, fill: .orange)) != name(.symbol(blue, fill: .orange)))
     }
 
+    // MARK: Artwork
+
+    private func artwork(_ color: UIColor, _ width: CGFloat, _ height: CGFloat, scale: CGFloat = 1) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+    }
+
+    private func name(_ artwork: MarkerArtwork, hidden: Bool = false, selected: Bool = false, dark: Bool = false) -> String {
+        MarkerImages.name(for: .artwork(artwork), hidden: hidden, selected: selected, accent: Self.accent, dark: dark)
+    }
+
+    /// One picture for light and another for dark, as an asset catalog holds them.
+    private func adaptive(light: UIImage, dark: UIImage) -> UIImage {
+        let asset = UIImageAsset()
+        let traits = [UIUserInterfaceStyle.light, .dark].map { style in
+            UITraitCollection {
+                $0.userInterfaceStyle = style
+                $0.displayScale = light.scale
+            }
+        }
+        asset.register(light, with: traits[0])
+        asset.register(dark, with: traits[1])
+        return asset.image(with: traits[0])
+    }
+
+    /// An app's own image keeps its size and shape, and gets nothing of the package's: no ring, no halo, no margin.
+    /// Only one that would fill the screen is scaled down.
+    @Test func artworkKeepsItsOwnSize() throws {
+        let sizes: [(given: CGSize, drawn: CGSize)] = [
+            (CGSize(width: 40, height: 60), CGSize(width: 40, height: 60)),
+            (CGSize(width: 256, height: 256), CGSize(width: 256, height: 256)),
+            (CGSize(width: 1000, height: 500), CGSize(width: 256, height: 128)),
+            (CGSize(width: 500, height: 1000), CGSize(width: 128, height: 256)),
+        ]
+        for (given, drawn) in sizes {
+            let image = render(.artwork(MarkerArtwork(image: artwork(.green, given.width, given.height))), selected: true)
+            #expect(image.size == drawn)
+            #expect(image.scale == UIGraphicsImageRendererFormat.preferred().scale)
+            for (x, y) in [(0.5, 0.5), (drawn.width - 0.5, drawn.height - 0.5), (drawn.width / 2, drawn.height / 2)] {
+                #expect(close(try pixel(image, x: x, y: y), 0, 255, 0), "\(given) at \(x), \(y)")
+            }
+        }
+    }
+
+    /// A strip a thousand times as long as it is high would be scaled to nothing: it keeps a row of pixels.
+    @Test func aThinArtworkKeepsAPixel() {
+        let image = render(.artwork(MarkerArtwork(image: artwork(.green, 4000, 1))))
+        #expect(image.size.width == 256)
+        #expect((image.cgImage?.height ?? 0) >= 1)
+    }
+
+    @Test func aMutedArtworkIsHalfTransparent() throws {
+        let content = MarkerArtwork(image: artwork(.green, 40, 60))
+        let pixel = try pixel(render(.artwork(content), hidden: true), x: 20, y: 30)
+        #expect((126...129).contains(pixel.a) && (126...129).contains(pixel.g) && pixel.r == 0 && pixel.b == 0)
+        #expect(name(content) != name(content, hidden: true))
+    }
+
+    /// Hundreds of markers with the same picture cost one image in the style.
+    @Test func equalArtworkSharesOneName() {
+        let first = MarkerArtwork(image: artwork(.green, 40, 60))
+        #expect(name(first) == name(MarkerArtwork(image: artwork(.green, 40, 60), anchor: .bottom)))
+        #expect(name(first) != name(MarkerArtwork(image: artwork(.red, 40, 60))))
+        #expect(name(first).hasPrefix("maqs-marker-"))
+    }
+
+    @Test func artworkOfAnotherSizeHasAnotherName() {
+        let first = name(MarkerArtwork(image: artwork(.green, 40, 60)))
+        #expect(first != name(MarkerArtwork(image: artwork(.green, 60, 40))))
+        #expect(first != name(MarkerArtwork(image: artwork(.green, 40, 61))))
+        #expect(first != name(MarkerArtwork(image: artwork(.green, 80, 120))))
+    }
+
+    /// An artwork counts by every pixel it draws, not by what a marker-sized square would show of it.
+    @Test func artworkThatDiffersInASmallDetailHasAnotherName() {
+        let plain = artwork(.green, 250, 250)
+        let dotted = UIGraphicsImageRenderer(size: plain.size).image { context in
+            plain.draw(at: .zero)
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 200, y: 200, width: 1, height: 1))
+        }
+        #expect(name(MarkerArtwork(image: plain)) != name(MarkerArtwork(image: dotted)))
+    }
+
+    @Test func selectedArtworkUsesItsSelectedImage() throws {
+        let one = MarkerArtwork(image: artwork(.green, 40, 60))
+        #expect(name(one) == name(one, selected: true))
+        let two = MarkerArtwork(image: artwork(.green, 40, 60), selectedImage: artwork(.red, 60, 90))
+        #expect(name(two) == name(one))
+        #expect(name(two) != name(two, selected: true))
+        #expect(render(.artwork(two)).size == CGSize(width: 40, height: 60))
+        let selected = render(.artwork(two), selected: true)
+        #expect(selected.size == CGSize(width: 60, height: 90))
+        #expect(close(try pixel(selected, x: 30, y: 45), 255, 0, 0))
+    }
+
+    /// The map's scheme decides, whatever the app's traits say while the image is drawn.
+    @Test(arguments: [false, true])
+    func artworkFollowsTheMapsScheme(dark: Bool) throws {
+        let picture = adaptive(light: artwork(.red, 40, 60), dark: artwork(.blue, 40, 60))
+        let symbol = try #require(UIImage(systemName: "square.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 40)))
+            .withTintColor(UIColor { $0.userInterfaceStyle == .dark ? .blue : .red }, renderingMode: .alwaysOriginal)
+        for image in [picture, symbol] {
+            let content = MarkerArtwork(image: image)
+            var drawn: UIImage?
+            var names: Set<String> = []
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                UITraitCollection(userInterfaceStyle: style).performAsCurrent {
+                    drawn = render(.artwork(content), dark: dark)
+                    names.insert(name(content, dark: dark))
+                }
+                let result = try #require(drawn)
+                #expect(result.size == image.size)
+                let middle = try pixel(result, x: result.size.width / 2, y: result.size.height / 2)
+                #expect(close(middle, dark ? 0 : 255, 0, dark ? 255 : 0))
+            }
+            #expect(names.count == 1)
+            #expect(name(content, dark: true) != name(content, dark: false))
+        }
+    }
+
+    /// Insets say where an image stands, for either scheme; they change nothing about how it is drawn.
+    @Test(arguments: [false, true])
+    func alignmentInsetsSurviveTheScheme(dark: Bool) throws {
+        let insets = UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
+        let picture = adaptive(
+            light: artwork(.red, 40, 60).withAlignmentRectInsets(insets),
+            dark: artwork(.blue, 40, 60).withAlignmentRectInsets(insets))
+        let image = try #require(AppImage(picture, dark: dark))
+        #expect(close(try pixel(image.drawn(), x: 20, y: 30), dark ? 0 : 255, 0, dark ? 255 : 0))
+        #expect(image.size == CGSize(width: 40, height: 60))
+        #expect(image.alignmentRect == CGRect(x: 0, y: 0, width: 40, height: 52))
+    }
+
+    @Test func artworkOfNoSizeHasNoName() {
+        #expect(name(MarkerArtwork(image: UIImage())) == "")
+        #expect(AppImage(UIImage(), dark: false) == nil)
+    }
+
     @Test func placeKindsHaveImagesAndUnknownKindsFallBack() {
         for kind in MarkerImages.placeKinds {
             #expect(MarkerImages.placeKindName(kind, dark: false) == "maqs-place-\(kind)-light")

@@ -155,11 +155,11 @@ import os
         let keys = request.markers.map { marker in
             let name = MarkerImages.name(for: marker.content, hidden: marker.isHidden, selected: false, accent: accent,
                                          dark: request.dark)
-            if images[name] == nil {
+            if !name.isEmpty, images[name] == nil {
                 images[name] = MarkerImages.image(for: marker.content, hidden: marker.isHidden, selected: false,
                                                   accent: accent, dark: request.dark)
             }
-            return MarkerKey(marker, imageName: name)
+            return MarkerKey(marker, imageName: name, selected: false, dark: request.dark)
         }
         return (keys, images)
     }

@@ -2052,3 +2052,31 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **Running `RoadMatcher` over the track and joining its answers:** it leaves a hole at every doubt and says nothing about the road between two fixes.
 - **Bridging every gap with the shortest way:** it would count road that nobody is known to have travelled.
 - **A distance limit instead of an off-road state:** a street 20 m beside a road passes every limit that a normal position error passes.
+
+## 0042 — What an app draws itself on the map
+
+**Date:** 2026-12-25 · **Status:** accepted; checked on the simulator, not yet on a phone
+
+**Context.** Until now an app chose what a marker shows, and the package drew the rest: the circle, the ring, the shadow and the halo. An app with markers of its own design could not have them. It could not say which of two overlapping markers is on top either: MapLibre drew the one farther down the screen last, so the order changed when the map turned.
+
+**Decision.**
+- **An app gives a finished image, not a view or a drawing closure.** `MarkerContent.artwork` takes a `MarkerArtwork`: an image, another one while selected, and an anchor. The package draws nothing around it. An image can be hashed, compared and shared between markers, it is `Sendable`, and it draws the same on a map and in a still picture.
+- **It is drawn at its own size in points, up to 256 a side.** A larger one is scaled down and keeps its shape. A photo given by mistake would otherwise become a texture of 48 MB or more, and one of 256 points is at most 2.4 MB at 3x. An image of no size is not drawn, and its marker is left out. Neither is an error, because both come from an app's data at run time, where the rest of the map is still worth having.
+- **The image's variant is the one for the map's scheme,** the loaded style's, not for the app's current traits: an app can show a dark map in a light app, and a still picture has a scheme of its own. `AppImage` holds the size limit and the variant for everything an app draws itself.
+- **It stands on its coordinate by its centre or its bottom edge, of the image's alignment rect.** `alignmentRectInsets` is UIKit's way to say that part of an image is shadow or glow, so there is no option of ours for it, and a pin with a shadow under it stands on its tip. The image stays whole in the style. The marker's data carries an offset (`icon-offset`, beside `icon-anchor`), so an image is shared also between markers that stand differently. A tap touches the alignment rect only: MapLibre goes by the whole image, so the map checks its answer.
+- **Unranked markers are drawn in the order of the array, the last on top.** That is `symbol-sort-key` with the marker's index, however the map is turned, and it holds for the package's own markers too. By the border of two tiles the key alone is not enough: MapLibre sorts across the tiles it prepares for one frame, and draws a tile that comes later over those it has (`RenderSymbolLayer::update` and `DrawableLessByPriority`, read at `ios-v7.1.0`). Any change of a layer makes it prepare the layer's tiles together again, without laying them out. So after a camera move, and once every tile has come after a move or new markers, the map switches the anchor of a translation the markers don't have, which changes nothing else. A still picture is prepared in one frame and needs none of this. Ranked markers keep their rank as the key, since it decides which of them are drawn at all, and the selected marker stays above all others.
+- **An artwork's label is only read by VoiceOver.** Text belongs into the image: the package cannot know where under an unknown shape it would go.
+
+**Consequences.**
+- Overlapping markers that an app has today are drawn in the array's order from now on, not from the top of the screen to the bottom. An app that wants the old look for a map that is not turned sorts its markers by latitude, from north to south.
+- Where two labels of unranked markers don't both fit, the one of the earlier marker is drawn, because MapLibre places labels in the order of the key as well.
+- While the map moves, a marker in a tile that has just come can lie on a later one across the border, until the move ends.
+- MapLibre draws markers with a sort key one by one, not all of a tile at once, so each unranked marker is a draw call of its own. What hundreds of them cost on a phone is not measured.
+- Every pixel of an artwork is hashed, once per `UIImage` instance and scheme, on the main actor. An app that makes a new image for each marker pays for each; one that reuses an instance pays once, and equal images share one texture either way.
+- An image that also follows another trait than light and dark, such as the contrast, stays with the variant it came in.
+- UIKit's copy of an image with other alignment insets no longer follows the scheme, so an app gives each variant its insets first and then registers them.
+
+**Rejected.**
+- **An `MLNAnnotationView` per marker,** a view of the app's: hundreds of views move with the map on the main thread, they lie above every layer, and a still picture has no views.
+- **Cutting the shadow off, or padding the image until its middle is the anchor:** the first loses what the app drew, the second makes the texture up to twice as high and the area a tap touches with it.
+- **`symbol-z-order: source`:** it keeps the order of the data inside a tile only.

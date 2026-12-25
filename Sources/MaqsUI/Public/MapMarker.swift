@@ -5,6 +5,9 @@ import CoreLocation
 ///
 /// A marker with a non-finite or out-of-range coordinate is not drawn. Markers with the same `id` replace each other:
 /// the last one wins.
+///
+/// Markers without a ``rank`` are drawn in the order of the array, the last on top, and the selected one above them
+/// all.
 public struct MapMarker: Identifiable, Sendable {
     /// The app's own identifier for the marker.
     public let id: String
@@ -12,9 +15,10 @@ public struct MapMarker: Identifiable, Sendable {
     public let coordinate: CLLocationCoordinate2D
     /// What the marker shows.
     public let content: MarkerContent
-    /// A text under the marker, if any.
+    /// A text under the marker, if any. Under a ``MarkerContent/artwork(_:)`` it is not drawn, and VoiceOver reads it.
     public let label: String?
-    /// Whether the marker is drawn muted, for something that is not part of the current choice.
+    /// Whether the marker is drawn muted, for something that is not part of the current choice: grey, or a
+    /// ``MarkerContent/artwork(_:)`` at half its opacity.
     public let isHidden: Bool
     /// How much the marker matters next to the other ranked ones. A ranked marker gives way: where ranked markers would
     /// overlap, the higher rank is drawn and the others are left out until there is room, and a label that does not
@@ -32,7 +36,7 @@ public struct MapMarker: Identifiable, Sendable {
     ///   - id: The app's own identifier.
     ///   - coordinate: Where the marker is.
     ///   - content: What the marker shows.
-    ///   - label: A text under the marker, if any.
+    ///   - label: A text under the marker, if any; for an artwork, only what VoiceOver reads.
     ///   - isHidden: Whether the marker is drawn muted.
     ///   - rank: How much the marker matters, for markers that give way to one another; nil to always draw it. A
     ///     non-finite rank counts as nil.

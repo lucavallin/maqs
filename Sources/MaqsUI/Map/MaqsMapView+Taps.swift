@@ -28,7 +28,7 @@ extension MaqsMapView.Coordinator {
                 id: id, label: feature.attribute(forKey: "maqs_label") as? String,
                 spokenLabel: feature.attribute(forKey: "maqs_a11y") as? String,
                 isSelected: (feature.attribute(forKey: "maqs_selected") as? NSNumber)?.boolValue ?? false,
-                point: mapView.convert(feature.coordinate, toPointTo: mapView))
+                point: mapView.convert(feature.coordinate, toPointTo: mapView), lift: feature.lift)
         }
         let isActionable = map?.onTap != nil && mapView.takesTouches
         return MarkerAccessibility.items(drawn, in: mapView.bounds, isActionable: isActionable).map { item in
@@ -79,8 +79,12 @@ extension MaqsMapView.Coordinator {
         var hits: [MapHit] = []
         var seen: Set<MapHit> = []
         for run in TapRuns.group(layers) {
-            for feature in mapView.visibleFeatures(in: rect, styleLayerIdentifiers: run.layers) {
-                guard let hit = run.target.hit(feature, trackIDs: trackIDs), seen.insert(hit).inserted else { continue }
+            var features = mapView.visibleFeatures(in: rect, styleLayerIdentifiers: run.layers)
+            // MapLibre returns the features of several layers in no order, and those of several tiles by tile.
+            if run.target == .marker { features.sort { $0.stackOrder > $1.stackOrder } }
+            for feature in features {
+                guard let hit = run.target.hit(feature, trackIDs: trackIDs), isDrawn(feature, in: rect),
+                      seen.insert(hit).inserted else { continue }
                 hits.append(hit)
             }
         }
@@ -89,6 +93,15 @@ extension MaqsMapView.Coordinator {
         let touched = mapView.convert(point, toCoordinateFrom: mapView)
         if let area = AreaFeatures.top(areaLayer?.outlines ?? [], at: touched) { hits.append(.area(area)) }
         return hits
+    }
+
+    /// Whether what counts of a feature MapLibre found in `rect` lies there. MapLibre goes by a marker's whole image;
+    /// of an app's own with alignment insets, the shadow or glow outside them is not the marker.
+    private func isDrawn(_ feature: any MLNFeature, in rect: CGRect) -> Bool {
+        guard let size = feature.attribute(forKey: "maqs_size") as? [Double], size.count == 2 else { return true }
+        let point = mapView.convert(feature.coordinate, toPointTo: mapView)
+        return rect.intersects(CGRect(x: point.x - size[0] / 2, y: point.y - feature.lift - size[1] / 2,
+                                      width: size[0], height: size[1]))
     }
 
     /// MapLibre's own single tap, on the map view itself, begins only over an annotation, here the user's location,
@@ -101,6 +114,20 @@ extension MaqsMapView.Coordinator {
         guard gestureRecognizer === tapRecognizer, let tap = other as? UITapGestureRecognizer,
               tap.view === mapView else { return false }
         return tap.numberOfTapsRequired == 1 && tap.numberOfTouchesRequired == 1
+    }
+}
+
+extension MLNFeature {
+    /// How far above its coordinate the middle of a marker is drawn (`maqs_lift`), in points.
+    fileprivate var lift: CGFloat {
+        (attribute(forKey: "maqs_lift") as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+    }
+
+    /// A marker's place from the bottom up: the ranked ones, the others in the app's order, the selected one.
+    fileprivate var stackOrder: Int {
+        if (attribute(forKey: "maqs_selected") as? NSNumber)?.boolValue == true { return .max }
+        if attribute(forKey: "maqs_rank") != nil { return -1 }
+        return (attribute(forKey: "maqs_order") as? NSNumber)?.intValue ?? 0
     }
 }
 

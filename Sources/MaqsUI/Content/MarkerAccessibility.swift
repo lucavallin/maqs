@@ -9,8 +9,13 @@ struct DrawnMarker: Equatable {
     /// leave it out.
     var spokenLabel: String?
     var isSelected: Bool
-    /// Where it is drawn, in the map view's coordinates.
+    /// Where its coordinate is, in the map view's coordinates.
     var point: CGPoint
+    /// How far above that its middle is drawn, for a marker that stands on its coordinate.
+    var lift: CGFloat = 0
+
+    /// Where its middle is drawn.
+    var center: CGPoint { CGPoint(x: point.x, y: point.y - lift) }
 }
 
 /// One marker as VoiceOver reaches it: a button over where it is drawn, or its label when nothing handles a tap.
@@ -21,7 +26,7 @@ struct MarkerAccessibilityItem: Equatable {
     var isSelected: Bool
     /// Whether activating it taps the map: false when the app handles no tap, so the marker reads as text.
     var isActionable: Bool
-    /// A ``MarkerAccessibility/side``-point square around the marker, in the map view's coordinates.
+    /// A ``MarkerAccessibility/side``-point square around the middle of the marker, in the map view's coordinates.
     var frame: CGRect
 }
 
@@ -38,13 +43,13 @@ enum MarkerAccessibility {
     static func items(_ drawn: [DrawnMarker], in bounds: CGRect, isActionable: Bool) -> [MarkerAccessibilityItem] {
         var seen: Set<String> = []
         return drawn
-            .filter { bounds.contains($0.point) && seen.insert($0.id).inserted && $0.spokenLabel != "" }
-            .sorted { ($0.point.y, $0.point.x) < ($1.point.y, $1.point.x) }
+            .filter { bounds.contains($0.center) && seen.insert($0.id).inserted && $0.spokenLabel != "" }
+            .sorted { ($0.center.y, $0.center.x) < ($1.center.y, $1.center.x) }
             .map { marker in
                 MarkerAccessibilityItem(
                     id: marker.id, label: marker.spokenLabel ?? marker.label ?? marker.id, isSelected: marker.isSelected,
                     isActionable: isActionable,
-                    frame: CGRect(x: marker.point.x - side / 2, y: marker.point.y - side / 2, width: side, height: side))
+                    frame: CGRect(x: marker.center.x - side / 2, y: marker.center.y - side / 2, width: side, height: side))
             }
     }
 }
@@ -52,15 +57,17 @@ enum MarkerAccessibility {
 #if canImport(UIKit)
 extension MarkerAccessibility {
     /// What the marker's data carries for VoiceOver: the app's ``MapMarker/accessibilityLabel``, else, for a marker
-    /// with no label, the number or plate text it shows, so VoiceOver does not read its id, which may be a UUID. `nil`
-    /// leaves the label, else the id, to ``items(_:in:isActionable:)``.
+    /// with no label, the number or plate text it shows, so VoiceOver does not read its id, which may be a UUID; for an
+    /// artwork its label, which the map does not draw. `nil` leaves the label, else the id, to
+    /// ``items(_:in:isActionable:)``.
     static func spokenLabel(for marker: MapMarker) -> String? {
         if let spoken = marker.accessibilityLabel { return spoken }
+        if case .artwork = marker.content { return marker.label?.isEmpty == true ? nil : marker.label }
         guard marker.label == nil else { return nil }
         switch marker.content {
         case .count(let number): return MarkerImages.countText(number)
         case .plate(let text): return text.isEmpty ? nil : text
-        case .dot, .image, .symbol: return nil
+        case .dot, .image, .symbol, .artwork: return nil
         }
     }
 }

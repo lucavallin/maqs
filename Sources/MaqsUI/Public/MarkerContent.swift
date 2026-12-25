@@ -2,7 +2,8 @@
 import SwiftUI
 import UIKit
 
-/// What a marker shows inside its circle. The marker has no fill of its own: the content decides.
+/// What a marker shows: something inside the package's circle, which has no fill of its own, or, as ``artwork(_:)``, an
+/// image of the app's with no circle around it.
 public enum MarkerContent: Sendable {
     /// A small filled circle in the accent colour.
     case dot
@@ -16,5 +17,7 @@ public enum MarkerContent: Sendable {
     case symbol(UIImage, fill: Color)
     /// A red-white-red plate with a short text, for example a trail number.
     case plate(String)
+    /// The app's own drawing of the whole marker, at its own size and shape.
+    case artwork(MarkerArtwork)
 }
 #endif

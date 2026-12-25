@@ -258,6 +258,10 @@ if let area = try await areas.search("belluno").first, let outline = try await a
     map.areas = [MapArea(id: String(area.id), polygons: outline.polygons, color: .purple, opacity: 0.4)] // filled, below the roads
 }
 map.markers = [MapMarker(id: "peak", coordinate: peak.coordinate, label: "Peak", rank: 2565)] // ranked: gives way when crowded
+if let pin = UIImage(named: "pin") {                          // the app's own drawing, on its tip; the last marker is on top
+    map.markers.append(MapMarker(id: "start", coordinate: here, content: .artwork(MarkerArtwork(image: pin, anchor: .bottom)),
+                                 label: "Start"))
+}
 map.onTap = { [weak map] tap in                               // what the tap touched, topmost first
     guard case .trail(let feature)? = tap.hits.first else { return }
     map?.selectedOverlayFeature = feature                     // the trail in the accent
@@ -305,6 +309,8 @@ A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active 
 A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it by its id, as `.track`. `segments` gives the points back, to fit the camera to them for example.
 
 A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then spares the main actor the outlines, which the map keeps, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
+
+A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
 
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
@@ -699,8 +705,9 @@ MaqsUI/
 │   ├── AreaFeatures.swift         # the app's areas: the outlines as GeoJSON, the colours as one style expression
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
 │   ├── TrackChunks.swift          # a growing track's points in chunks, each as GeoJSON; which ones changed
-│   ├── MarkerFeatures.swift       # the app's markers as GeoJSON, ranked
+│   ├── MarkerFeatures.swift       # the app's markers as GeoJSON, ranked or in the app's order
 │   ├── MarkerImages.swift         # the markers' images, named by a stable SHA-256
+│   ├── AppImage.swift             # an image the app draws itself: its size on the map, its variant for the scheme
 │   ├── ImageDigests.swift         # one digest per image instance
 │   ├── MarkerAccessibility.swift  # the drawn markers read back for VoiceOver
 │   ├── TapRuns.swift              # the map's own layers a tap asks MapLibre about, in runs by source
@@ -711,9 +718,9 @@ MaqsUI/
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
 ├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine, MapTrack, MapMarker,
-│                                  #   MarkerContent, MapOverlays, OverlayFeature, MapTap, MapHit, MapCamera, FollowMode,
-│                                  #   UserLocationMode, Connectivity, MapCredit, MapError, PointOfInterest,
-│                                  #   MapSnapshotRequest and MapSnapshot
+│                                  #   MarkerContent, MarkerArtwork, MapOverlays, OverlayFeature, MapTap, MapHit,
+│                                  #   MapCamera, FollowMode, UserLocationMode, Connectivity, MapCredit, MapError,
+│                                  #   PointOfInterest, MapSnapshotRequest and MapSnapshot
 ├── Logging.swift
 └── MapAssets/                     # generated by scripts/update-map-assets.sh from pinned VersaTiles releases
     ├── glyphs/noto_sans_{regular,bold}/ # the label glyph ranges the styles use
@@ -764,8 +771,8 @@ Tests/
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution)
     │                               #   and still pictures behind a network tripwire, and MapLibre's tile cache cleared;
     │                               #   TrackAppendMeasurement and AreaFillMeasurement print timings
-    └── Support/                    # MapHost, TestRegion, NetworkTripwire, AnyTileServer, Pixels,
-                                    #   AccessibilityTree, Waiting
+    └── Support/                    # MapHost, TestRegion, NetworkTripwire, AnyTileServer, Pixels, MapPixels,
+                                    #   ArtworkPlaces, AccessibilityTree, Waiting
 ```
 
 ### `Examples/MaqsDemo/` — the demo app

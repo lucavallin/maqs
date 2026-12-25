@@ -13,7 +13,7 @@ enum MarkerImages {
     static let selectedScale: CGFloat = 1.25
     static let haloWidth: CGFloat = 4
     private static let shadowMargin: CGFloat = 3
-    /// Every marker image has this size in points, so a selected marker grows around the same centre.
+    /// Every marker image but an artwork has this size in points, so a selected marker grows around the same centre.
     static let canvasSide: CGFloat = ceil(circleDiameter * selectedScale + 2 * haloWidth + 2 * shadowMargin)
 
     /// A place marker's disc, ring included: smaller than the app's markers, so the overlay stays quieter than them.
@@ -31,11 +31,31 @@ enum MarkerImages {
     // MARK: Names
 
     /// The name carries everything that changes the pixels: the content, the variant, the scheme and the accent. A
-    /// picture counts by what its marker shows of it, drawn and hashed once per instance (``ImageDigests``).
+    /// picture counts by what its marker shows of it, drawn and hashed once per instance (``ImageDigests``). Of an
+    /// artwork only its own pixels and size and whether it is muted count, because the package draws nothing else.
+    ///
+    /// Empty for an artwork of no size: it has no image, and ``MarkerFeatures`` leaves its marker out.
     @MainActor
     static func name(for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool) -> String {
-        let description = "\(describe(content))|hidden=\(hidden)|selected=\(selected)|dark=\(dark)|accent=\(rgba(accent))"
-        return "maqs-marker-" + ImageDigests.hexPrefix(of: Data(description.utf8))
+        let shown: String
+        switch content {
+        case .dot: shown = "dot"
+        case .count(let number): shown = "count:" + countText(number)
+        case .plate(let text): shown = "plate:\(text)"
+        case .image(let image): shown = "image:" + ImageDigests.shared.digest(of: image, placement: .fill)
+        case .symbol(let image, let fill):
+            shown = "symbol:" + ImageDigests.shared.digest(of: image, placement: .fit) + ":" + rgba(UIColor(fill))
+        case .artwork(let artwork):
+            let picture = artwork.image(selected: selected)
+            guard let size = AppImage(picture, dark: dark)?.size else { return "" }
+            let digest = ImageDigests.shared.digest(of: picture, placement: .whole(dark: dark))
+            return name(describing: "artwork:\(digest):\(size.width)x\(size.height)|hidden=\(hidden)")
+        }
+        return name(describing: "\(shown)|hidden=\(hidden)|selected=\(selected)|dark=\(dark)|accent=\(rgba(accent))")
+    }
+
+    private static func name(describing appearance: String) -> String {
+        "maqs-marker-" + ImageDigests.hexPrefix(of: Data(appearance.utf8))
     }
 
     /// A count as its marker draws it, in `locale`'s digits and grouping; the image name and VoiceOver carry the same
@@ -50,44 +70,48 @@ enum MarkerImages {
 
     static func plateName(dark: Bool) -> String { "maqs-plate-\(dark ? "dark" : "light")" }
 
-    @MainActor
-    private static func describe(_ content: MarkerContent) -> String {
-        switch content {
-        case .dot: "dot"
-        case .count(let number): "count:" + countText(number)
-        case .plate(let text): "plate:\(text)"
-        case .image(let image): "image:" + ImageDigests.shared.digest(of: image, placement: .fill)
-        case .symbol(let image, let fill):
-            "symbol:" + ImageDigests.shared.digest(of: image, placement: .fit) + ":" + rgba(UIColor(fill))
-        }
-    }
-
     /// How a marker places a picture: an `.image` fills the disc and loses what overflows it, a `.symbol` fits whole
-    /// in its box. A digest draws the picture the same way, so two pictures share a name only when the marker cannot
-    /// tell them apart.
-    enum Placement { case fill, fit }
+    /// in its box, an `.artwork` is the whole marker, as a map in the dark or light scheme draws it. A digest draws the
+    /// picture the same way, so two pictures share a name only when the marker cannot tell them apart.
+    enum Placement: Hashable {
+        case fill, fit
+        case whole(dark: Bool)
+    }
 
     /// The bytes a picture's digest hashes: the picture placed on a canvas-sized square at the screen's scale, as rows
     /// of 8-bit premultiplied RGBA with no padding (MapLibre keeps style images as 8-bit RGBA too), about 95 KB at 3x
-    /// whatever the picture's size. Drawing decodes the picture, a decode the marker's own drawing of the same instance
-    /// usually reuses. Nil for a picture with no size, which draws nothing.
+    /// whatever the picture's size. A whole marker is placed on its own size instead, 2.4 MB at most. Drawing decodes
+    /// the picture, a decode the marker's own drawing of the same instance usually reuses. Nil for a picture with no
+    /// size, which draws nothing.
     static func digestPixels(of picture: UIImage, placement: Placement) -> Data? {
-        guard picture.size.width > 0, picture.size.height > 0 else { return nil }
+        let size: CGSize
+        let draw: () -> Void
+        switch placement {
+        case .fill, .fit:
+            guard picture.size.width > 0, picture.size.height > 0 else { return nil }
+            size = CGSize(width: canvasSide, height: canvasSide)
+            let canvas = CGRect(origin: .zero, size: size)
+            let frame = placement == .fill ? aspectFill(picture.size, in: canvas) : aspectFit(picture.size, in: canvas)
+            draw = { picture.draw(in: frame) }
+        case .whole(let dark):
+            guard let image = AppImage(picture, dark: dark) else { return nil }
+            size = image.size
+            draw = { image.draw() }
+        }
         let scale = UIGraphicsImageRendererFormat.preferred().scale
-        let side = Int((canvasSide * scale).rounded(.up))
-        var pixels = Data(count: side * side * 4)
+        let (width, height) = (Int((size.width * scale).rounded(.up)), Int((size.height * scale).rounded(.up)))
+        var pixels = Data(count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return false }
             // UIKit draws in points from the top left; the bitmap counts pixels from the bottom left.
-            context.translateBy(x: 0, y: CGFloat(side))
+            context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: scale, y: -scale)
             UIGraphicsPushContext(context)
             defer { UIGraphicsPopContext() }
-            let canvas = CGRect(x: 0, y: 0, width: canvasSide, height: canvasSide)
-            picture.draw(in: placement == .fill ? aspectFill(picture.size, in: canvas) : aspectFit(picture.size, in: canvas))
+            draw()
             return true
         }
         return drawn ? pixels : nil
@@ -106,7 +130,13 @@ enum MarkerImages {
 
     // MARK: Images
 
+    /// The image ``name(for:hidden:selected:accent:dark:)`` names: the content inside the package's circle, or an
+    /// artwork alone, muted at half its opacity.
     static func image(for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool) -> UIImage {
+        if case .artwork(let artwork) = content {
+            let picture = artwork.image(selected: selected)
+            return AppImage(picture, dark: dark)?.drawn(opacity: hidden ? 0.5 : 1) ?? picture
+        }
         let diameter = circleDiameter * (selected ? selectedScale : 1)
         let center = CGPoint(x: canvasSide / 2, y: canvasSide / 2)
         let circle = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
@@ -156,6 +186,7 @@ enum MarkerImages {
                 let box = CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
                 let glyph = hidden ? picture.withTintColor(.white, renderingMode: .alwaysOriginal) : picture
                 glyph.draw(in: aspectFit(glyph.size, in: box))
+            case .artwork: break // Drawn above, without the circle.
             }
         }
     }

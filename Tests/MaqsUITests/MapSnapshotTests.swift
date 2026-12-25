@@ -231,6 +231,64 @@ extension SharedGatewaySuite {
             #expect(UInt32(color.red) << 16 | UInt32(color.green) << 8 | UInt32(color.blue) == accent)
         }
 
+        /// An app's own image stands on its coordinate as on a map (`MapArtworkTests` has the same test), the later
+        /// marker is on top, and one of no size is left out.
+        @Test(arguments: [MarkerArtwork.Anchor.center, .bottom])
+        func aStillPictureDrawsArtwork(anchor: MarkerArtwork.Anchor) async throws {
+            func image(_ size: CGSize, _ draw: @escaping (UIGraphicsImageRendererContext) -> Void) -> UIImage {
+                UIGraphicsImageRenderer(size: size).image(actions: draw)
+            }
+            let glowing = image(CGSize(width: 70, height: 98)) { context in
+                UIColor.green.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 70, height: 98))
+                UIColor.red.setFill()
+                context.fill(CGRect(x: 30, y: 20, width: 40, height: 40))
+            }.withAlignmentRectInsets(UIEdgeInsets(top: 20, left: 30, bottom: 38, right: 0))
+            let under = image(CGSize(width: 120, height: 160)) { context in
+                UIColor.blue.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 120, height: 160))
+            }
+            var request = request()
+            request.markers = [
+                MapMarker(id: "under", coordinate: TestRegion.center, content: .artwork(MarkerArtwork(image: under))),
+                MapMarker(id: "pin", coordinate: TestRegion.center,
+                          content: .artwork(MarkerArtwork(image: glowing, selectedImage: under, anchor: anchor))),
+                MapMarker(id: "empty", coordinate: TestRegion.center, content: .artwork(MarkerArtwork(image: UIImage()))),
+            ]
+            let snapshot = try await offlineInTheRegion().snapshot(request)
+            try keep(snapshot, "artwork-\(anchor)")
+            #expect(snapshot.isComplete)
+            let pixels = try Pixels(snapshot.image)
+            let place = snapshot.point(for: TestRegion.center)
+            for (right, down, isRed) in ArtworkPlaces.of(anchor) {
+                #expect(try pixels.color(at: CGPoint(x: place.x + right, y: place.y + down))
+                    == Pixels.Color(red: isRed ? 255 : 0, green: isRed ? 0 : 255, blue: 0), "\(right), \(down)")
+            }
+            #expect(try pixels.color(at: CGPoint(x: place.x - 57, y: place.y)) == Pixels.Color(red: 0, green: 0, blue: 255))
+        }
+
+        /// The later marker is on top also of one in another tile, whichever way round they stand.
+        @Test(arguments: [false, true])
+        func theLaterMarkerIsOnTopAcrossATileBorder(reversed: Bool) async throws {
+            // At zoom 13 a tile of the markers' source, 512 points wide, begins at every 360 / 2^13 degrees.
+            let tile = 360 / pow(2, 13.0)
+            let border = CLLocationCoordinate2D(
+                latitude: TestRegion.center.latitude, longitude: (TestRegion.center.longitude / tile).rounded() * tile)
+            let markers = [(-10.0, UIColor.red), (10, .blue)].map { right, color in
+                MapMarker(id: "\(right)", coordinate: CLLocationCoordinate2D(
+                    latitude: border.latitude, longitude: border.longitude + right * tile / 512),
+                    content: .artwork(MarkerArtwork(image: UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image {
+                        color.setFill()
+                        $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+                    })))
+            }
+            var request = request(at: border)
+            request.markers = reversed ? markers.reversed() : markers
+            let snapshot = try await offlineInTheRegion().snapshot(request)
+            #expect(try Pixels(snapshot.image).color(at: snapshot.point(for: border))
+                == Pixels.Color(red: reversed ? 255 : 0, green: 0, blue: reversed ? 0 : 255))
+        }
+
         @Test func theCreditsAreInTheImageUnlessTurnedOff() async throws {
             let snapshotter = try await offlineInTheRegion()
             let with = try await snapshotter.snapshot(request(drawsCredits: true))

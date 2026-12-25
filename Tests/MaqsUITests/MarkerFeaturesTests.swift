@@ -4,6 +4,10 @@ import Testing
 
 @testable import MaqsUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 @Suite struct MarkerFeaturesTests {
     private func features(_ data: Data) throws -> [[String: Any]] {
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -36,6 +40,10 @@ import Testing
             ("hidden", { $0.isHidden = true }),
             ("rank", { $0.rank = 4 }),
             ("spoken label", { $0.accessibilityLabel = nil }),
+            ("anchor", { $0.anchor = "bottom" }),
+            ("lift", { $0.lift = 30 }),
+            ("offset", { $0.offset = [0, 8] }),
+            ("size", { $0.size = [40, 52] }),
         ]
         for (field, change) in changes {
             var other = base
@@ -110,4 +118,110 @@ import Testing
         let list = try features(MarkerFeatures.geoJSON([key("a")], selectedID: "zzz"))
         #expect(properties(list[0])["maqs_selected"] as? Bool == false)
     }
+
+    /// The style draws the markers in the order of `maqs_order`, so the last of the array is on top.
+    @Test func markersKeepTheAppsOrder() throws {
+        let list = try features(MarkerFeatures.geoJSON([key("a"), key("b"), key("a"), key("c")], selectedID: nil))
+        #expect(list.map { properties($0)["maqs_id"] as? String } == ["b", "a", "c"])
+        #expect(list.map { properties($0)["maqs_order"] as? Int } == [0, 1, 2])
+    }
+
+    /// Of two markers with one id the last wins, also when it has nothing to draw.
+    @Test func aMarkerWithoutAnImageIsLeftOut() throws {
+        var empty = key("a")
+        empty.imageName = ""
+        let list = try features(MarkerFeatures.geoJSON([key("a"), key("b"), empty], selectedID: "a"))
+        #expect(list.map { properties($0)["maqs_id"] as? String } == ["b"])
+    }
+
+    /// The markers the package draws stand on their centre, with nothing in the data to say so.
+    @Test func aCentredMarkerCarriesNoPlacement() throws {
+        let marker = try properties(#require(features(MarkerFeatures.geoJSON([key("a")], selectedID: nil)).first))
+        for name in ["maqs_anchor", "maqs_lift", "maqs_offset", "maqs_size"] { #expect(marker[name] == nil, "\(name)") }
+    }
 }
+
+#if canImport(UIKit)
+/// What an app's own image puts in the data of its marker, made as the map makes it.
+@MainActor @Suite struct ArtworkFeaturesTests {
+    private func artwork(_ width: CGFloat, _ height: CGFloat, insets: UIEdgeInsets = .zero) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: width, height: height)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }.withAlignmentRectInsets(insets)
+    }
+
+    private func properties(
+        _ artwork: MarkerArtwork, label: String? = nil, spoken: String? = nil, selected: Bool = false
+    ) throws -> [String: Any]? {
+        let marker = MapMarker(id: "a", coordinate: CLLocationCoordinate2D(latitude: 46.1, longitude: 12.2),
+                               content: .artwork(artwork), label: label, accessibilityLabel: spoken)
+        let name = MarkerImages.name(for: marker.content, hidden: false, selected: selected, accent: .orange, dark: false)
+        let data = MarkerFeatures.geoJSON(
+            [MarkerKey(marker, imageName: name, selected: selected, dark: false)], selectedID: selected ? "a" : nil)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try #require(object["features"] as? [[String: Any]]).first?["properties"] as? [String: Any]
+    }
+
+    @Test func artworkOfNoSizeIsNotDrawn() throws {
+        #expect(try properties(MarkerArtwork(image: UIImage())) == nil)
+        #expect(try properties(MarkerArtwork(image: artwork(8, 8), selectedImage: UIImage()), selected: true) == nil)
+        #expect(try properties(MarkerArtwork(image: artwork(8, 8), selectedImage: UIImage())) != nil)
+    }
+
+    @Test func aBottomAnchorReachesTheFeature() throws {
+        let bottom = try #require(try properties(MarkerArtwork(image: artwork(40, 60), anchor: .bottom)))
+        #expect(bottom["maqs_anchor"] as? String == "bottom")
+        #expect(bottom["maqs_lift"] as? Double == 30)
+        #expect(bottom["maqs_offset"] == nil && bottom["maqs_size"] == nil)
+        let centred = try #require(try properties(MarkerArtwork(image: artwork(40, 60))))
+        for name in ["maqs_anchor", "maqs_lift", "maqs_offset", "maqs_size"] { #expect(centred[name] == nil, "\(name)") }
+    }
+
+    /// The image of a selected marker can have another size, and stands by its own.
+    @Test func aSelectedMarkerStandsByItsSelectedImage() throws {
+        let content = MarkerArtwork(image: artwork(40, 60), selectedImage: artwork(60, 90), anchor: .bottom)
+        #expect(try properties(content)?["maqs_lift"] as? Double == 30)
+        #expect(try properties(content, selected: true)?["maqs_lift"] as? Double == 45)
+    }
+
+    /// 10 points of glow on the left, 20 above and 8 of shadow below: the middle or the bottom edge of what is left
+    /// goes on the coordinate.
+    @Test(arguments: [MarkerArtwork.Anchor.center, .bottom])
+    func artworkStandsOnItsAlignmentRect(anchor: MarkerArtwork.Anchor) throws {
+        let image = artwork(50, 88, insets: UIEdgeInsets(top: 20, left: 10, bottom: 8, right: 0))
+        let marker = try #require(try properties(MarkerArtwork(image: image, anchor: anchor)))
+        #expect(marker["maqs_size"] as? [Double] == [40, 60])
+        #expect(marker["maqs_offset"] as? [Double] == (anchor == .bottom ? [-5, 8] : [-5, -6]))
+        #expect(marker["maqs_lift"] as? Double == (anchor == .bottom ? 30 : nil))
+    }
+
+    /// Shrunk to a quarter, the shadow is a quarter as high.
+    @Test func theAlignmentRectShrinksWithTheImage() throws {
+        let image = artwork(512, 1024, insets: UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0))
+        let marker = try #require(try properties(MarkerArtwork(image: image, anchor: .bottom)))
+        #expect(marker["maqs_offset"] as? [Double] == [0, 16])
+        #expect(marker["maqs_size"] as? [Double] == [128, 240])
+        #expect(marker["maqs_lift"] as? Double == 120)
+    }
+
+    /// JSON cannot carry a number that is not finite, and one would cost the map every marker.
+    @Test(arguments: [CGFloat.nan, .infinity, -.infinity])
+    func insetsThatAreNotFiniteCountAsNone(_ inset: CGFloat) throws {
+        let image = artwork(40, 60, insets: UIEdgeInsets(top: 0, left: 0, bottom: inset, right: 0))
+        let marker = try #require(try properties(MarkerArtwork(image: image, anchor: .bottom)))
+        #expect(marker["maqs_lift"] as? Double == 30)
+        #expect(marker["maqs_offset"] == nil)
+    }
+
+    /// The map draws no text by an app's own image; VoiceOver still reads it.
+    @Test func artworkCarriesNoDrawnLabel() throws {
+        let content = MarkerArtwork(image: artwork(8, 8))
+        let marker = try #require(try properties(content, label: "Hut"))
+        #expect(marker["maqs_label"] == nil)
+        #expect(marker["maqs_a11y"] as? String == "Hut")
+        #expect(try properties(content, label: "Hut", spoken: "Hut, open")?["maqs_a11y"] as? String == "Hut, open")
+        #expect(try #require(try properties(content))["maqs_a11y"] == nil)
+    }
+}
+#endif

@@ -39,6 +39,17 @@ import CoreLocation
         #expect(items.map(\.isSelected) == [false, true])
     }
 
+    /// A marker that stands on its coordinate is drawn above it: VoiceOver's frame, and the tap it makes, go to its
+    /// middle, also where the coordinate itself is out of view.
+    @Test func voiceOverFramesABottomAnchoredMarkerWhereItIsDrawn() {
+        var pin = drawn("pin", "Hut", 100, 300)
+        pin.lift = 30
+        var below = drawn("below", "Lake", 100, 810)
+        below.lift = 60
+        let items = MarkerAccessibility.items([pin, below], in: CGRect(x: 0, y: 0, width: 400, height: 800), isActionable: true)
+        #expect(items.map(\.frame) == [CGRect(x: 78, y: 248, width: 44, height: 44), CGRect(x: 78, y: 728, width: 44, height: 44)])
+    }
+
     /// A map whose app handles no tap shows its markers as labels: VoiceOver reads them as text and activating one
     /// does nothing, rather than offering a button that does nothing.
     @Test func withoutATapHandlerMarkersAreText() {

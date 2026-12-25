@@ -48,6 +48,11 @@ extension MaqsMapView {
         /// The markers and selection last set on `maqs-markers`, so an update that changes neither sets nothing; `nil`
         /// after a style load, which drops the data.
         @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
+        /// Whether tiles may have come since ``restoreMarkerOrder()``.
+        @ObservationIgnored private var markerOrderMayBeOff = false
+        /// What ``restoreMarkerOrder()`` last set the anchor of the markers' translation to; a style starts with the
+        /// map.
+        @ObservationIgnored private var markersTranslateWithTheViewport = false
         /// The map's areas in the loaded style; `nil` before one loads.
         @ObservationIgnored var areaLayer: AreaLayer?
         /// The map's tracks in the loaded style; `nil` before one loads.
@@ -351,12 +356,12 @@ extension MaqsMapView {
                 let selected = marker.id == map.selectedMarkerID
                 let name = MarkerImages.name(
                     for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark)
-                if used.insert(name).inserted, !markerImages.contains(name) {
+                if !name.isEmpty, used.insert(name).inserted, !markerImages.contains(name) {
                     let image = MarkerImages.image(
                         for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark)
                     style.setImage(image, forName: name)
                 }
-                return MarkerKey(marker, imageName: name)
+                return MarkerKey(marker, imageName: name, selected: selected, dark: dark)
             }
             // The GeoJSON and MapLibre's parse of it grow with the markers. Equal keys name the images already set, so
             // none was added above and none has gone out of use.
@@ -367,11 +372,26 @@ extension MaqsMapView {
                 return
             }
             shownMarkers = (keys, map.selectedMarkerID)
+            markerOrderMayBeOff = true
             // Removed once the data that named them is replaced, as a new image went in before the data naming it.
             for name in markerImages.subtracting(used) {
                 style.removeImage(forName: name)
             }
             markerImages = used
+        }
+
+        /// Has MapLibre put the unranked markers of all tiles in the app's order again.
+        ///
+        /// MapLibre sorts by `symbol-sort-key` across the tiles it prepares for one frame, and draws a tile that comes
+        /// later over those it has, whatever the keys, so a marker by the border of two tiles could lie on a later one
+        /// of the app's. Any change of a layer makes it prepare all the layer's tiles for the next frame. The anchor of
+        /// a translation the markers do not have changes nothing one can see, and is not worth laying the tiles out
+        /// again.
+        private func restoreMarkerOrder() {
+            guard let shown = shownMarkers, shown.keys.count > 1,
+                  let layer = mapView.style?.layer(withIdentifier: "maqs-markers") as? MLNSymbolStyleLayer else { return }
+            markersTranslateWithTheViewport.toggle()
+            layer.iconTranslationAnchor = NSExpression(forConstantValue: markersTranslateWithTheViewport ? "viewport" : "map")
         }
 
         /// The overlays' trails are `maqs-trails-<region>`, each with a `-selected` layer the assembled style filters to
@@ -417,6 +437,7 @@ extension MaqsMapView {
             loadedStyle = styleLoad.loaded
             markerImages = []
             shownMarkers = nil
+            markersTranslateWithTheViewport = false
             addOverlayImages(to: style, dark: dark)
             loadAreas(into: style, dark: dark)
             showLines(on: style)
@@ -446,6 +467,11 @@ extension MaqsMapView {
 
         func mapViewDidBecomeIdle(_ mapView: MLNMapView) {
             idlesSinceStyleLoad += 1
+            // Every tile has come. The frame this asks for ends in the next idle, which finds nothing to do.
+            if markerOrderMayBeOff {
+                markerOrderMayBeOff = false
+                restoreMarkerOrder()
+            }
             // Markers are placed, or given way, once a frame is drawn: VoiceOver's buttons follow.
             self.mapView.invalidateMarkerElements()
         }
@@ -459,6 +485,9 @@ extension MaqsMapView {
 
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             cameraMove = nil
+            // A map that follows the location may never become idle.
+            markerOrderMayBeOff = true
+            restoreMarkerOrder()
             self.mapView.invalidateMarkerElements()
             reportCamera()
         }
