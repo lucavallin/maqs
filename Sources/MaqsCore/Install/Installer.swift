@@ -67,13 +67,13 @@ struct Installer: Sendable {
     /// cannot be read, and `StorageError` when a file cannot be moved or the record written; in every case the
     /// installed pack is the one before the call.
     ///
-    /// `progress` gets the bytes received over every file, from several threads, and once more with the final count
-    /// when every download has finished.
-    /// `onVerifying` is called once, when every download has finished and hashing starts.
+    /// Every file is downloaded over a network `network` allows. `progress` gets the bytes received over every file,
+    /// from several threads, and once more with the final count when every download has finished. `onVerifying` is
+    /// called once, when every download has finished and hashing starts.
     ///
     /// `@concurrent`, so the hashing and moving never hold the caller's actor (`Maqs`), which keeps answering other
     /// calls while they run.
-    @concurrent func run(_ plan: Plan, progress: @escaping @Sendable (DownloadProgress) -> Void,
+    @concurrent func run(_ plan: Plan, network: DownloadNetwork, progress: @escaping @Sendable (DownloadProgress) -> Void,
              onVerifying: @escaping @Sendable () -> Void) async throws {
         let total = plan.totalBytes
         let received = Mutex<[String: Int64]>([:])
@@ -90,7 +90,7 @@ struct Installer: Sendable {
             var running = 0
             while running > 0 || !pending.isEmpty {
                 while running < Self.concurrency, let job = pending.popFirst() {
-                    group.addTask { try await fetch(job) { report(job.key, $0) } }
+                    group.addTask { try await fetch(job, network: network) { report(job.key, $0) } }
                     running += 1
                 }
                 _ = try await group.next()
@@ -134,14 +134,16 @@ struct Installer: Sendable {
 
     /// Reuses a completed file in `downloads/` when its size and hash match, and throws when it cannot be read;
     /// otherwise downloads it, resuming when the session kept resume data.
-    private func fetch(_ job: FileJob, progress: @escaping @Sendable (Int64) -> Void) async throws {
+    private func fetch(_ job: FileJob, network: DownloadNetwork,
+                       progress: @escaping @Sendable (Int64) -> Void) async throws {
         if Task.isCancelled { throw DownloadError.cancelled }
         let destination = store.layout.downloadURL(fileName: job.key)
         if try reuseLeftover(job, at: destination) {
             progress(job.entry.bytes)
             return
         }
-        let request = DownloadSession.Request(url: job.entry.url, key: job.key, expectedBytes: job.entry.bytes)
+        let request = DownloadSession.Request(url: job.entry.url, key: job.key, expectedBytes: job.entry.bytes,
+                                              network: network)
         do {
             // The session checks for cancellation once the transfer is registered, so a cancellation that arrives
             // before then, when this handler finds nothing to cancel, still stops it.

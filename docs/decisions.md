@@ -644,7 +644,7 @@ Read on 2026-12-24: the run's jobs and logs; Geofabrik's post "Download responsi
 
 ## 0014 — `MaqsCore`: one entry point, manifest-driven discovery, verified installs
 
-**Date:** 2026-10-16 · **Status:** accepted (owner decisions 2026-10-16); the open question of decision 5 on how `MaqsTerrain` receives the online provider values is closed by 0015 (its own `OnlineTerrainSource`), and for `MaqsUI` by 0017 (it depends on `MaqsCore`); file protection amended by 0016, which also amends the consequence that an open file stays readable (true for the PMTiles archives, not for the SQLite files `MaqsData` reads); warnings as errors moved from `Package.swift` to the CI commands by 0018; the `PackID` shape in `pack.json`, left to decide before `v0.1.0`, and a format version for `pack.json` and the `.meta.json` files decided by 0029; amended 2026-12-03: build vs adopt for the document cache, file hashing and the atomic install, and records checked on read (*Amendment*, below)
+**Date:** 2026-10-16 · **Status:** accepted (owner decisions 2026-10-16); the open question of decision 5 on how `MaqsTerrain` receives the online provider values is closed by 0015 (its own `OnlineTerrainSource`), and for `MaqsUI` by 0017 (it depends on `MaqsCore`); file protection amended by 0016, which also amends the consequence that an open file stays readable (true for the PMTiles archives, not for the SQLite files `MaqsData` reads); warnings as errors moved from `Package.swift` to the CI commands by 0018; the `PackID` shape in `pack.json`, left to decide before `v0.1.0`, and a format version for `pack.json` and the `.meta.json` files decided by 0029; amended 2026-12-03: build vs adopt for the document cache, file hashing and the atomic install, and records checked on read (*Amendment*, below); which running task a download joins, and which resume data it uses, amended by 0043
 
 **Context.** Phase 4 of the brief is the Swift package. It is built in four sub-projects, in this order: the package skeleton with `MaqsCore`, then `MaqsTerrain`, then `MaqsData`, then `MaqsUI` with the demo app. This ADR covers the first: `Package.swift`, `swift.yml`, the test fixtures and `MaqsCore`. Besides downloads and storage, the package discovers regions. It reads what the latest data release offers from `releases/latest/download/manifest.json`, never through the GitHub REST API, and tells the app. Two documents cross a trust boundary on the way in: the manifest decides which files land on the user's disk, and `sources.json` decides which hosts the app talks to.
 
@@ -2092,3 +2092,33 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **`symbol-z-order: source`:** it keeps the order of the data inside a tile only.
 - **The location as a marker in the style:** it would jump from fix to fix, where MapLibre's view glides and stands still in the middle while the map follows.
 - **The moving marker as one of `markers`:** every step would write out and lay out all of them again, and have MapLibre put them in order.
+
+## 0043 — Downloads that stay off metered networks
+
+**Date:** 2026-12-25 · **Status:** accepted; checked against a local server on a Mac, not yet on a phone; amends ADR 0014 on resume data and on joining a task restored after a relaunch
+
+**Context.** A region is often hundreds of megabytes, up to 1.9 GiB a file. An app could not keep an install off mobile data: every task the package makes may use any network, and the app never sees the tasks.
+
+**Decision.**
+- **`install(_:network:)` takes `.any` or `.unmetered`.** `.any` is the default, so existing calls do what they did. Unmetered is the system's word: `allowsExpensiveNetworkAccess` is off on each file's request, and Apple counts most mobile networks and personal hotspots as expensive. The manifest and `sources.json` are a few kilobytes and are fetched over any network, as before.
+- **It is a choice of each install, not of the configuration.** A user can say "this one now, over mobile data" for one region. A session-wide setting would need a second background session, because a session's configuration is fixed once it exists.
+- **Without such a network, a background install waits and a foreground one fails.** That is what the two kinds of session do by themselves. The wait shows as `downloading`, and it ends with an error after seven days, the system's limit for one file.
+- **A task is never reused for the other choice.** The choice is part of a task's request and cannot be changed afterwards. Resume data carries that request, so each choice keeps its own resume file, `.resume` and `.unmetered.resume`. A new task reads the one for its choice and deletes both. The task made from it is checked as well: when its request has the other choice, it is dropped and the file starts over.
+- **A restored task with the other choice is replaced.** After a relaunch the app may ask for the pack with another choice than the running task has. Joining it would download over mobile data what was asked to stay off it. It is cancelled, and resume data it ends with is dropped, because it belongs to a choice nobody wants any more.
+- **A call that joins an install keeps that install's choice.** Two callers cannot both be right about one transfer, and the first one's is running. To change it, an app cancels and installs again.
+- **Complete files are used either way.** They cost nothing more.
+
+**Checked** on macOS 27 with a small local server, on 2026-12-25: the choice is still in the request of a task made from resume data, of a request the system follows a redirect with, and of a background task that a second process finds in the same session.
+
+**Consequences.**
+- Changing the choice in the middle of a file throws away what was downloaded of it, also from metered to unmetered.
+- After a relaunch, a restored task goes on with its old choice until its pack's turn comes, or for good when the app does not ask for the pack again. At most two tasks can be in that state, because one install runs at a time and downloads two files at once.
+- An app cannot tell a download that waits for a network from a slow one: both are `downloading`. A state of its own would need `urlSession(_:taskIsWaitingForConnectivity:)`, whose use with a background session was not looked into.
+- Low Data Mode is a separate setting of the system (`allowsConstrainedNetworkAccess`), and neither choice looks at it.
+
+**Not verified.** Nothing of this has run on a phone: that an unmetered download waits on mobile data and on a hotspot, that it goes on by itself once there is Wi-Fi, and what a running one does when the Wi-Fi goes away. The README's *Releasing* has the steps.
+
+**Rejected.**
+- **`allowsCellularAccess`:** it leaves out a personal hotspot, which is somebody's mobile data too.
+- **Checking the network with `NWPathMonitor` before an install:** the network changes while a download runs, and an app in the background would not see it.
+- **Using resume data of the other choice:** the task would download over the networks of its first request.

@@ -4,12 +4,14 @@ import Synchronization
 /// Delegate-driven `URLSession` download tasks with async callers, usable with a background configuration.
 ///
 /// A request's `key` decides everything on disk: the file lands at `layout.downloadURL(fileName: key)`, resume data
-/// is kept at `layout.resumeDataURL(fileName: key)`, and the task's `taskDescription` is the key, so a task that
-/// finishes after a relaunch, when no caller is waiting, leaves its file or resume data where the next download of
-/// that key looks. The installer's key names the bytes (`<sha256>-<file>`), so a leftover can only be the same bytes.
+/// is kept at `layout.resumeDataURL(fileName:network:)` for the key, and the task's `taskDescription` is the key, so a
+/// task that finishes after a relaunch, when no caller is waiting, leaves its file or resume data where the next
+/// download of that key looks. The installer's key names the bytes (`<sha256>-<file>`), so a leftover can only be the
+/// same bytes.
 ///
 /// One task runs per key: a `download(_:progress:)` for a key whose task is running, started in this process or
-/// restored after a relaunch, waits for that task, and every caller waiting on it gets the same outcome.
+/// restored after a relaunch, waits for that task, and every caller waiting on it gets the same outcome. The one
+/// exception is a restored task over other networks than the request allows: it is cancelled and replaced (ADR 0043).
 final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// One file to fetch.
     struct Request: Sendable {
@@ -18,16 +20,19 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         /// The file's size as the manifest lists it, given to the system as the task's byte estimate so it can
         /// schedule the transfer (`countOfBytesClientExpectsToReceive`).
         let expectedBytes: Int64
+        /// Which networks the file may come over.
+        let network: DownloadNetwork
 
         /// `key` must be one path component (non-empty, no `/`, not `.` or `..`) that does not end in `.resume`;
         /// anything else is a programming error.
-        init(url: URL, key: String, expectedBytes: Int64) {
+        init(url: URL, key: String, expectedBytes: Int64, network: DownloadNetwork) {
             guard Self.validKey(key) != nil else {
                 preconditionFailure("DownloadSession.Request key is not one path component")
             }
             self.url = url
             self.key = key
             self.expectedBytes = expectedBytes
+            self.network = network
         }
 
         /// `candidate` when it can name a file directly under `downloads/` without being another key's resume file,
@@ -62,6 +67,9 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         /// Every task that completed in this process, so a caller never waits on a task an `allTasks` snapshot still
         /// listed but that will not call back again. One integer per task for the life of the process.
         var completedTaskIDs: Set<Int> = []
+        /// Restored tasks cancelled because their request allows other networks than the download that replaced them.
+        /// Whatever resume data they end with is dropped: their choice of network is no longer wanted.
+        var replacedTaskIDs: Set<Int> = []
 
         func transfer(for task: URLSessionTask) -> Transfer? {
             guard let key = Request.validKey(task.taskDescription), let transfer = transfers[key],
@@ -122,8 +130,13 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// Downloads `request.url` to `layout.downloadURL(fileName: request.key)`, replacing any file there; throws
     /// `TransferError`.
     ///
-    /// Resumes from the key's resume data when it is usable. `progress` receives the bytes the current transfer has
-    /// written; a caller that joins a running transfer gets one call at once with the bytes written so far.
+    /// Resumes from the key's resume data for the same networks when it is usable, and deletes that for the others.
+    ///
+    /// A transfer started or joined in this process is joined whatever networks it may use: installs run one at a time,
+    /// and one with another choice starts only once the cancelled one has ended. A task restored after a relaunch is
+    /// joined only when its request allows the networks `request` does. `progress` receives the bytes the current
+    /// transfer has written; a caller that joins a running transfer gets one call at once with the bytes written so
+    /// far.
     ///
     /// Cancellation is checked once, after the transfer is registered: a caller already cancelled then cancels the
     /// transfer, for every caller waiting on it. To stop a transfer that is running, the caller wraps this call in
@@ -139,8 +152,15 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                     state.transfers[request.key]?.waiters.append(waiter)
                     return .joined(transfer.task, bytesWritten: transfer.bytesWritten)
                 }
-                let completed = state.completedTaskIDs
-                if let restored = running.first(where: { $0.state != .completed && !completed.contains($0.taskIdentifier) }) {
+                let restoredTasks = running.filter {
+                    $0.state != .completed && !state.completedTaskIDs.contains($0.taskIdentifier)
+                }
+                for task in restoredTasks where Self.network(of: task) != request.network {
+                    logger.info("replacing a restored download over other networks than now asked for")
+                    state.replacedTaskIDs.insert(task.taskIdentifier)
+                    task.cancel()
+                }
+                if let restored = restoredTasks.first(where: { Self.network(of: $0) == request.network }) {
                     let bytesWritten = restored.countOfBytesReceived
                     state.transfers[request.key] = Transfer(task: restored, resumed: true,
                                                             waiters: [waiter], bytesWritten: bytesWritten)
@@ -235,7 +255,9 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             state.completedTaskIDs.insert(task.taskIdentifier)
             let moved = state.movedTaskIDs.remove(task.taskIdentifier) != nil
             guard let key else { return (nil, moved) }
-            if let resumeData { Self.keepResumeData(resumeData, at: layout.resumeDataURL(fileName: key)) }
+            if let resumeData, !state.replacedTaskIDs.contains(task.taskIdentifier) {
+                Self.keepResumeData(resumeData, at: layout.resumeDataURL(fileName: key, network: Self.network(of: task)))
+            }
             guard state.transfer(for: task) != nil else { return (nil, moved) }
             return (state.transfers.removeValue(forKey: key), moved)
         }
@@ -292,23 +314,29 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
     /// property-list dictionary is handed over, and only once it is deleted. A blob that still crashes it does so
     /// once, not on every launch; one that cannot be deleted is not used.
     ///
+    /// A task made from resume data goes over the networks its first request allowed, and nothing can change that. So
+    /// it is used only when they are the ones `request` allows, and resume data for the others is deleted.
+    ///
     /// Either task carries `request.expectedBytes` as its byte estimate before the caller resumes it.
     private func makeTask(for request: Request) -> (task: URLSessionDownloadTask, resumed: Bool) {
-        let resumeURL = layout.resumeDataURL(fileName: request.key)
+        let resumeURL = layout.resumeDataURL(fileName: request.key, network: request.network)
         var resumeData = try? Data(contentsOf: resumeURL)
-        do {
-            try FileManager.default.removeItem(at: resumeURL)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile {
-            // No resume data for this key: the usual case.
-        } catch {
-            let nsError = error as NSError
-            logger.error("did not use resume data of \(request.key, privacy: .public) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
-            resumeData = nil
+        for url in layout.resumeDataURLs(fileName: request.key) {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                // No resume data for this key: the usual case.
+            } catch {
+                let nsError = error as NSError
+                logger.error("did not use resume data of \(request.key, privacy: .public) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+                if url == resumeURL { resumeData = nil }
+            }
         }
         if let resumeData {
             if Self.isPropertyListDictionary(resumeData) {
                 let task = urlSession.downloadTask(withResumeData: resumeData)
-                if task.originalRequest?.url?.absoluteString == request.url.absoluteString {
+                if task.originalRequest?.url?.absoluteString == request.url.absoluteString,
+                   Self.network(of: task) == request.network {
                     task.taskDescription = request.key
                     task.countOfBytesClientExpectsToReceive = request.expectedBytes
                     return (task, true)
@@ -316,10 +344,11 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 // Never started and has no key: it completes as cancelled and is ignored.
                 task.cancel()
             }
-            logger.error("discarded resume data of \(request.key, privacy: .public) that does not resume its URL")
+            logger.error("discarded resume data of \(request.key, privacy: .public) that does not resume its request")
         }
         var urlRequest = URLRequest(url: request.url, cachePolicy: .useProtocolCachePolicy)
         urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        urlRequest.allowsExpensiveNetworkAccess = request.network == .any
         let task = urlSession.downloadTask(with: urlRequest)
         task.taskDescription = request.key
         task.countOfBytesClientExpectsToReceive = request.expectedBytes
@@ -337,9 +366,14 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             guard let data else { return }
             state.withLock { state in
                 guard state.transfer(for: task) != nil else { return }
-                Self.keepResumeData(data, at: layout.resumeDataURL(fileName: key))
+                Self.keepResumeData(data, at: layout.resumeDataURL(fileName: key, network: Self.network(of: task)))
             }
         }
+    }
+
+    /// The networks `task` may use, read from its request, which a restored task and one made from resume data keep.
+    private static func network(of task: URLSessionTask) -> DownloadNetwork {
+        task.originalRequest?.allowsExpensiveNetworkAccess == false ? .unmetered : .any
     }
 
     /// Moves a finished download from URLSession's temporary file to `destination`, replacing any file there, then

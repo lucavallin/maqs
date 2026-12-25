@@ -118,7 +118,9 @@ if let pack = await maqs.installedPack(.region("veneto")) {
 
 `layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing.
 
-The `userAgent` names your app, because the free tile providers ask for an identifying User-Agent. On iOS, forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` to `maqs.handleEventsForBackgroundURLSession(identifier:completionHandler:)`, UIKit's handler as it is. After a relaunch, call `install` again for the packs the user had asked for, because the package does not remember them; the call joins a download that is still running, or reuses one that finished after a size and hash check, instead of downloading it again. Set `onlineTiles` to `false` and the package hands out no online tile source, so no position leaves the device through it. [`docs/architecture.md`](docs/architecture.md#swift-package) explains discovery and installs, and ADR 0014 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
+A region can be hundreds of megabytes. `install(_:network: .unmetered)` downloads it only over networks the system does not call expensive, so neither over mobile data nor over a personal hotspot. With a background session the download waits for such a network, and the pack shows `downloading` meanwhile; with a foreground session it fails. An install that is already running keeps its choice: to change it, call `cancelInstall` and install again.
+
+The `userAgent` names your app, because the free tile providers ask for an identifying User-Agent. On iOS, forward `application(_:handleEventsForBackgroundURLSession:completionHandler:)` to `maqs.handleEventsForBackgroundURLSession(identifier:completionHandler:)`, UIKit's handler as it is. After a relaunch, call `install` again for the packs the user had asked for, with the same `network`, because the package remembers neither; the call joins a download that is still running, or reuses one that finished after a size and hash check, instead of downloading it again. Set `onlineTiles` to `false` and the package hands out no online tile source, so no position leaves the device through it. [`docs/architecture.md`](docs/architecture.md#swift-package) explains discovery and installs, and ADR 0014 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
 
 `MaqsTerrain` also uses system frameworks only, and it never imports `MaqsCore`: the app hands it the terrain files of the installed packs and, for everywhere else, the online terrain source. Continuing the example:
 
@@ -521,6 +523,7 @@ MaqsCore/
 │   ├── Layer.swift                # a data layer of a region pack, as the manifest names it
 │   ├── PackID.swift               # a region or a base pack
 │   ├── PackState.swift            # where a pack is in its install lifecycle
+│   ├── DownloadNetwork.swift      # which networks an install may download over: any, or no metered one
 │   ├── DownloadProgress.swift     # bytes received and expected, over every file of a pack
 │   ├── DiskUsage.swift            # bytes the package keeps on disk
 │   ├── InstalledPack.swift        # an installed pack's files per layer, downloaded or bundled by the app
@@ -1157,14 +1160,20 @@ Before a version is tagged:
 
 1. Walk through the demo app by hand, every step of [Demo app](#demo-app), on a
    simulator and on a device.
-2. Profile a Release build of the demo on a physical iPhone: Time Profiler with
+2. On an iPhone, install a region with `network: .unmetered`, which the demo has
+   no button for: change the call in `DemoModel.install(_:)` for this step. On
+   mobile data only, then on another phone's hotspot, the download must not
+   start; on Wi-Fi it must go on by itself. Leave the Wi-Fi halfway through a
+   download, and once relaunch the app while it waits. *Settings > Developer >
+   Network Override* can call a Wi-Fi network expensive (ADR 0043).
+3. Profile a Release build of the demo on a physical iPhone: Time Profiler with
    its Hangs instrument and the SwiftUI instrument over the walk's map steps;
    Allocations over a full sight-line look and a region install, for the peak
    memory and the behaviour under a memory warning; Power Profiler with the map
    idle and while panning. The simulator shows none of these realistically.
-3. Record the device, the OS, the build and the results in a dated amendment to
+4. Record the device, the OS, the build and the results in a dated amendment to
    ADR 0017, until the package has a changelog.
-4. In the commit to tag, change what stops being true in this README: *Status*
+5. In the commit to tag, change what stops being true in this README: *Status*
    at the top, "unreleased" in the product table of
    [Swift package](#swift-package) and the sentence about pinning a revision
    there, and the first item of the [Roadmap](#roadmap).

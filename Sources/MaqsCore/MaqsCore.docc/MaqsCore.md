@@ -5,11 +5,11 @@ Discover the region packs of the latest data release, download and verify them, 
 ## Overview
 
 `MaqsCore` reads the `manifest.json` of the latest data release and lists its region and base packs in a ``Catalog``,
-filtered to the layers the app declares in ``MaqsConfiguration``. ``Maqs/install(_:)`` downloads a pack's files and
-checks each file's size and SHA-256 against the manifest before anything is installed; an app sees the previous pack
-or the new one, never a mix. Installed files stay out of iCloud backup. ``Maqs/installedPack(_:)`` returns them, for
-`MaqsData` and `MaqsTerrain` to open. ``Maqs/onlineSources`` lists the online tile providers from `sources.json`, for
-use outside the installed regions.
+filtered to the layers the app declares in ``MaqsConfiguration``. ``Maqs/install(_:network:)`` downloads a pack's files,
+over any network or only over those that are not metered (``DownloadNetwork``), and checks each file's size and SHA-256
+against the manifest before anything is installed; an app sees the previous pack or the new one, never a mix. Installed
+files stay out of iCloud backup. ``Maqs/installedPack(_:)`` returns them, for `MaqsData` and `MaqsTerrain` to open.
+``Maqs/onlineSources`` lists the online tile providers from `sources.json`, for use outside the installed regions.
 
 Create one ``Maqs`` per process and read its ``MaqsState`` from SwiftUI: the catalog, each pack's ``PackState`` and the
 last refresh error. The module builds for iOS and macOS alike and draws nothing. On iOS, set
@@ -44,6 +44,7 @@ has a text for. Any version, a minor one too, can add a case to one of the modul
 
 - ``PackState``
 - ``DownloadProgress``
+- ``DownloadNetwork``
 - ``InstalledPack``
 - ``InstalledFile``
 - ``DiskUsage``

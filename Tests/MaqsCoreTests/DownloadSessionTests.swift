@@ -19,8 +19,9 @@ import MaqsTestSupport
         DownloadSession(configuration: server.configuration, userAgent: "T Maqs/0", layout: layout)
     }
 
-    func request(_ key: String) -> DownloadSession.Request {
-        DownloadSession.Request(url: URL(string: "https://github.com/dl/\(key)")!, key: key, expectedBytes: 50_000)
+    func request(_ key: String, network: DownloadNetwork = .any) -> DownloadSession.Request {
+        DownloadSession.Request(url: URL(string: "https://github.com/dl/\(key)")!, key: key, expectedBytes: 50_000,
+                                network: network)
     }
 
     func downloadExists(_ key: String) -> Bool {
@@ -33,11 +34,20 @@ import MaqsTestSupport
 
     /// Writes resume data for `key`'s URL and returns it. Real resume data is a keyed archive that also names the
     /// partial file; URLSession takes this smaller dictionary as resume data for the URL (seen on macOS 27 and the
-    /// iOS 27 Simulator).
-    func writeResumeData(for key: String) throws -> Data {
+    /// iOS 27 Simulator). Like the real one it carries the request it came from, which says what the task may use.
+    @discardableResult
+    func writeResumeData(for key: String, network: DownloadNetwork = .any) throws -> Data {
+        var original = URLRequest(url: request(key).url)
+        original.allowsExpensiveNetworkAccess = network == .any
+        // URLSession finds the request only under this key, not under Foundation's `root` (macOS 27).
+        let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+        archiver.encode(original as NSURLRequest, forKey: "NSKeyedArchiveRootObjectKey")
+        archiver.finishEncoding()
         let blob = try PropertyListSerialization.data(
-            fromPropertyList: ["NSURLSessionDownloadURL": request(key).url.absoluteString], format: .binary, options: 0)
-        try blob.write(to: layout.resumeDataURL(fileName: key))
+            fromPropertyList: ["NSURLSessionDownloadURL": request(key).url.absoluteString,
+                               "NSURLSessionResumeOriginalRequest": archiver.encodedData,
+                               "NSURLSessionResumeCurrentRequest": archiver.encodedData], format: .binary, options: 0)
+        try blob.write(to: layout.resumeDataURL(fileName: key, network: network))
         return blob
     }
 
@@ -129,12 +139,12 @@ import MaqsTestSupport
         let blob = kind == "empty dictionary"
             ? try PropertyListSerialization.data(fromPropertyList: [String: String](), format: .binary, options: 0)
             : Data(kind.utf8)
-        try blob.write(to: layout.resumeDataURL(fileName: "r.bin"))
+        try blob.write(to: layout.resumeDataURL(fileName: "r.bin", network: .any))
         server.route(request("r.bin").url, body: Data("fresh".utf8))
         try await session().download(request("r.bin")) { _ in }
         #expect(try downloaded("r.bin") == "fresh")
         #expect(server.requests.count == 1)
-        #expect(!FileManager.default.fileExists(atPath: layout.resumeDataURL(fileName: "r.bin").path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: layout.resumeDataURL(fileName: "r.bin", network: .any).path(percentEncoded: false)))
     }
 
     @Test("every download task carries the file's size as its byte estimate, fresh or resumed from resume data",
@@ -158,7 +168,7 @@ import MaqsTestSupport
         gate.release()
         try await download.value
         #expect(try downloaded("e.bin") == "estimate")
-        #expect(!FileManager.default.fileExists(atPath: layout.resumeDataURL(fileName: "e.bin").path(percentEncoded: false)))
+        #expect(!FileManager.default.fileExists(atPath: layout.resumeDataURL(fileName: "e.bin", network: .any).path(percentEncoded: false)))
     }
 
     @Test("resume data that cannot be deleted is not used: the download starts fresh and the blob stays")
@@ -172,7 +182,7 @@ import MaqsTestSupport
         server.route(request("u.bin").url, status: 206, body: Data("part".utf8))
         await #expect(throws: TransferError.http(206)) { try await session().download(request("u.bin")) { _ in } }
         #expect(server.requests.count == 1)
-        #expect(try Data(contentsOf: layout.resumeDataURL(fileName: "u.bin")) == blob)
+        #expect(try Data(contentsOf: layout.resumeDataURL(fileName: "u.bin", network: .any)) == blob)
     }
 
     // MARK: Cancellation
@@ -308,7 +318,111 @@ import MaqsTestSupport
         let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled,
                             userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
         session.urlSession(other, task: orphan, didCompleteWithError: error)
-        #expect(try Data(contentsOf: layout.resumeDataURL(fileName: "lost.bin")) == Data("resume".utf8))
+        #expect(try Data(contentsOf: layout.resumeDataURL(fileName: "lost.bin", network: .any)) == Data("resume".utf8))
+        orphan.cancel()
+    }
+
+    // MARK: Metered networks
+
+    @Test("every request says whether it may use an expensive network", arguments: [
+        (DownloadNetwork.any, true), (.unmetered, false),
+    ])
+    func requestsCarryTheNetwork(network: DownloadNetwork, expensiveAllowed: Bool) async throws {
+        server.route(request("n.bin").url, body: Data("n".utf8))
+        try await session().download(request("n.bin", network: network)) { _ in }
+        #expect(server.requests.map(\.allowsExpensiveNetworkAccess) == [expensiveAllowed])
+    }
+
+    @Test("resume data is used only by a download over the same networks; another starts over and leaves neither resume file",
+          arguments: [DownloadNetwork.any, .unmetered], [DownloadNetwork.any, .unmetered])
+    func resumeDataIsUsedOnlyForTheSameNetwork(from: DownloadNetwork, to: DownloadNetwork) async throws {
+        try writeResumeData(for: "m.bin", network: from)
+        // Only a task made from resume data accepts a 206.
+        server.route(request("m.bin").url, status: from == to ? 206 : 200, body: Data("rest".utf8))
+        try await session().download(request("m.bin", network: to)) { _ in }
+        #expect(try downloaded("m.bin") == "rest")
+        #expect(server.requests.map(\.allowsExpensiveNetworkAccess) == [to == .any])
+        for url in layout.resumeDataURLs(fileName: "m.bin") { #expect(!exists(url)) }
+    }
+
+    @Test("resume data whose request allows metered networks is not used for an unmetered download, whatever its file is called")
+    func resumeDataUnderTheWrongName() async throws {
+        let blob = try writeResumeData(for: "w.bin", network: .any)
+        try FileManager.default.removeItem(at: layout.resumeDataURL(fileName: "w.bin", network: .any))
+        try blob.write(to: layout.resumeDataURL(fileName: "w.bin", network: .unmetered))
+        server.route(request("w.bin").url, body: Data("fresh".utf8))
+        try await session().download(request("w.bin", network: .unmetered)) { _ in }
+        #expect(try downloaded("w.bin") == "fresh")
+        #expect(server.requests.map(\.allowsExpensiveNetworkAccess) == [false])
+    }
+
+    /// Starts a task for `key` that no caller waits for, as after a relaunch.
+    func startRestored(_ key: String, network: DownloadNetwork, on session: DownloadSession) -> URLSessionDownloadTask {
+        var original = URLRequest(url: request(key).url)
+        original.allowsExpensiveNetworkAccess = network == .any
+        let task = session.urlSession.downloadTask(with: original)
+        task.taskDescription = key
+        task.resume()
+        return task
+    }
+
+    @Test("a restored task of another network is cancelled and replaced, not joined, and leaves no resume data",
+          arguments: [DownloadNetwork.any, .unmetered])
+    func aRestoredTaskOfAnotherNetworkIsReplaced(running: DownloadNetwork) async throws {
+        let wanted: DownloadNetwork = running == .any ? .unmetered : .any
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("x.bin", body: "replaced", gate: gate)
+        let session = session()
+        let restored = startRestored("x.bin", network: running, on: session)
+        await waitForRequests([reached])
+        // Only the restored task's answer is held: a download that joins it fails the test at the suite's time limit
+        // instead of hanging the run.
+        try await withTaskCancellationHandler {
+            try await session.download(request("x.bin", network: wanted)) { _ in }
+        } onCancel: {
+            gate.release()
+        }
+        // Its answer is still held, so only a cancellation can have stopped it.
+        #expect(restored.state != .running)
+        #expect(server.requests.map(\.allowsExpensiveNetworkAccess) == [running == .any, wanted == .any])
+        #expect(try downloaded("x.bin") == "replaced")
+        for url in layout.resumeDataURLs(fileName: "x.bin") { #expect(!exists(url)) }
+    }
+
+    @Test("a replaced task that ends with resume data keeps none of it")
+    func replacedTaskKeepsNoResumeData() async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("k.bin", body: "new", gate: gate)
+        let session = session()
+        let restored = startRestored("k.bin", network: .any, on: session)
+        await waitForRequests([reached])
+        try await withTaskCancellationHandler {
+            try await session.download(request("k.bin", network: .unmetered)) { _ in }
+        } onCancel: {
+            gate.release()
+        }
+        // `StubURLProtocol` gives a cancelled task no resume data, as a server that takes ranges would.
+        let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled,
+                              userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
+        session.urlSession(session.urlSession, task: restored, didCompleteWithError: failure)
+        for url in layout.resumeDataURLs(fileName: "k.bin") { #expect(!exists(url)) }
+    }
+
+    @Test("a task with no caller that fails keeps its resume data for downloads over the same networks")
+    func orphanFailureKeepsItsNetwork() throws {
+        let session = session()
+        let other = URLSession(configuration: .ephemeral)
+        var original = URLRequest(url: request("lost.bin").url)
+        original.allowsExpensiveNetworkAccess = false
+        let orphan = other.downloadTask(with: original)
+        orphan.taskDescription = "lost.bin"
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost,
+                            userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
+        session.urlSession(other, task: orphan, didCompleteWithError: error)
+        #expect(try Data(contentsOf: layout.resumeDataURL(fileName: "lost.bin", network: .unmetered)) == Data("resume".utf8))
+        #expect(!exists(layout.resumeDataURL(fileName: "lost.bin", network: .any)))
         orphan.cancel()
     }
 
@@ -385,7 +499,7 @@ import MaqsTestSupport
     @Test("a request with a key that is not one path component stops the program")
     func invalidKeyTraps() async {
         await #expect(processExitsWith: .failure) {
-            _ = DownloadSession.Request(url: URL(string: "https://github.com/dl/x")!, key: "../x", expectedBytes: 1)
+            _ = DownloadSession.Request(url: URL(string: "https://github.com/dl/x")!, key: "../x", expectedBytes: 1, network: .any)
         }
     }
     #endif

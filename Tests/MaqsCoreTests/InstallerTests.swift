@@ -33,10 +33,10 @@ import MaqsTestSupport
     }
 
     @discardableResult
-    func run(_ plan: Installer.Plan) async throws -> Observed {
+    func run(_ plan: Installer.Plan, network: DownloadNetwork = .any) async throws -> Observed {
         let progress = Mutex<[DownloadProgress]>([])
         let verifying = Mutex(0)
-        try await installer.run(plan, progress: { p in progress.withLock { $0.append(p) } }, onVerifying: {
+        try await installer.run(plan, network: network, progress: { p in progress.withLock { $0.append(p) } }, onVerifying: {
             verifying.withLock { $0 += 1 }
         })
         return Observed(progress: progress.withLock { $0 }, verifying: verifying.withLock { $0 })
@@ -136,6 +136,33 @@ import MaqsTestSupport
         gate.release()
         _ = try await task.value
         #expect(arrivals.withLock { $0 } == [2: true, 3: true])
+    }
+
+    // MARK: Metered networks
+
+    @Test("an unmetered install asks for every file over unmetered networks only")
+    func anUnmeteredInstallMarksEveryRequest() async throws {
+        let plan = try plan([.trails, .places])
+        try await run(plan, network: .unmetered)
+        #expect(server.requests.count == plan.jobs.count)
+        #expect(server.requests.allSatisfy { !$0.allowsExpensiveNetworkAccess })
+    }
+
+    @Test("a plain install lets every file use any network")
+    func aPlainInstallMarksNone() async throws {
+        let plan = try plan([.trails, .places])
+        try await run(plan)
+        #expect(server.requests.count == plan.jobs.count)
+        #expect(server.requests.allSatisfy { $0.allowsExpensiveNetworkAccess })
+    }
+
+    @Test("a file an install over any network completed is reused by an unmetered one")
+    func completedFileIsReusedOverAnotherNetwork() async throws {
+        let entries = try manifest.testEntries(.trails)
+        try FileManager.default.copyItem(at: try Fixtures.url("test/\(entries[0].file)"), to: downloadURL(entries[0]))
+        try await run(try plan([.trails]), network: .unmetered)
+        #expect(server.requests.map(\.url) == [entries[1].url])
+        #expect(server.requests.map(\.allowsExpensiveNetworkAccess) == [false])
     }
 
     // MARK: Verification
@@ -253,7 +280,7 @@ import MaqsTestSupport
         let urls = plan.jobs.map { downloadURL($0.entry) }
         defer { for url in urls { try? setReadable(true, url) } }
         await #expect(throws: DownloadError.network(statusCode: nil)) {
-            try await installer.run(plan, progress: { _ in }, onVerifying: { for url in urls { try? setReadable(false, url) } })
+            try await installer.run(plan, network: .any, progress: { _ in }, onVerifying: { for url in urls { try? setReadable(false, url) } })
         }
         for url in urls { #expect(exists(url)) }
         try expectNothingInstalled()

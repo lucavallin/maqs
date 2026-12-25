@@ -297,7 +297,7 @@ import MaqsTestSupport
         let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled,
                             userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
         session.urlSession(other, task: orphan, didCompleteWithError: error)
-        #expect(try Self.protection(of: layout.resumeDataURL(fileName: "lost.bin")) == .completeUntilFirstUserAuthentication)
+        #expect(try Self.protection(of: layout.resumeDataURL(fileName: "lost.bin", network: .any)) == .completeUntilFirstUserAuthentication)
         orphan.cancel()
     }
 

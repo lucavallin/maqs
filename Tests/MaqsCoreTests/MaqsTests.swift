@@ -183,6 +183,62 @@ import MaqsTestSupport
         await #expect(throws: MaqsError.download(.cancelled)) { try await task.value }
     }
 
+    // MARK: Metered networks
+
+    /// Whether each request for a file of the `test` region's trails could use an expensive network, in order.
+    func expensiveAllowed() throws -> [Bool] {
+        let urls = Set(try manifest.testEntries(.trails).map(\.url))
+        return server.requests.filter { $0.url.map(urls.contains) == true }.map(\.allowsExpensiveNetworkAccess)
+    }
+
+    @Test("an install that joins a running one keeps the networks of the first call")
+    func joiningKeepsTheFirstNetwork() async throws {
+        let maqs = try maqs(layers: [.trails])
+        _ = try await maqs.refreshCatalog()
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = try manifest.testEntries(.trails).map { routeHeld($0, on: server, gate: gate, body: try fixture($0)) }
+        let first = Task { try await maqs.install(test, network: .unmetered) }
+        await waitForRequests(reached)
+        let second = try #require(try await maqs.startInstall(test, network: .any))
+        gate.release()
+        try await first.value
+        try await second.value
+        #expect(try expensiveAllowed() == [false, false])
+        #expect(await maqs.installedPack(test) != nil)
+    }
+
+    @Test("an install called after cancelInstall goes over the networks of the new call, and starts afresh")
+    func cancelThenInstallChangesIt() async throws {
+        let maqs = try maqs(layers: [.trails])
+        _ = try await maqs.refreshCatalog()
+        let gate = StubGate()
+        defer { gate.release() }
+        let first = try await startHeldInstall(maqs, gate: gate)
+        await maqs.cancelInstall(test)
+        try await maqs.install(test, network: .unmetered)
+        await #expect(throws: MaqsError.download(.cancelled)) { try await first.value }
+        #expect(try expensiveAllowed() == [true, true, false, false])
+        #expect(await maqs.installedPack(test) != nil)
+    }
+
+    @Test("remove, and a refresh whose manifest no longer names the file, delete the resume data of either choice",
+          arguments: [DownloadNetwork.any, .unmetered])
+    func removeDeletesBothKindsOfResumeData(network: DownloadNetwork) async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        let layout = StorageLayout(root: tmp.url)
+        let entry = try manifest.testEntry(.trails)
+        let own = layout.resumeDataURL(fileName: "\(entry.sha256)-\(entry.file)", network: network)
+        let stale = layout.resumeDataURL(fileName: String(repeating: "0", count: 64) + "-old.v1.sqlite", network: network)
+        for url in [own, stale] { try Data("x".utf8).write(to: url) }
+        _ = try await maqs.refreshCatalog(policy: .always)
+        #expect(exists(own))
+        #expect(!exists(stale))
+        try await maqs.remove(test)
+        #expect(!exists(own))
+    }
+
     // MARK: Install
 
     /// Ids that break the manifest's rule (lowercase kebab-case, at most 64 characters), path traversals first.
@@ -292,8 +348,8 @@ import MaqsTestSupport
         let reached = routeHeld(main, on: server, gate: gate)
         let first = Task { try await maqs.install(test) }
         await waitForRequests([reached])
-        // What install(_:) waits for, registered while the answer is held, so it can only join the running install.
-        let second = try #require(try await maqs.startInstall(test))
+        // What install(_:network:) waits for, registered while the answer is held, so it can only join the running install.
+        let second = try #require(try await maqs.startInstall(test, network: .any))
         gate.release()
         let failure = MaqsError.download(.checksumMismatch(file: main.file))
         await #expect(throws: failure) { try await first.value }
@@ -746,7 +802,7 @@ private func retryWhileSettling(_ pack: PackID, on maqs: isolated Maqs,
                                 then: @Sendable (isolated Maqs) async throws -> Void = { _ in }) async throws
     -> Task<Void, any Error> {
     maqs.cancelInstall(pack)
-    let retry = try #require(try maqs.startInstall(pack))
+    let retry = try #require(try maqs.startInstall(pack, network: .any))
     try await then(maqs)
     return retry
 }

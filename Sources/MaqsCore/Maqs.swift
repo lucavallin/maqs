@@ -5,9 +5,9 @@ import Foundation
 /// Create one instance per process with a ``MaqsConfiguration``, and never two with the same
 /// ``MaqsConfiguration/backgroundSessionIdentifier``: the system allows one background session per identifier. With a
 /// background session, downloads go on while the app is suspended or not running, but after a relaunch a pack is
-/// installed only when the app calls ``install(_:)`` again for it; the package does not remember which packs the
-/// user asked for. Read ``state`` from SwiftUI, call ``refreshCatalog(policy:)`` to learn what the latest data release
-/// offers, and ``install(_:)`` to download a pack. `MaqsTerrain` and `MaqsData` open the files that
+/// installed only when the app calls ``install(_:network:)`` again for it; the package does not remember which packs
+/// the user asked for. Read ``state`` from SwiftUI, call ``refreshCatalog(policy:)`` to learn what the latest data
+/// release offers, and ``install(_:network:)`` to download a pack. `MaqsTerrain` and `MaqsData` open the files that
 /// ``installedPack(_:)`` returns.
 ///
 /// Installs run one at a time, in call order. A pack waiting for its turn shows ``PackState/queued``, so the app can
@@ -34,7 +34,7 @@ public actor Maqs {
     /// Base packs the app registered from its own bundle in this process.
     private var bundled: [PackID: InstalledPack] = [:]
     /// The newest install of every pack that is queued, running, or waiting for a cancelled install of the pack to
-    /// end. A second ``install(_:)`` of the pack joins it unless it is cancelled.
+    /// end. A second ``install(_:network:)`` of the pack joins it unless it is cancelled.
     private var installs: [PackID: RegisteredInstall] = [:]
     /// Installs in call order: the first one runs, the others wait for their turn.
     private var line: [QueuedInstall] = []
@@ -174,6 +174,12 @@ public actor Maqs {
     /// installs it otherwise. The call joins a transfer of the background session that is still running, or reuses a
     /// file it finished while the app was not running after a size and hash check, instead of downloading it again.
     ///
+    /// `network` says which networks the files may be downloaded over: any, or only those the system does not call
+    /// expensive (``DownloadNetwork/unmetered``). A call that joins an install keeps that install's choice; to change
+    /// it, call ``cancelInstall(_:)`` and install again. A file that is only partly there when the choice changes is
+    /// downloaded from its start; a complete one is used either way. The choice is not remembered: pass it again after
+    /// a relaunch. A transfer still running then with the other choice is replaced when its pack is asked for.
+    ///
     /// After an update the previous files of the changed layers are removed, so a URL from an earlier
     /// ``InstalledPack`` that was not opened yet may no longer exist: read ``installedPack(_:)`` again after this
     /// returns. A PMTiles archive that is already open stays readable until it is closed. A SQLite file that
@@ -190,15 +196,15 @@ public actor Maqs {
     ///   ``MaqsError/storage(_:)`` when the files cannot be moved into place, or ``StorageError/corruptRecord(_:)``
     ///   when the pack's `pack.json` was written by a newer version of the package: nothing is downloaded, its files
     ///   stay, and ``remove(_:)`` deletes them. Whatever was installed before stays.
-    public func install(_ pack: PackID) async throws {
-        try await startInstall(pack)?.value
+    public func install(_ pack: PackID, network: DownloadNetwork = .any) async throws {
+        try await startInstall(pack, network: network)?.value
     }
 
-    /// The install ``install(_:)`` waits for: the pack's install to join, or a new one, registered before this
+    /// The install ``install(_:network:)`` waits for: the pack's install to join, or a new one, registered before this
     /// returns; `nil` for a bundled pack. Synchronous, so no other call runs between the look at `installs` and the
     /// registration, and `installs[pack]` always names the newest install, the one ``cancelInstall(_:)`` and
     /// ``remove(_:)`` reach.
-    func startInstall(_ pack: PackID) throws -> Task<Void, any Error>? {
+    func startInstall(_ pack: PackID, network: DownloadNetwork) throws -> Task<Void, any Error>? {
         // No manifest can list an invalid id, so this is the answer it would get anyway, before the id reaches a path.
         guard pack.isValid else { throw MaqsError.download(.notInCatalog(pack)) }
         // The app's own file is installed; there is nothing to download.
@@ -212,14 +218,14 @@ public actor Maqs {
         nextTicket += 1
         // A place in the line in call order; after a cancelled install, once that one has ended.
         if current == nil { line.append(QueuedInstall(ticket: ticket)) }
-        let task = Task { try await self.runInstall(pack, ticket: ticket, after: current) }
+        let task = Task { try await self.runInstall(pack, network: network, ticket: ticket, after: current) }
         installs[pack] = RegisteredInstall(ticket: ticket, task: task)
         return task
     }
 
-    /// Cancels the install of `pack`, queued, running, or waiting for a cancelled one to end; its ``install(_:)``
-    /// throws `cancelled`. Resume data is kept where the server allows it, so the next install continues where this
-    /// one stopped. Does nothing when no install of `pack` is registered.
+    /// Cancels the install of `pack`, queued, running, or waiting for a cancelled one to end; its
+    /// ``install(_:network:)`` throws `cancelled`. Resume data is kept where the server allows it, so the next install
+    /// continues where this one stopped. Does nothing when no install of `pack` is registered.
     public func cancelInstall(_ pack: PackID) {
         installs[pack]?.task.cancel()
     }
@@ -283,11 +289,11 @@ public actor Maqs {
     /// valid.
     ///
     /// Only files on disk at the size their record gives are returned: a layer with a missing or wrong-size file, as a
-    /// device restore can leave, is left out, and with no layer left the pack is not installed. ``install(_:)``
+    /// device restore can leave, is left out, and with no layer left the pack is not installed. ``install(_:network:)``
     /// downloads such a layer again.
     ///
-    /// An update removes the files it replaces: read this again after ``install(_:)`` returns rather than keeping
-    /// URLs from an earlier result that were not opened yet.
+    /// An update removes the files it replaces: read this again after ``install(_:network:)`` returns rather than
+    /// keeping URLs from an earlier result that were not opened yet.
     public func installedPack(_ pack: PackID) -> InstalledPack? {
         guard pack.isValid else { return nil }
         if let bundled = bundled[pack] { return bundled }
@@ -370,7 +376,8 @@ public actor Maqs {
     /// One install, from its place in the line to its final state. Every state change of the pack happens here, in
     /// order, so the last thing published is the outcome. After `predecessor`, a cancelled install of the same pack,
     /// it takes its place in the line only once that one has ended, so their state changes never interleave.
-    private func runInstall(_ pack: PackID, ticket: Int, after predecessor: Task<Void, any Error>?) async throws {
+    private func runInstall(_ pack: PackID, network: DownloadNetwork, ticket: Int,
+                            after predecessor: Task<Void, any Error>?) async throws {
         defer {
             // A newer install registered after this one was cancelled stays registered.
             if installs[pack]?.ticket == ticket { installs[pack] = nil }
@@ -394,7 +401,7 @@ public actor Maqs {
             // Planned again: a refresh may have replaced the manifest while this install waited.
             let plan = try makePlan(pack)
             await publish { $0.packs[pack] = .downloading(DownloadProgress(bytesReceived: 0, totalBytes: plan.totalBytes)) }
-            try await download(plan, for: pack)
+            try await download(plan, for: pack, network: network)
             let installed = bundled[pack] ?? store.installedPack(from: plan.record)
             let catalog = buildCatalog()
             await publish {
@@ -420,7 +427,7 @@ public actor Maqs {
 
     /// Runs `plan`, applying its progress to the state on the main actor. Returns once every event has been applied,
     /// so nothing from this install reaches the state after its outcome.
-    private func download(_ plan: Installer.Plan, for pack: PackID) async throws {
+    private func download(_ plan: Installer.Plan, for pack: PackID, network: DownloadNetwork) async throws {
         // Progress is cumulative and `verifying` comes last, so when the main actor falls behind only the newest
         // events matter.
         let (events, sink) = AsyncStream.makeStream(of: InstallEvent.self, bufferingPolicy: .bufferingNewest(64))
@@ -439,7 +446,8 @@ public actor Maqs {
             }
         }
         do {
-            try await installer.run(plan, progress: { sink.yield(.progress($0)) }, onVerifying: { sink.yield(.verifying) })
+            try await installer.run(plan, network: network, progress: { sink.yield(.progress($0)) },
+                                    onVerifying: { sink.yield(.verifying) })
         } catch {
             sink.finish()
             await applier.value
@@ -552,7 +560,7 @@ public actor Maqs {
         let inUse = installs.keys.filter { $0 != pack }.reduce(into: Set<String>()) { $0.formUnion(downloadKeys(of: $1)) }
         let fileManager = FileManager.default
         for key in downloadKeys(of: pack).subtracting(inUse) {
-            for url in [store.layout.downloadURL(fileName: key), store.layout.resumeDataURL(fileName: key)]
+            for url in [store.layout.downloadURL(fileName: key)] + store.layout.resumeDataURLs(fileName: key)
             where fileManager.fileExists(atPath: url.path(percentEncoded: false)) {
                 do {
                     try fileManager.removeItem(at: url)
