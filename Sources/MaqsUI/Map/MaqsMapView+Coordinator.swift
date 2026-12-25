@@ -84,7 +84,8 @@ extension MaqsMapView {
         @ObservationIgnored var nextMove: CameraMove?
         /// The mode MapLibre has flown to the location in. It flies once in a mode, and glides to the fixes after that.
         @ObservationIgnored var flownMode = MLNUserTrackingMode.none
-        /// Who sets the tracking mode now; nil when it is MapLibre itself, for a gesture.
+        /// Who sets the tracking mode now; nil when it is MapLibre itself, for a gesture, or
+        /// ``replaceLocationView(at:)``, whose location was off just before.
         @ObservationIgnored private var modeSetter: ModeSetter?
         private enum ModeSetter { case map, flightRemoval }
         /// Whether the view has been laid out with a size. Until then MapLibre counts 64 points a side, so the camera
