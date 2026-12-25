@@ -458,6 +458,22 @@ import MaqsTestSupport
         #expect(server.requests.count == 2)
     }
 
+    @Test("a stopped task is not joined by the next download over its networks, whether its resume data is kept or not",
+          arguments: [true, false])
+    func stoppedTaskIsNotJoined(keepingResumeData: Bool) async throws {
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld("y.bin", body: "fresh", gate: gate)
+        let session = session()
+        let restored = startRestored("y.bin", network: .any, on: session)
+        await waitForRequests([reached])
+        await session.stopRestoredTasks(keepingResumeData: keepingResumeData) { key, _ in key == "y.bin" }
+        #expect(restored.state != .running)
+        try await session.download(request("y.bin")) { _ in }
+        #expect(try downloaded("y.bin") == "fresh")
+        #expect(server.requests.count == 2)
+    }
+
     @Test("a task with no caller that fails keeps its resume data for downloads over the same networks")
     func orphanFailureKeepsItsNetwork() throws {
         let session = session()

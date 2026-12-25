@@ -116,7 +116,8 @@ public actor Maqs {
     /// Loads the latest manifest (per `policy`) and publishes its catalog in ``MaqsState/catalog``.
     ///
     /// After a successful refresh, and only while no install is queued or running, downloads that no entry of the
-    /// manifest names are deleted with their resume data.
+    /// manifest names are deleted with their resume data, and transfers of such files that were still running from
+    /// before a relaunch are stopped.
     ///
     /// Refreshes run one at a time, in call order: a call made while another runs starts once that one has ended, so
     /// two answers never mix in the cache and the later call's answer is the one that stays.
@@ -150,7 +151,7 @@ public actor Maqs {
             throw failure
         }
         manifest = loaded
-        pruneDownloads(keeping: loaded.manifest)
+        await pruneDownloads(keeping: loaded.manifest)
         let catalog = catalog(from: loaded)
         await publish {
             $0.catalog = catalog
@@ -179,9 +180,10 @@ public actor Maqs {
     /// expensive (``DownloadNetwork/unmetered``). A call that joins an install keeps that install's choice; to change
     /// it, call ``cancelInstall(_:)`` and install again. A file that is only partly there when the choice changes is
     /// downloaded from its start; a complete one is used either way. The choice is not remembered: pass it again after
-    /// a relaunch. A transfer still running from before may use any network until then: an unmetered call stops it at
-    /// once, also while the pack is queued, and the file starts over. A call for any network lets an unmetered one go
-    /// on, and replaces it if it has not finished when the pack's turn comes.
+    /// a relaunch. A transfer still running from before may use any network until then: an unmetered call stops the
+    /// pack's at once, also while the pack is queued, and the file starts over. A call for any network lets an
+    /// unmetered one go on, and replaces it if it has not finished when the pack's turn comes. Both look only for the
+    /// files the current catalog lists; one a newer catalog dropped is stopped by ``refreshCatalog(policy:)``.
     ///
     /// An unmetered install that waits for a network holds up every later one, also one for any network, because
     /// installs run one at a time. An app that does not want that keeps such a pack back until there is Wi-Fi, or
@@ -231,20 +233,25 @@ public actor Maqs {
     }
 
     /// Cancels the install of `pack`, queued, running, or waiting for a cancelled one to end; its
-    /// ``install(_:network:)`` throws `cancelled`. Resume data is kept where the server allows it, so the next install
-    /// continues where this one stopped. Does nothing when no install of `pack` is registered.
+    /// ``install(_:network:)`` throws `cancelled`. A transfer of the pack that was still running from before a relaunch
+    /// is stopped as well, also when the install was still queued. Resume data is kept where the server allows it, so
+    /// the next install continues where this one stopped. Does nothing when no install of `pack` is registered.
     public func cancelInstall(_ pack: PackID) {
         installs[pack]?.task.cancel()
     }
 
     /// Deletes a downloaded pack, or unregisters a bundled one without touching the app's file. An install of the
-    /// pack that is queued, running or waiting for a cancelled one is cancelled first, and the pack's partial and
-    /// completed downloads under the current manifest are deleted with their resume data.
+    /// pack that is queued, running or waiting for a cancelled one is cancelled first, and so is a transfer of the
+    /// pack that was still running from before a relaunch. The pack's partial and completed downloads under the
+    /// current manifest are deleted with their resume data.
     ///
     /// - Throws: ``MaqsError/storage(_:)``: ``StorageError/invalidPackID(_:)`` for an id that is not valid (nothing is
     ///   deleted); another storage error when the files cannot be deleted, and the state then shows what is left.
     public func remove(_ pack: PackID) async throws {
         guard pack.isValid else { throw MaqsError.storage(.invalidPackID(pack)) }
+        // Before the loop, so nothing suspends between its end and the deletions below.
+        let keys = unsharedDownloadKeys(of: pack)
+        await downloadSession.stopRestoredTasks { key, _ in keys.contains(key) }
         // Wait for the cancelled install to stop, so it cannot write `pack.json` after the files are gone. The newest
         // install ends only after the one it waited for, and one registered meanwhile is cancelled on the next pass.
         while let running = installs[pack]?.task {
@@ -426,6 +433,10 @@ public actor Maqs {
             let settled = cancelled ? settledState(pack) : .failed(failure)
             await publish { $0.packs[pack] = settled }
             if cancelled {
+                // A queued install has not joined them yet. Awaited, so a new install of the pack, which waits for this
+                // one, finds their resume data.
+                let keys = unsharedDownloadKeys(of: pack)
+                await downloadSession.stopRestoredTasks(keepingResumeData: true) { key, _ in keys.contains(key) }
                 logger.info("install of \(pack.directoryName, privacy: .private) cancelled")
             } else {
                 logger.error("install of \(pack.directoryName, privacy: .private) failed: \(failure.caseDescription, privacy: .public)")
@@ -532,13 +543,25 @@ public actor Maqs {
         }
     }
 
-    /// Deletes every file in the downloads folder that no entry of `manifest` names, resume data included. Keys are
+    /// Deletes every file in the downloads folder that no entry of `manifest` names, resume data included, then stops
+    /// the transfers of such files left from before a relaunch, which no install would ever join. Keys are
     /// `<sha256>-<file>`, so a file is kept when its name starts with a listed SHA-256 and a hyphen. Skipped while an
-    /// install is queued or running: its plan can come from the previous manifest.
-    private func pruneDownloads(keeping manifest: Manifest) {
+    /// install is queued or running: its plan can come from the previous manifest. One registered while the transfers
+    /// are being stopped plans from `manifest`, so it wants none of them.
+    private func pruneDownloads(keeping manifest: Manifest) async {
         guard installs.isEmpty else { return }
         let layers = manifest.regions.map(\.layers) + manifest.base.map(\.layers)
         let listed = Set(layers.flatMap { $0.values.joined() }.map(\.sha256))
+        let isListed: @Sendable (String) -> Bool = { name in
+            let digest = name.prefix { $0 != "-" }
+            return digest.count < name.count && listed.contains(String(digest))
+        }
+        deleteDownloads { !isListed($0) }
+        await downloadSession.stopRestoredTasks { key, _ in !isListed(key) }
+    }
+
+    /// Deletes the files in the downloads folder whose names `isStale` picks.
+    private func deleteDownloads(where isStale: (String) -> Bool) {
         let fileManager = FileManager.default
         let contents: [URL]
         do {
@@ -550,8 +573,7 @@ public actor Maqs {
         var deleted = 0
         for url in contents {
             let name = url.lastPathComponent
-            let digest = name.prefix { $0 != "-" }
-            if digest.count < name.count, listed.contains(String(digest)) { continue }
+            guard isStale(name) else { continue }
             do {
                 try fileManager.removeItem(at: url)
                 deleted += 1
@@ -562,13 +584,11 @@ public actor Maqs {
         if deleted > 0 { logger.info("deleted \(deleted, privacy: .public) stale downloads") }
     }
 
-    /// Deletes the downloads, and their resume data, that an install of `pack` uses under the current manifest, except
-    /// those a queued or running install of another pack still plans to use. A file that is not there is no error;
-    /// one that cannot be deleted is logged and left for the next refresh's pruning.
+    /// Deletes the downloads, and their resume data, of ``unsharedDownloadKeys(of:)``. A file that is not there is no
+    /// error; one that cannot be deleted is logged and left for the next refresh's pruning.
     private func deleteDownloads(of pack: PackID) {
-        let inUse = installs.keys.filter { $0 != pack }.reduce(into: Set<String>()) { $0.formUnion(downloadKeys(of: $1)) }
         let fileManager = FileManager.default
-        for key in downloadKeys(of: pack).subtracting(inUse) {
+        for key in unsharedDownloadKeys(of: pack) {
             for url in [store.layout.downloadURL(fileName: key)] + store.layout.resumeDataURLs(fileName: key)
             where fileManager.fileExists(atPath: url.path(percentEncoded: false)) {
                 do {
@@ -578,6 +598,12 @@ public actor Maqs {
                 }
             }
         }
+    }
+
+    /// The download keys of `pack`, except those a queued or running install of another pack still plans to use.
+    private func unsharedDownloadKeys(of pack: PackID) -> Set<String> {
+        let inUse = installs.keys.filter { $0 != pack }.reduce(into: Set<String>()) { $0.formUnion(downloadKeys(of: $1)) }
+        return downloadKeys(of: pack).subtracting(inUse)
     }
 
     /// The download keys (`<sha256>-<file>`, as the installer names them) of every file an install of `pack` would

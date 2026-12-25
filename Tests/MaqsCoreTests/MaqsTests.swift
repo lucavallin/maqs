@@ -183,6 +183,30 @@ import MaqsTestSupport
         await #expect(throws: MaqsError.download(.cancelled)) { try await task.value }
     }
 
+    @Test("a refresh stops a restored transfer of a file the new manifest does not list, and leaves a listed one running",
+          arguments: [DownloadNetwork.any, .unmetered])
+    func refreshStopsUnlistedTransfers(network: DownloadNetwork) async throws {
+        let maqs = try maqs()
+        let gate = StubGate()
+        defer { gate.release() }
+        let entry = try manifest.testEntry(.trails)
+        // The same file under another digest, as an older release listed it.
+        let keys = [String(repeating: "0", count: 64) + "-\(entry.file)", "\(entry.sha256)-\(entry.file)"]
+        let reached = routeHeld(entry, on: server, gate: gate)
+        let restored = keys.map { key in
+            var request = URLRequest(url: entry.url)
+            request.allowsExpensiveNetworkAccess = network == .any
+            let task = maqs.downloadSession.urlSession.downloadTask(with: request)
+            task.taskDescription = key
+            task.resume()
+            return task
+        }
+        await waitForRequests([reached, reached])
+        _ = try await maqs.refreshCatalog()
+        // Both answers are still held, so only a cancellation can have stopped one.
+        #expect(restored.map { $0.state == .running } == [false, true])
+    }
+
     // MARK: Metered networks
 
     /// Whether each request for a file of the `test` region's trails could use an expensive network, in order.

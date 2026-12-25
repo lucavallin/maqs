@@ -266,6 +266,53 @@ import MaqsTestSupport
         #expect(await maqs.installedPack(base) != nil)
     }
 
+    @Test("cancelling a queued install stops a restored transfer of the pack and leaves the running install alone",
+          arguments: [DownloadNetwork.any, .unmetered])
+    func cancelQueuedStopsRestored(network: DownloadNetwork) async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        let regionEntry = try #require(manifest.regions[0].entries(for: .basemap)?.first)
+        let baseEntry = try #require(manifest.base[0].entries(for: .basemap)?.first)
+        let body = try Data(contentsOf: try Fixtures.url("test/test-basemap.v1.pmtiles"))
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = [regionEntry, baseEntry].map { routeHeld($0, on: server, gate: gate, body: body) }
+        let restored = try startRestoredBase(maqs, network: network)
+        let first = Task { try await maqs.install(region) }
+        await waitForRequests(reached)
+        let queued = Task { try await maqs.install(base, network: .any) }
+        try await waitUntil { maqs.state.packs[base] == .queued }
+        #expect(restored.state == .running)
+
+        await maqs.cancelInstall(base)
+        await #expect(throws: MaqsError.download(.cancelled)) { try await queued.value }
+        // Its answer is still held, so only a cancellation can have stopped it.
+        #expect(restored.state != .running)
+        gate.release()
+        try await first.value
+        #expect(await maqs.installedPack(region) != nil)
+        #expect(!exists(StorageLayout(root: tmp.url).downloadURL(fileName: try baseKey())))
+    }
+
+    @Test("remove stops a restored transfer of the pack that no install waits for, and leaves one of another pack running",
+          arguments: [DownloadNetwork.any, .unmetered])
+    func removeStopsRestored(network: DownloadNetwork) async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        let entry = try #require(manifest.base[0].entries(for: .basemap)?.first)
+        let gate = StubGate()
+        defer { gate.release() }
+        let reached = routeHeld(entry, on: server, gate: gate)
+        let restored = try startRestoredBase(maqs, network: network)
+        await waitForRequests([reached])
+
+        try await maqs.remove(region)
+        #expect(restored.state == .running)
+        try await maqs.remove(base)
+        #expect(restored.state != .running)
+        #expect(maqs.state.packs[base] == .notInstalled)
+    }
+
     @Test("a queued install cancelled ends at once while the running one goes on; the next queued one runs after it")
     func cancelQueued() async throws {
         let maqs = try maqs()

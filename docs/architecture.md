@@ -160,6 +160,7 @@ A pack is `queued` only while another pack's install runs. `cancelInstall(_:)` r
 - An install that joins one queued or running keeps the first call's choice. To change it, the app cancels and installs again.
 - Resume data is used only for the choice it came from. Each choice has a file of its own, and a new task for one deletes the other's. A file that was partly there starts over; one that is complete is used either way.
 - A task the system restored after a relaunch is joined when its request has the choice of the new call. Otherwise it is cancelled, its resume data is dropped, and a new task takes its place. For an unmetered install the cancelling happens as soon as the install is registered, also while the pack is `queued`, because the old task may be on mobile data. For an install over any network it waits for the pack's turn: until then an unmetered task goes on, and its file is used if it finishes. Between the launch and the app's call the package does not know the choice, so a task goes on with the old one.
+- A restored task nobody wants any more is stopped: by `cancelInstall`, also while the pack is `queued`, which keeps its resume data; by `remove`, which keeps nothing; and by a catalog refresh when the manifest no longer lists its file, unless an install is queued or running.
 
 An unmetered install that waits for a network stays at the front of the line, and every later install waits behind it, also one over any network. An app that does not want that keeps such a pack back until there is Wi-Fi, or cancels it.
 
