@@ -175,7 +175,7 @@ final class DemoModel {
                 try await maqs.install(pack)
             } catch MaqsError.download(.cancelled) {
                 // The user cancelled it; what was installed before stays.
-                logger.info("install of \(String(describing: pack), privacy: .public) cancelled")
+                logger.info("install of \(String(describing: pack), privacy: .private) cancelled")
             } catch {
                 switch error {
                 case MaqsError.download(.noCatalog), MaqsError.download(.notInCatalog), MaqsError.download(.layerUnreadable):
@@ -184,7 +184,7 @@ final class DemoModel {
                     // also fails its state; both then say so.
                     report("The region could not be downloaded", error)
                 default:
-                    logger.error("install of \(String(describing: pack), privacy: .public) ended: \(error.localizedDescription, privacy: .public)")
+                    logger.error("install of \(String(describing: pack), privacy: .private) ended: \(error.localizedDescription, privacy: .private)")
                 }
             }
             // Installed, failed, refused or cancelled: none of them is asked for again at the next launch. If the user
@@ -367,7 +367,7 @@ final class DemoModel {
         do throws(QueryError) {
             return try await trails.search(text, near: map.camera.center, limit: 50)
         } catch {
-            logger.error("trail search failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("trail search failed: \(error.localizedDescription, privacy: .private)")
             throw error
         }
     }
@@ -520,7 +520,7 @@ final class DemoModel {
     // MARK: Messages
 
     private func report(_ summary: String, _ error: any Error) {
-        logger.error("\(summary, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        logger.error("\(summary, privacy: .public): \(error.localizedDescription, privacy: .private)")
         message = "\(summary): \(error.localizedDescription)"
     }
 }

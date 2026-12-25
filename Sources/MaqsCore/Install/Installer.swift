@@ -103,7 +103,7 @@ struct Installer: Sendable {
         onVerifying()
         try signposter.withIntervalSignpost(
             "verify", id: signposter.makeSignpostID(),
-            "\(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes"
+            "\(plan.jobs.count, privacy: .public) files, \(total, privacy: .private) bytes"
         ) {
             for job in plan.jobs {
                 if Task.isCancelled { throw DownloadError.cancelled }
@@ -113,7 +113,7 @@ struct Installer: Sendable {
         do {
             try signposter.withIntervalSignpost(
                 "move", id: signposter.makeSignpostID(),
-                "\(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes"
+                "\(plan.jobs.count, privacy: .public) files, \(total, privacy: .private) bytes"
             ) {
                 for job in plan.jobs {
                     try store.moveIntoPlace(from: store.layout.downloadURL(fileName: job.key),
@@ -129,7 +129,7 @@ struct Installer: Sendable {
             throw error
         }
         store.sweep(plan.id)
-        logger.info("installed \(plan.id.directoryName, privacy: .private): \(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes")
+        logger.info("installed \(plan.id.directoryName, privacy: .private): \(plan.jobs.count, privacy: .public) files, \(total, privacy: .private) bytes")
     }
 
     /// Reuses a completed file in `downloads/` when its size and hash match, and throws when it cannot be read;
