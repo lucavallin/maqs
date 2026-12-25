@@ -99,7 +99,7 @@ final class DemoModel {
             return
         } catch {
             // The cached or bundled copy stays in use.
-            logger.error("sources.json not refreshed: \(error.localizedDescription, privacy: .public)")
+            logger.error("sources.json not refreshed: \(error.localizedDescription, privacy: .private)")
         }
         await refreshCatalog(policy: .ifStale)
         if Task.isCancelled {
@@ -146,7 +146,7 @@ final class DemoModel {
             // The scene or the pull-to-refresh that asked has gone; the previous catalog stays.
             return
         } catch {
-            logger.error("catalog not refreshed: \(error.localizedDescription, privacy: .public)")
+            logger.error("catalog not refreshed: \(error.localizedDescription, privacy: .private)")
         }
     }
 
@@ -477,7 +477,7 @@ final class DemoModel {
             // A newer bearing replaced this one; its result is the one to draw.
             return
         } catch {
-            logger.error("sight line not computed: \(error.localizedDescription, privacy: .public)")
+            logger.error("sight line not computed: \(error.localizedDescription, privacy: .private)")
             // Cancelled while it failed: a newer bearing or a closed sheet owns the map and the sheet now.
             guard !Task.isCancelled else { return }
             failSightLine("The sight line could not be computed: \(error.localizedDescription)")
