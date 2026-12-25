@@ -2130,3 +2130,25 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **`allowsCellularAccess`:** it leaves out a personal hotspot, which is somebody's mobile data too.
 - **Checking the network with `NWPathMonitor` before an install:** the network changes while a download runs, and an app in the background would not see it.
 - **Using resume data of the other choice:** the task would download over the networks of its first request.
+
+## 0044 — A legend's marks, drawn as the map draws them
+
+**Date:** 2026-12-25 · **Status:** accepted; checked on the simulator, not yet on a phone
+
+**Context.** An app that explains its map in a legend has to show the marks the map draws: a muted marker beside a plain one, the active line beside a hidden one. Until now it could only copy them, from the README's numbers or a screenshot, and a copy says nothing once the package draws them differently. A legend that disagrees with the map is worse than none, because it is what the user trusts.
+
+**Decision.**
+- **A marker comes as the image the map draws.** `MaqsMap.image(of:selected:dark:)` hands over what `MarkerImages` draws for a `MapMarker`, in the map's accent for the scheme asked for: the circle, the ring, the shadow, a muted marker's grey, an artwork at half its opacity. A marker is already an image on the map, and drawing it again from values would mean a second implementation of the circle, the counts and the plates.
+- **A line comes as its strokes, values the app draws.** `MaqsMap.strokes(of:active:dark:)` gives `[MapLine.Stroke]`, bottom first, one for each layer that draws the line: a colour, an opacity, a width, a blur and dashes, in points, with round caps and joins. A legend sets its own length and its own layout, and an image of a line has neither. The values are SwiftUI's, never MapLibre's.
+- **One source for the map and the legend.** The widths, margins, opacities, the blur and the dashes move into `LinePaint`, which the assembler's `maqs-lines-*` layers read and the strokes are made from. A test reads every stroke back from the paint of the layer that draws it, in light and dark, active or not, for lines with and without their own colour, width, casing and glow.
+- **The scheme is a parameter.** As for still pictures, the app says light or dark: the map's scheme can differ from the app's, and a legend shows the map's.
+- **Room to grow.** `Stroke` has no public initialiser, so a later version can give it a property, and a line can come with more or fewer strokes when its look changes. An app that draws every stroke it gets, by every property it knows, keeps drawing what the map draws.
+
+**Consequences.**
+- How closely a legend's drawing matches the map's depends on the app's own drawing: MapLibre blurs, dashes and caps a line by its own rules, and SwiftUI's need not be the same. The values say what the map asks MapLibre for, not what it puts on screen.
+- `TrackLayers` draws tracks from its own copy of the same numbers; a track has no strokes for a legend, since none was asked for.
+- A marker's label is not part of its image: the map draws it with MapLibre's text, which a legend writes itself.
+
+**Rejected.**
+- **An image of a line sample:** fixed in length and size, so it would not follow a legend's layout or Dynamic Type.
+- **The colours and widths as public constants:** they are not enough without the rules that combine them (which lines glow, where the edge goes, what a line's own width changes), and every app would write those rules again.

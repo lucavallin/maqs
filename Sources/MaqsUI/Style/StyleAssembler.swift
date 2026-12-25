@@ -151,7 +151,7 @@ enum StyleAssembler {
             let colors = MapPalette.scheme(dark: content.dark)
             accent = content.accentHex
             casing = MapPalette.hex(colors.casing)
-            hiddenLine = MapPalette.rgba(colors.text, alpha: 0.5)
+            hiddenLine = MapPalette.rgba(colors.text, alpha: LinePaint.hiddenOpacity)
             solidLine = MapPalette.hex(colors.grey)
             text = MapPalette.hex(colors.text)
         }
@@ -164,9 +164,9 @@ enum StyleAssembler {
     private static func ownColor(else color: String) -> [Any] { ["coalesce", ["get", "maqs_color"], color] }
     /// The line's own width, else `width`.
     private static func ownWidth(else width: Int) -> [Any] { ["coalesce", ["get", "maqs_width"], width] }
-    /// `points` more than the line's width, for what lies under it. A line without a width of its own counts 4 points,
-    /// the active one too, so both lie on the same casing.
-    private static func wider(by points: Int) -> [Any] { ["+", ownWidth(else: 4), points] }
+    /// `points` more than the line's width, for what lies under it. A line without a width of its own counts
+    /// `LinePaint.width`, the active one too, so both lie on the same casing.
+    private static func wider(by points: Int) -> [Any] { ["+", ownWidth(else: LinePaint.width), points] }
 
     private static func line(
         _ id: String, source: String, sourceLayer: String? = nil, filter: Any? = nil, paint: JSON
@@ -298,25 +298,28 @@ enum StyleAssembler {
         let unselected: [Any] = ["!=", ["get", "maqs_selected"], true]
         var layers: [JSON] = [
             line("maqs-lines-hidden", source: "maqs-lines", filter: ["==", ["get", "maqs_style"], "hidden"] as [Any], paint: [
-                "line-color": palette.hiddenLine, "line-width": 3, "line-dasharray": [1.333, 1.667],
+                "line-color": palette.hiddenLine, "line-width": LinePaint.hiddenWidth, "line-dasharray": LinePaint.hiddenDash,
             ]),
         ]
         if inputs.content.dark {
             layers.append(line("maqs-lines-glow", source: "maqs-lines", filter: ["all", isSolid(), ["==", ["get", "maqs_glow"], true]] as [Any], paint: [
-                "line-color": ownColor(else: palette.accent), "line-opacity": 0.6, "line-width": wider(by: 8), "line-blur": 6,
+                "line-color": ownColor(else: palette.accent), "line-opacity": LinePaint.glowOpacity,
+                "line-width": wider(by: LinePaint.glowMargin), "line-blur": LinePaint.glowBlur,
             ]))
         } else {
             layers.append(line("maqs-lines-casing-edge", source: "maqs-lines", filter: cased, paint: [
-                "line-color": palette.text, "line-opacity": 0.25, "line-width": wider(by: 5),
+                "line-color": palette.text, "line-opacity": LinePaint.edgeOpacity, "line-width": wider(by: LinePaint.edgeMargin),
             ]))
         }
         layers += [
-            line("maqs-lines-casing", source: "maqs-lines", filter: cased, paint: ["line-color": palette.casing, "line-width": wider(by: 4)]),
+            line("maqs-lines-casing", source: "maqs-lines", filter: cased, paint: [
+                "line-color": palette.casing, "line-width": wider(by: LinePaint.casingMargin),
+            ]),
             line("maqs-lines-solid", source: "maqs-lines", filter: ["all", isSolid(), ["!=", ["get", "maqs_active"], true]] as [Any], paint: [
-                "line-color": ownColor(else: palette.solidLine), "line-width": ownWidth(else: 4),
+                "line-color": ownColor(else: palette.solidLine), "line-width": ownWidth(else: LinePaint.width),
             ]),
             line("maqs-lines-active", source: "maqs-lines", filter: ["all", isSolid(), active] as [Any], paint: [
-                "line-color": ownColor(else: palette.accent), "line-width": ownWidth(else: 5),
+                "line-color": ownColor(else: palette.accent), "line-width": ownWidth(else: LinePaint.activeWidth),
             ]),
             markerLayer("maqs-markers-ranked", filter: ["all", ["has", "maqs_rank"], unselected] as [Any], palette, ranked: true),
             markerLayer("maqs-markers", filter: ["all", ["!", ["has", "maqs_rank"]], unselected] as [Any], palette),

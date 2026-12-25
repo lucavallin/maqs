@@ -317,6 +317,8 @@ A `MapArea` fills polygons, holes left open: municipalities by a number of the a
 
 A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. For an image with a light and a dark variant, set the insets in the asset catalog instead (an image's Alignment), since the copy `withAlignmentRectInsets(_:)` makes no longer follows the scheme. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
 
+For a legend, `image(of:selected:dark:)` gives the image the map draws for a marker, and `strokes(of:active:dark:)` the strokes it draws for a line, bottom first: each a colour, an opacity, a width, a blur and dashes, in points, along the middle of the line with round caps and joins. Both come from the code that draws the map, in its accent, so a legend made from them cannot disagree with it: `Image(uiImage: map.image(of: MapMarker(id: "hidden", coordinate: here, isHidden: true), dark: colorScheme == .dark))` shows what a muted marker looks like. Draw every stroke you get, since a later version may draw a line with more or fewer.
+
 `movingMarker` is one more marker, for a position that plays back: set it as often as 30 times a second, and only it is drawn again. Give each step the same content, with the same `UIImage`, so the map looks at the image once. It lies above every other marker, takes no taps (`onTap` reports what lies under it), shows no label, and VoiceOver leaves it out, so say where the position is in your own views. It jumps from step to step, and nil removes it. Still pictures don't draw it.
 
 The user's location can be the app's own image too: set `userLocationImage`, and nil brings MapLibre's blue dot back. It is centred on the location, stays upright however the map turns or tilts, and follows the same rules as an artwork: its own size up to 256 points, the variant for the map's scheme, a shadow kept out of the middle by its alignment insets. It shows no arrow for the heading or course and no ring for an inaccurate location, which the dot does. It can change while the map follows the location.
@@ -673,6 +675,7 @@ MaqsUI/
 │   ├── MaqsMap+Style.swift        # builds the light and dark styles off the main actor; credits, gateway set-up
 │   ├── MaqsMap+TileCache.swift    # clearTileCache(): erases MapLibre's tile cache, which every map shares
 │   ├── MaqsMap+ZoomPan.swift      # zoom(by:) and pan(by:), for buttons, keys and screens without touch
+│   ├── MaqsMap+Legend.swift       # image(of:) and strokes(of:): a marker and a line as the map draws them, for a legend
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
 │   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
 │   ├── MaqsMapView+Markers.swift  # the markers in the loaded style, set only when they change, with their images
@@ -715,6 +718,8 @@ MaqsUI/
 │   ├── StyleAssembler.swift       # the one style JSON the map loads: base style, sources, overlays, content
 │   ├── StyleAssembler+Snapshot.swift # that style for a still picture: the content in it, its URLs marked
 │   ├── MapPalette.swift           # the package's own colours, light and dark, for the style and the markers
+│   ├── LinePaint.swift            # how the app's lines are drawn: the widths and opacities the style writes, and a
+│   │                              #   legend's strokes from the same values
 │   ├── StyleInputs.swift          # what the assembler takes besides the base style: tile templates, overlay
 │   │                              #   files, the content style
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
@@ -736,7 +741,7 @@ MaqsUI/
 │   ├── CreditsLabel.swift         # the credits written on a still picture
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
-├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine, MapTrack, MapMarker,
+├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine and its Stroke, MapTrack, MapMarker,
 │                                  #   MarkerContent, MarkerArtwork, MapOverlays, OverlayFeature, MapTap, MapHit,
 │                                  #   MapGestures, MapCamera, FollowMode, UserLocationMode, Connectivity, MapCredit,
 │                                  #   MapError, PointOfInterest, MapSnapshotRequest and MapSnapshot
@@ -786,6 +791,7 @@ Tests/
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, areas, lines,
     │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
     │                               #   templates, the pause, region offers, style loads, tap runs, pans, the camera,
+    │                               #   a legend's marker images and line strokes against the map's,
     │                               #   tiles and queue of still pictures; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution),
     │                               #   the tiles MapLibre cuts for the markers

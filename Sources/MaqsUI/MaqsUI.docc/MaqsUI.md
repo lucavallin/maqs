@@ -50,6 +50,12 @@ localizes switches on the cases it has a text for. Any version, a minor one too,
 - ``OverlayFeature``
 - ``PointOfInterest``
 
+### Legends
+
+- ``MaqsMap/image(of:selected:dark:)``
+- ``MaqsMap/strokes(of:active:dark:)``
+- ``MapLine/Stroke``
+
 ### Still pictures
 
 - ``MapSnapshotter``
