@@ -39,7 +39,7 @@ extension MaqsMapView {
         @ObservationIgnored private weak var shownMap: MaqsMap?
         /// What MapLibre was handed and what loaded. SwiftUI applies the style on every update, so observation ignores
         /// it and sees ``loadedStyle`` instead.
-        @ObservationIgnored private var styleLoad = StyleLoadState()
+        @ObservationIgnored private(set) var styleLoad = StyleLoadState()
         /// The style that last loaded, for whoever waits on the map.
         private(set) var loadedStyle: String?
         /// The marker images in the loaded style: those of the markers last set, which a marker update keeps to. A style
@@ -435,6 +435,7 @@ extension MaqsMapView {
             loadTracks(into: style, dark: dark)
             showMarkers(on: style)
             showSelectedOverlayFeature(on: style)
+            showUserLocationImage()
             styleLoads += 1
             idlesSinceStyleLoad = 0
             map?.styleDidLoad()
@@ -491,6 +492,11 @@ extension MaqsMapView {
         func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
             if animated, startsWithAFlight(mode) { flownMode = .none } else { flownMode = mode }
             map?.followModeDidChange(FollowMode(mode))
+        }
+
+        /// Called when the location turns on; nil leaves it to MapLibre's own view. The map has no other annotations.
+        func mapView(_ mapView: MLNMapView, viewFor annotation: any MLNAnnotation) -> MLNAnnotationView? {
+            annotation is MLNUserLocation ? userLocationImage.map(LocationImageView.init) : nil
         }
 
         /// MapLibre turns the location off when the system denies it and does not turn it on again when the user

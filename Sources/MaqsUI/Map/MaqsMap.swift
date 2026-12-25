@@ -155,12 +155,13 @@ struct MapStyles: Sendable, Equatable {
         didSet { if contentInsets != oldValue { coordinator?.showContentInsets() } }
     }
 
-    /// Whether and from where the map shows the user's location, in the location blue. The map never asks for
-    /// permission; the app does. One prompt can still come from MapLibre: when the app's Info.plist declares
-    /// `NSLocationTemporaryUsageDescriptionDictionary` with an `MLNAccuracyAuthorizationDescription` purpose, MapLibre
-    /// may ask for temporary full accuracy. With ``UserLocationMode/system`` the location shows once the app has
-    /// permission, and again when the user allows it after denying it; with ``UserLocationMode/provided`` it is what
-    /// the app passes to ``provide(_:)``. Hiding the location stops following it.
+    /// Whether and from where the map shows the user's location, in the location blue or as the app's own
+    /// ``userLocationImage``. The map never asks for permission; the app does. One prompt can still come from
+    /// MapLibre: when the app's Info.plist declares `NSLocationTemporaryUsageDescriptionDictionary` with an
+    /// `MLNAccuracyAuthorizationDescription` purpose, MapLibre may ask for temporary full accuracy. With
+    /// ``UserLocationMode/system`` the location shows once the app has permission, and again when the user allows it
+    /// after denying it; with ``UserLocationMode/provided`` it is what the app passes to ``provide(_:)``. Hiding the
+    /// location stops following it.
     public var userLocation: UserLocationMode = .hidden {
         // Applied to the view at once, not at SwiftUI's next update, because `follow(_:)` and `provide(_:)` act on
         // the view in the same turn and need its location manager in place.
@@ -170,6 +171,24 @@ struct MapStyles: Sendable, Equatable {
             coordinator?.showUserLocation()
             if userLocation == .hidden { followOnceShown(.none) }
         }
+    }
+
+    /// The app's own image for the user's location; nil, as at first, for MapLibre's blue dot.
+    ///
+    /// The image is centred on the location and stays upright on the screen however the map turns or tilts. It is drawn as
+    /// a ``MarkerArtwork``'s is: at its own size in points, up to 256 a side, in the variant for the map's scheme, and
+    /// placed by its alignment rect, so that a shadow the image's `alignmentRectInsets` leave out does not count. An image
+    /// of no size counts as none. VoiceOver reads the location as it reads the dot.
+    ///
+    /// An image shows the place and nothing else: not the arrow of ``FollowMode/heading`` and ``FollowMode/course``, nor
+    /// the ring for a location that is not accurate. An app that needs them draws them into the image or says so in its
+    /// own chrome.
+    ///
+    /// It can change at any time, also while the map follows the location, which goes on. Assigning the same instance
+    /// again changes nothing.
+    public var userLocationImage: UIImage? {
+        // By identity: two images UIKit calls equal can have other alignment insets.
+        didSet { if userLocationImage !== oldValue { coordinator?.showUserLocationImage() } }
     }
 
     /// How the camera follows the user's location now. It drops to ``FollowMode/none`` when the user or the app pans the

@@ -312,6 +312,8 @@ A `MapArea` fills polygons, holes left open: municipalities by a number of the a
 
 A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. For an image with a light and a dark variant, set the insets in the asset catalog instead (an image's Alignment), since the copy `withAlignmentRectInsets(_:)` makes no longer follows the scheme. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
 
+The user's location can be the app's own image too: set `userLocationImage`, and nil brings MapLibre's blue dot back. It is centred on the location, stays upright however the map turns or tilts, and follows the same rules as an artwork: its own size up to 256 points, the variant for the map's scheme, a shadow kept out of the middle by its alignment insets. It shows no arrow for the heading or course and no ring for an inaccurate location, which the dot does. It can change while the map follows the location.
+
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 `isInteractive = false` makes a map nobody can move, for a list row for example: touches go to what lies behind it, `onTap` and `onLongPress` stay silent, VoiceOver reads its markers as text, and the app's calls still move it. The licences ask for the credits on that map too. `MapAttributionView` still takes taps there, as a view of its own; where touches can't reach it either, under `allowsHitTesting(false)` for example, show every one of `credits` or put them one tap away.
@@ -681,6 +683,7 @@ MaqsUI/
 │   ├── MapInputs.swift            # the online sources and installed packs turned into the style's templates, the
 │   │                              #   gateway's routing table, the overlay sources and the credit inputs; each
 │   │                              #   archive's zoom range and bounds
+│   ├── LocationImageView.swift    # the user's location as the app's own image, set and changed while following
 │   ├── ProvidedLocationManager.swift # the location the app passes itself (.provided); never asks permission
 │   └── Connectivity+Monitor.swift # connectivity from NWPathMonitor
 ├── Gateway/

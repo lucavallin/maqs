@@ -24,7 +24,7 @@ extension SharedGatewaySuite.MapCameraTests {
 
     /// Makes `start` start a move and returns while it runs, as `isUnderway` sees it. A stalled machine may draw no frame
     /// before the move ends, so a move that was missed starts again from where the camera was.
-    private func startMove(_ host: MapHost, _ start: () -> Void, isUnderway: () -> Bool) async throws {
+    func startMove(_ host: MapHost, _ start: () -> Void, isUnderway: () -> Bool) async throws {
         let mapView = host.mapView, coordinator = host.coordinator
         let camera = mapView.camera
         while true {

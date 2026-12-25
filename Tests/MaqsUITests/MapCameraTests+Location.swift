@@ -2,6 +2,7 @@
 import CoreLocation
 import MapLibre
 import Testing
+import UIKit
 
 @testable import MaqsUI
 
@@ -214,6 +215,295 @@ extension SharedGatewaySuite.MapCameraTests {
 
         #expect(host.mapView.showsUserLocation)
         #expect(host.mapView.locationManager === spy)
+    }
+
+    // MARK: The app's own image
+
+    private static let red = Pixels.Color(red: 255, green: 0, blue: 0)
+    private static let blue = Pixels.Color(red: 0, green: 0, blue: 255)
+
+    private func picture(_ color: UIColor, _ width: CGFloat = 40, _ height: CGFloat = 60) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: width, height: height)).image { context in
+            color.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        }
+    }
+
+    /// The view MapLibre shows the location with.
+    private func locationView(_ host: MapHost) throws -> MLNUserLocationAnnotationView {
+        let location = try #require(host.mapView.userLocation)
+        return try #require(host.mapView.view(for: location) as? MLNUserLocationAnnotationView)
+    }
+
+    /// What `view` draws.
+    private func pixels(_ view: UIView) throws -> Pixels {
+        try Pixels(UIGraphicsImageRenderer(bounds: view.bounds).image { view.layer.render(in: $0.cgContext) })
+    }
+
+    /// Expects the location drawn as `color`, 40 by 60 points, with its middle on `coordinate`.
+    private func expectLocation(_ host: MapHost, _ color: Pixels.Color, at coordinate: CLLocationCoordinate2D) throws {
+        let view = try locationView(host)
+        #expect(view is LocationImageView)
+        #expect(try pixels(view).colors == [color])
+        #expect(view.bounds.size == CGSize(width: 40, height: 60))
+        #expect(view.superview != nil && !view.isHidden)
+        let place = host.mapView.convert(coordinate, toPointTo: host.mapView)
+        // MapLibre rounds the place to whole pixels.
+        #expect(abs(view.frame.midX - place.x) < 0.5 && abs(view.frame.midY - place.y) < 0.5,
+                "\(view.frame), not around \(place)")
+    }
+
+    @Test func theLocationIsDrawnWithTheAppsImage() async throws {
+        let (map, host) = try await shownMap {
+            $0.userLocation = .provided
+            $0.userLocationImage = picture(.red)
+        }
+        defer { host.close() }
+        let fix = offset(TestRegion.center, lat: 0.002, lon: 0.003)
+        map.provide(location(fix))
+        try await waitForIdle(host)
+        try expectLocation(host, Self.red, at: fix)
+
+        map.userLocationImage = nil
+
+        #expect(!(try locationView(host) is LocationImageView))
+        #expect(host.mapView.userLocation?.location.map { near($0.coordinate, fix) } == true)
+        #expect(try locationView(host).superview != nil)
+
+        map.userLocationImage = picture(.blue)
+
+        try expectLocation(host, Self.blue, at: fix)
+    }
+
+    /// The red part of the image is its alignment rect, and its middle goes on the location, also after another image
+    /// was there and before MapLibre draws again.
+    @Test func theLocationImageStandsOnItsAlignmentRect() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        map.provide(location(TestRegion.center))
+        for before in [nil, picture(.blue)] {
+            map.userLocationImage = before
+            try await waitForIdle(host)
+
+            map.userLocationImage = ArtworkPlaces.image()
+
+            let view = try locationView(host)
+            let place = host.mapView.convert(TestRegion.center, toPointTo: view)
+            #expect(abs(place.x - 50) < 0.5 && abs(place.y - 40) < 0.5, "\(place)")
+            let drawn = try pixels(view)
+            #expect(try drawn.color(at: CGPoint(x: 50, y: 22)) == Self.red)
+            #expect(try drawn.color(at: CGPoint(x: 50, y: 18)) != Self.red)
+        }
+    }
+
+    @Test func theLocationImageStaysUprightOnATurnedAndTiltedMap() async throws {
+        let (map, host) = try await shownMap {
+            $0.userLocation = .provided
+            $0.userLocationImage = picture(.red)
+        }
+        defer { host.close() }
+        map.provide(location(TestRegion.center))
+
+        host.mapView.setDirection(90, animated: false)
+        map.setPitch(60)
+        try await waitForIdle(host)
+
+        try #require(abs(map.camera.pitch - 60) < 0.01 && abs(map.camera.heading - 90) < 0.01)
+        let view = try locationView(host)
+        #expect(CATransform3DIsIdentity(view.layer.transform))
+        #expect(CATransform3DIsIdentity(view.layer.sublayerTransform))
+        #expect(view.frame.size == CGSize(width: 40, height: 60))
+    }
+
+    @Test func aHugeLocationImageIsScaledDownAndAnEmptyOneIsNone() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        map.provide(location(TestRegion.center))
+
+        map.userLocationImage = picture(.red, 1000, 500)
+        #expect(try locationView(host).bounds.size == CGSize(width: 256, height: 128))
+
+        map.userLocationImage = UIImage()
+        #expect(!(try locationView(host) is LocationImageView))
+    }
+
+    /// Another image goes into the view that is there, and the same one again is not even drawn again.
+    @Test func anotherLocationImageKeepsTheView() async throws {
+        let red = picture(.red)
+        let (map, host) = try await shownMap {
+            $0.userLocation = .provided
+            $0.userLocationImage = red
+        }
+        defer { host.close() }
+        map.provide(location(TestRegion.center))
+        let view = try locationView(host)
+        let drawn = view.layer.contents as AnyObject
+
+        map.userLocationImage = red
+        #expect(view.layer.contents as AnyObject === drawn)
+
+        map.userLocationImage = picture(.blue)
+        #expect(try locationView(host) === view)
+        #expect(try pixels(view).colors == [Self.blue])
+    }
+
+    /// Below zoom 10.5, where a second flight to the location would zoom in: following goes on as it was, at the map's
+    /// zoom, and with the next fix too.
+    @Test(arguments: [FollowMode.position, .heading, .course])
+    func aNewLocationImageKeepsFollowing(mode: FollowMode) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        try await followFromAFirstFix(map, host, mode: mode)
+        map.zoom(by: -5)
+        try await waitForIdle(host)
+        var fix = offset(TestRegion.center, lat: -0.004)
+
+        for (image, color) in [(picture(.red), Self.red), (picture(.blue), Self.blue), (nil, nil)] {
+            map.userLocationImage = image
+
+            #expect(map.followMode == mode)
+            #expect(host.mapView.showsUserLocation)
+            if let color {
+                try expectLocation(host, color, at: fix)
+            } else {
+                #expect(!(try locationView(host) is LocationImageView))
+            }
+            fix = offset(fix, lat: 0.02)
+            map.provide(location(fix))
+            try await waitForIdle(host)
+            #expect(near(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
+            #expect(abs(map.camera.zoom - 8) < 0.01, "zoom \(map.camera.zoom)")
+            #expect(map.followMode == mode)
+        }
+    }
+
+    /// A picture that comes while the map flies to the location, as one loaded from a file or the network may. A long flight
+    /// zooms out on the way; the map lands where, and at the zoom, the flight would have.
+    @Test(arguments: [FollowMode.position, .course])
+    func aLocationImageSetDuringTheFlightLandsWhereItWould(mode: FollowMode) async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        let mapView = host.mapView
+        let fix = offset(TestRegion.center, lat: 0.3)
+        map.provide(location(fix, course: 90))
+        try await startMove(host) {
+            map.follow(.none)
+            map.follow(mode)
+        } isUnderway: {
+            mapView.zoomLevel < 12.5
+        }
+
+        map.userLocationImage = picture(.red)
+
+        try await waitForIdle(host)
+        #expect(map.followMode == mode)
+        #expect(abs(map.camera.center.latitude - fix.latitude) < 1e-5, "centre \(map.camera.center), not \(fix)")
+        #expect(abs(map.camera.zoom - 13) < 0.01, "zoom \(map.camera.zoom)")
+        #expect(abs(map.camera.heading - (mode == .course ? 90 : 0)) < 0.01, "heading \(map.camera.heading)")
+        try expectLocation(host, Self.red, at: fix)
+    }
+
+    /// The first fix is still to come, and with it the flight, which zooms in to 14 from below 10.5.
+    @Test func aLocationImageSetBeforeTheFirstFixLeavesTheFlight() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        host.mapView.setZoomLevel(8, animated: false)
+        map.follow(.position)
+
+        map.userLocationImage = picture(.red)
+        #expect(map.followMode == .position)
+        let fix = offset(TestRegion.center, lat: 0.01)
+        map.provide(location(fix))
+
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 14) < 0.01, "zoom \(map.camera.zoom)")
+        try expectLocation(host, Self.red, at: fix)
+    }
+
+    /// A view without a size follows nothing yet; the mode waits for it, and the image does not lose it.
+    @Test func aLocationImageSetBeforeTheViewHasASizeKeepsTheModeChosen() async throws {
+        let map = try newMap()
+        let host = try await MapHost.show(map, size: .zero)
+        defer { host.close() }
+        map.userLocation = .provided
+        map.follow(.course)
+
+        map.userLocationImage = picture(.red)
+        #expect(map.followMode == .course)
+        host.resize(to: CGSize(width: 390, height: 600))
+
+        #expect(map.followMode == .course)
+        #expect(host.mapView.userTrackingMode == .followWithCourse)
+        #expect(try locationView(host) is LocationImageView)
+    }
+
+    /// The system's own manager is kept, and asked for nothing.
+    @Test func theLocationImageGoesOnASystemLocation() async throws {
+        let (map, host) = try await shownMap()
+        defer { host.close() }
+        let spy = SpyLocationManager()
+        host.mapView.locationManager = spy
+        map.userLocationImage = picture(.red)
+        #expect(!host.mapView.showsUserLocation, "an image alone shows no location")
+        map.userLocation = .system
+        spy.delegate?.locationManager(spy, didUpdate: [location(TestRegion.center)])
+        #expect(try locationView(host) is LocationImageView)
+
+        map.userLocationImage = nil
+
+        #expect(!(try locationView(host) is LocationImageView))
+        #expect(host.mapView.locationManager === spy)
+        #expect(spy.isUpdatingLocation)
+        #expect(spy.authorizationRequests == 0)
+        #expect(host.mapView.userLocation?.location.map { near($0.coordinate, TestRegion.center) } == true)
+    }
+
+    @Test func theLocationImageKeepsWhatVoiceOverReads() async throws {
+        let (map, host) = try await shownMap { $0.userLocation = .provided }
+        defer { host.close() }
+        map.provide(location(TestRegion.center))
+        try await waitForIdle(host)
+        func read() throws -> [String?] {
+            try AccessibilityTree.read {
+                let element = try #require(AccessibilityTree.elements(in: host.mapView).first { $0 is MLNUserLocationAnnotationView })
+                return [element.accessibilityLabel, element.accessibilityValue]
+            }
+        }
+        let dot = try read()
+        try #require(dot.allSatisfy { $0?.isEmpty == false })
+
+        map.userLocationImage = picture(.red)
+
+        try #require(try locationView(host) is LocationImageView)
+        #expect(try read() == dot)
+    }
+
+    @Test func theLocationImageFollowsTheScheme() async throws {
+        let (red, blue) = (picture(.red), picture(.blue))
+        // Without a display scale UIKit takes a variant's pixels for points.
+        let (light, dark) = (UITraitCollection { $0.userInterfaceStyle = .light; $0.displayScale = red.scale },
+                             UITraitCollection { $0.userInterfaceStyle = .dark; $0.displayScale = blue.scale })
+        let asset = UIImageAsset()
+        asset.register(red, with: light)
+        asset.register(blue, with: dark)
+        let (map, host) = try await shownMap {
+            $0.userLocation = .provided
+            $0.userLocationImage = asset.image(with: light)
+        }
+        defer { host.close() }
+        map.provide(location(TestRegion.center))
+        try expectLocation(host, Self.red, at: TestRegion.center)
+        let view = try locationView(host)
+        let coordinator = host.coordinator
+
+        for (style, color) in [(UIUserInterfaceStyle.dark, Self.blue), (.light, Self.red)] {
+            let loads = coordinator.styleLoads
+            host.setInterfaceStyle(style)
+            try await waitUntil { coordinator.styleLoads > loads }
+
+            try expectLocation(host, color, at: TestRegion.center)
+            #expect(try locationView(host) === view)
+        }
     }
 }
 

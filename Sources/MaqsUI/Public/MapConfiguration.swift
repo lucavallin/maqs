@@ -6,7 +6,8 @@ import SwiftUI
 public struct MapConfiguration: Sendable, Equatable {
     /// The base style: the package's muted default, or the app's own style JSON.
     public var style: MapStyle
-    /// The colour of the one active line and the selected marker's halo. The user's location is always blue.
+    /// The colour of the one active line and the selected marker's halo. The user's location never takes
+    /// it: it is blue, or the app's own image (`MaqsMap.userLocationImage`).
     public var accent: Color
     /// Whether the map draws a subtle hillshade. It needs `.terrain` in the `MaqsConfiguration` layers; without it
     /// there is no hillshade whatever this says.
