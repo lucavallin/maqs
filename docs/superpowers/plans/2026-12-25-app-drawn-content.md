@@ -64,6 +64,7 @@ public struct MarkerArtwork: Sendable {
 case artwork(MarkerArtwork)
 ```
 
+- The anchor is the centre or the bottom edge of the image's alignment rect: `alignmentRectInsets` keep a shadow out of it, so a pin stands on its tip.
 - Rules: drawn at the image's point size with no ring, shadow, halo or scaling of the package's; a side over 256 pt is scaled down to 256 keeping its shape; an image with light and dark variants uses the map's scheme; a muted marker (`isHidden`) is drawn at half opacity; `label` is not drawn but still read by VoiceOver.
 - Feature properties: `maqs_anchor` (`"bottom"` only, absent for centre), `maqs_order` (the index after duplicates are dropped), `maqs_lift` (half the image's height in points, for a bottom anchor only). `MarkerKey` gains `anchor` and `lift`, both in `==`.
 - Style: `icon-anchor` is `["coalesce", ["get","maqs_anchor"], "center"]` on the three marker layers; `symbol-sort-key` is `["get","maqs_order"]` on `maqs-markers`. The ranked layer keeps its own sort key.
