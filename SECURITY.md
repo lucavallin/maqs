@@ -20,4 +20,4 @@ Report it privately through GitHub: open the repository's Security tab and choos
 
 [`docs/architecture.md`](docs/architecture.md#map) describes the gateway, and [ADR 0017](docs/decisions.md) gives the reasons.
 
-**Position.** A tile request carries tile coordinates, not the user's position, but the tiles requested around a user place them roughly ([`docs/architecture.md`](docs/architecture.md#terrain) has the estimate for terrain). An app with a strict privacy stance sets `onlineTiles` to false, and the package then sends no tile request at all. The package never logs a position in the clear.
+**Position.** A tile request carries tile coordinates, not the user's position, but the tiles requested around a user place them roughly ([`docs/architecture.md`](docs/architecture.md#terrain) has the estimate for terrain). An app with a strict privacy stance sets `onlineTiles` to false, and the package then sends no tile request at all. The package never logs a position in the clear, nor the name of a region or of a file named after one, which would say where somebody is or is going: such values are private in the log.

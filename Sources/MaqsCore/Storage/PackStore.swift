@@ -85,7 +85,7 @@ struct PackStore: Sendable {
             do {
                 if let record = try record(for: id) { result[id] = record }
             } catch {
-                logger.error("pack record unreadable: \(name, privacy: .public)")
+                logger.error("pack record unreadable: \(name, privacy: .private)")
             }
         }
         return result
@@ -164,7 +164,7 @@ struct PackStore: Sendable {
                 return Int64(size) == file.bytes
             }
             if !whole {
-                logger.error("missing or wrong-size file: \(record.id.directoryName, privacy: .public) \(layer.rawValue, privacy: .public)")
+                logger.error("missing or wrong-size file: \(record.id.directoryName, privacy: .private) \(layer.rawValue, privacy: .public)")
             }
             return whole
         }
@@ -212,10 +212,10 @@ struct PackStore: Sendable {
             guard let found = try self.record(for: id) else { return }
             record = found
         } catch let error as UnsupportedFormatVersion {
-            logger.error("sweep skipped, pack record in format version \(error.version, privacy: .public): \(id.directoryName, privacy: .public)")
+            logger.error("sweep skipped, pack record in format version \(error.version, privacy: .public): \(id.directoryName, privacy: .private)")
             return
         } catch {
-            logger.error("sweep skipped, pack record unreadable: \(id.directoryName, privacy: .public)")
+            logger.error("sweep skipped, pack record unreadable: \(id.directoryName, privacy: .private)")
             return
         }
         // The enumerator reports symlink-resolved paths, so both sides are resolved the same way.
@@ -246,9 +246,9 @@ struct PackStore: Sendable {
     private func remove(_ url: URL) {
         do {
             try FileManager.default.removeItem(at: url)
-            logger.info("swept \(url.lastPathComponent, privacy: .public)")
+            logger.info("swept \(url.lastPathComponent, privacy: .private)")
         } catch {
-            logger.error("sweep could not remove \(url.lastPathComponent, privacy: .public)")
+            logger.error("sweep could not remove \(url.lastPathComponent, privacy: .private)")
         }
     }
 

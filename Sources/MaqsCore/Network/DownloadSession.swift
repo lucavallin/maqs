@@ -229,7 +229,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             try Self.moveFinishedDownload(from: location, to: layout.downloadURL(fileName: key))
             state.withLock { _ = $0.movedTaskIDs.insert(downloadTask.taskIdentifier) }
         } catch {
-            logger.error("could not keep the download of \(key, privacy: .public)")
+            logger.error("could not keep the download of \(key, privacy: .private)")
         }
     }
 
@@ -265,7 +265,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             // A task restored after a relaunch that nobody joined: its file was kept by didFinishDownloadingTo, its
             // resume data above, both where the next download of its key looks.
             if let nsError, let key {
-                logger.error("download of \(key, privacy: .public) with no caller failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+                logger.error("download of \(key, privacy: .private) with no caller failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             }
             return
         }
@@ -274,7 +274,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
                 outcome = .failure(.cancelled)
             } else {
-                logger.error("download of \(key, privacy: .public) failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+                logger.error("download of \(key, privacy: .private) failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
                 outcome = .failure(.transport)
             }
         } else {
@@ -328,7 +328,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 // No resume data for this key: the usual case.
             } catch {
                 let nsError = error as NSError
-                logger.error("did not use resume data of \(request.key, privacy: .public) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+                logger.error("did not use resume data of \(request.key, privacy: .private) that could not be deleted: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
                 if url == resumeURL { resumeData = nil }
             }
         }
@@ -344,7 +344,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 // Never started and has no key: it completes as cancelled and is ignored.
                 task.cancel()
             }
-            logger.error("discarded resume data of \(request.key, privacy: .public) that does not resume its request")
+            logger.error("discarded resume data of \(request.key, privacy: .private) that does not resume its request")
         }
         var urlRequest = URLRequest(url: request.url, cachePolicy: .useProtocolCachePolicy)
         urlRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -393,7 +393,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                                           ofItemAtPath: destination.path(percentEncoded: false))
         } catch {
             let nsError = error as NSError
-            logger.error("protection not set on the download \(destination.lastPathComponent, privacy: .public): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+            logger.error("protection not set on the download \(destination.lastPathComponent, privacy: .private): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
         }
     }
 
@@ -407,7 +407,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
-            logger.error("could not keep resume data \(url.lastPathComponent, privacy: .public)")
+            logger.error("could not keep resume data \(url.lastPathComponent, privacy: .private)")
         }
     }
 }

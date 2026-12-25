@@ -129,7 +129,7 @@ struct Installer: Sendable {
             throw error
         }
         store.sweep(plan.id)
-        logger.info("installed \(plan.id.directoryName, privacy: .public): \(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes")
+        logger.info("installed \(plan.id.directoryName, privacy: .private): \(plan.jobs.count, privacy: .public) files, \(total, privacy: .public) bytes")
     }
 
     /// Reuses a completed file in `downloads/` when its size and hash match, and throws when it cannot be read;
@@ -165,7 +165,7 @@ struct Installer: Sendable {
     private func reuseLeftover(_ job: FileJob, at url: URL) throws -> Bool {
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return false }
         if Self.size(of: url) == job.entry.bytes, try digest(of: url, file: job.entry.file) == job.entry.sha256 {
-            logger.info("reusing the download of \(job.entry.file, privacy: .public)")
+            logger.info("reusing the download of \(job.entry.file, privacy: .private)")
             return true
         }
         discard(url, file: job.entry.file)
@@ -177,12 +177,12 @@ struct Installer: Sendable {
     private func verify(_ job: FileJob) throws {
         let url = store.layout.downloadURL(fileName: job.key)
         guard Self.size(of: url) == job.entry.bytes else {
-            logger.error("size mismatch: \(job.entry.file, privacy: .public)")
+            logger.error("size mismatch: \(job.entry.file, privacy: .private)")
             discard(url, file: job.entry.file)
             throw DownloadError.sizeMismatch(file: job.entry.file)
         }
         guard try digest(of: url, file: job.entry.file) == job.entry.sha256 else {
-            logger.error("checksum mismatch: \(job.entry.file, privacy: .public)")
+            logger.error("checksum mismatch: \(job.entry.file, privacy: .private)")
             discard(url, file: job.entry.file)
             throw DownloadError.checksumMismatch(file: job.entry.file)
         }
@@ -198,7 +198,7 @@ struct Installer: Sendable {
             return try FileHash.sha256(of: url)
         } catch {
             let nsError = error as NSError
-            logger.error("cannot read the download of \(file, privacy: .public), kept for the next attempt: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+            logger.error("cannot read the download of \(file, privacy: .private), kept for the next attempt: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             throw DownloadError.network(statusCode: nil)
         }
     }
@@ -209,7 +209,7 @@ struct Installer: Sendable {
         do {
             try FileManager.default.removeItem(at: url)
         } catch {
-            logger.error("could not delete the download of \(file, privacy: .public)")
+            logger.error("could not delete the download of \(file, privacy: .private)")
         }
     }
 
@@ -224,10 +224,10 @@ struct Installer: Sendable {
         case .cancelled:
             return .cancelled
         case .http(let status):
-            logger.error("download of \(file, privacy: .public) failed: HTTP \(status, privacy: .public)")
+            logger.error("download of \(file, privacy: .private) failed: HTTP \(status, privacy: .public)")
             return .network(statusCode: status == 0 ? nil : status)
         case .transport, .fileMove:
-            logger.error("download of \(file, privacy: .public) failed")
+            logger.error("download of \(file, privacy: .private) failed")
             return .network(statusCode: nil)
         }
     }

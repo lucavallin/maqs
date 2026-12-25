@@ -99,7 +99,7 @@ enum MapInputs {
                 basePacks += local.filter { $0.layer == .basemap }
             case .region(let id):
                 guard let bbox = catalog?.pack(pack.id)?.bbox ?? union(local.map(\.bounds)) else {
-                    logger.error("map region \(id, privacy: .public) has no box and no readable archive: not drawn")
+                    logger.error("map region \(id, privacy: .private) has no box and no readable archive: not drawn")
                     continue
                 }
                 regions.append(InstalledRegion(id: id, bbox: bbox, archives: local))

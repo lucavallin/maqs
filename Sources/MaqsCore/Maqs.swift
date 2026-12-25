@@ -282,7 +282,7 @@ public actor Maqs {
             $0.packs[pack] = .installed(installed)
             $0.catalog = catalog
         }
-        logger.info("registered bundled base pack \(pack.directoryName, privacy: .public)")
+        logger.info("registered bundled base pack \(pack.directoryName, privacy: .private)")
     }
 
     /// The installed files of a pack, or `nil` when it is not installed, its record is unreadable, or its id is not
@@ -301,7 +301,7 @@ public actor Maqs {
             guard let record = try store.record(for: pack) else { return nil }
             return store.installedPack(from: record)
         } catch {
-            logger.error("pack record unreadable: \(pack.directoryName, privacy: .public)")
+            logger.error("pack record unreadable: \(pack.directoryName, privacy: .private)")
             return nil
         }
     }
@@ -416,10 +416,9 @@ public actor Maqs {
             let settled = cancelled ? settledState(pack) : .failed(failure)
             await publish { $0.packs[pack] = settled }
             if cancelled {
-                logger.info("install of \(pack.directoryName, privacy: .public) cancelled")
+                logger.info("install of \(pack.directoryName, privacy: .private) cancelled")
             } else {
-                // The case names the cause; its payloads are file and folder names, statuses, layers and pack ids.
-                logger.error("install of \(pack.directoryName, privacy: .public) failed: \(String(describing: failure), privacy: .public)")
+                logger.error("install of \(pack.directoryName, privacy: .private) failed: \(failure.caseDescription, privacy: .public)")
             }
             throw failure
         }
@@ -509,11 +508,11 @@ public actor Maqs {
         } catch let error as UnsupportedFormatVersion {
             // A newer package wrote it. A full install would download every file again beside the ones it names and
             // replace it with an older shape, so its files stay, as the sweep keeps them (ADR 0029).
-            logger.error("pack record in format version \(error.version, privacy: .public), not installing: \(pack.directoryName, privacy: .public)")
+            logger.error("pack record in format version \(error.version, privacy: .public), not installing: \(pack.directoryName, privacy: .private)")
             throw MaqsError.storage(.corruptRecord(pack))
         } catch {
             // An unreadable record means a full install, which replaces it.
-            logger.error("pack record unreadable, installing in full: \(pack.directoryName, privacy: .public)")
+            logger.error("pack record unreadable, installing in full: \(pack.directoryName, privacy: .private)")
             existing = nil
         }
         do {
@@ -547,7 +546,7 @@ public actor Maqs {
                 try fileManager.removeItem(at: url)
                 deleted += 1
             } catch {
-                logger.error("could not delete the stale download \(name, privacy: .public)")
+                logger.error("could not delete the stale download \(name, privacy: .private)")
             }
         }
         if deleted > 0 { logger.info("deleted \(deleted, privacy: .public) stale downloads") }
@@ -565,7 +564,7 @@ public actor Maqs {
                 do {
                     try fileManager.removeItem(at: url)
                 } catch {
-                    logger.error("could not delete the download \(url.lastPathComponent, privacy: .public)")
+                    logger.error("could not delete the download \(url.lastPathComponent, privacy: .private)")
                 }
             }
         }

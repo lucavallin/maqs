@@ -489,7 +489,7 @@ final class GatewayState: Sendable {
             return first
         }
         guard first else { return }
-        logger.error("map archive \(archive.lastPathComponent, privacy: .public) cannot be read (\(String(describing: error), privacy: .public)): its tiles are left out")
+        logger.error("map archive \(archive.lastPathComponent, privacy: .private) cannot be read (\(String(describing: error), privacy: .public)): its tiles are left out")
     }
 
     // MARK: The pause

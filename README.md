@@ -489,6 +489,7 @@ MaqsCore/
 ├── MaqsState.swift                # the observable face for SwiftUI, written only on the main actor
 ├── MaqsVersion.swift              # the version sent in the User-Agent
 ├── Logging.swift                  # the module's os.Logger, and the signposts of an install's verify and move
+├── MaqsError+CaseDescription.swift # an error as a public log line shows it: its case, no file or pack name
 ├── Duration+Seconds.swift         # a Duration as a TimeInterval, for the cache-age checks
 ├── DecodingError+FieldDescription.swift # a decoding failure as its field path and reason, never the content
 ├── MaqsCore.docc/MaqsCore.md      # the DocC landing page: what the module does, and its public types by topic

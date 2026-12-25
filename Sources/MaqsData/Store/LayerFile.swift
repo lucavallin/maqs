@@ -191,18 +191,18 @@ struct LayerFile {
                 budget.restart()
                 file = try open(url, as: layer, budget: budget)
             } catch {
-                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
+                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .private) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
                 throw error
             }
             guard regions.insert(file.region).inserted else {
                 let error = QueryError.duplicateRegion(file.region)
-                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .public) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
+                logger.error("\(layer.rawValue, privacy: .public) file \(name, privacy: .private) rejected: \(caseName(of: error), privacy: .public), \(String(describing: error), privacy: .private)")
                 throw error
             }
             files.append(file)
         }
         for file in files {
-            logger.info("\(layer.rawValue, privacy: .public) file \(file.fileName, privacy: .public) opened: region \(file.region, privacy: .private)")
+            logger.info("\(layer.rawValue, privacy: .public) file \(file.fileName, privacy: .private) opened: region \(file.region, privacy: .private)")
         }
         return files
     }

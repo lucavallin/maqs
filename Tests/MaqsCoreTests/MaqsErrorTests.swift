@@ -64,6 +64,22 @@ import MaqsTestSupport
         #expect(error.errorDescription?.contains("://") == false)
     }
 
+    @Test("the text of an error a log shows publicly names no file and no pack", arguments: messages.map(\.0))
+    func caseDescriptionNamesNoRegion(_ error: MaqsError) {
+        let text = error.caseDescription.lowercased()
+        for name in ["veneto", "test-trails", "pack.json"] { #expect(!text.contains(name)) }
+    }
+
+    @Test("the text of an error a log shows publicly keeps the case, the status and the layer", arguments: [
+        (MaqsError.download(.checksumMismatch(file: "test-trails.v1.sqlite")), ["download", "checksumMismatch"]),
+        (.download(.network(statusCode: 404)), ["download", "network", "404"]),
+        (.download(.layerUnreadable(.trails)), ["download", "layerUnreadable", "trails"]),
+        (.storage(.corruptRecord(.region("veneto"))), ["storage", "corruptRecord"]),
+    ])
+    func caseDescriptionKeepsTheCause(_ error: MaqsError, _ parts: [String]) {
+        for part in parts { #expect(error.caseDescription.contains(part)) }
+    }
+
     /// Every leaf case of `MaqsError`, as the oracle below names it.
     enum Leaf: CaseIterable {
         case manifestUnsupportedVersion, manifestInvalid, manifestInsecureURL, manifestForeignHost, manifestNetwork,

@@ -106,7 +106,7 @@ public actor Terrain {
                 return try LocalTileProvider(url: url)
             } catch {
                 let (file, errorCase) = (url.lastPathComponent, Self.errorCase(error))
-                logger.error("terrain archive \(file, privacy: .public) did not open: \(errorCase, privacy: .public)")
+                logger.error("terrain archive \(file, privacy: .private) did not open: \(errorCase, privacy: .public)")
                 logSink?(.archiveUnopened(file: file, error: errorCase))
                 throw error
             }

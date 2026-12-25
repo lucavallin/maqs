@@ -78,7 +78,7 @@ extension MaqsMap {
         guard rebuild || content != self.content else { return }
         if content != self.content || logPacks {
             let ids = installedPacks.map { Self.describe($0.id) }.joined(separator: ", ")
-            logger.info("map packs: \(ids.isEmpty ? "none" : ids, privacy: .public)")
+            logger.info("map packs: \(self.installedPacks.count, privacy: .public) installed, \(ids, privacy: .private)")
         }
         self.content = content
         if routingTable != content.table { routingTable = content.table }
@@ -97,7 +97,7 @@ extension MaqsMap {
                     bounds: BoundingBox(minLon: header.bounds.west, minLat: header.bounds.south,
                                         maxLon: header.bounds.east, maxLat: header.bounds.north))
             } catch {
-                logger.error("map archive \(url.lastPathComponent, privacy: .public) cannot be read (\(String(describing: error), privacy: .public)): its tiles are answered empty")
+                logger.error("map archive \(url.lastPathComponent, privacy: .private) cannot be read (\(String(describing: error), privacy: .public)): its tiles are answered empty")
             }
         }
         return infos
