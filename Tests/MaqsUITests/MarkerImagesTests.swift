@@ -376,7 +376,9 @@ import UIKit
                     names.insert(name(content, dark: dark))
                 }
                 let result = try #require(drawn)
-                #expect(result.size == image.size)
+                // A symbol's size is a fraction of a point, which can differ in the last bit once drawn.
+                #expect(abs(result.size.width - image.size.width) < 0.001)
+                #expect(abs(result.size.height - image.size.height) < 0.001)
                 let middle = try pixel(result, x: result.size.width / 2, y: result.size.height / 2)
                 #expect(close(middle, dark ? 0 : 255, 0, dark ? 255 : 0))
             }
