@@ -351,7 +351,7 @@ Before a package release, walk through it by hand on a simulator and on a device
 3. Relaunch. Start downloading `friuli-venezia-giulia`, stop the app from Xcode and launch it again: the row shows the download's progress again, or Installed.
 4. Airplane mode. On a device with the region installed, turn on airplane mode. The offline banner appears, and inside the region the map still draws everything from the downloaded files; outside it, you only see what the map cached earlier. The simulator shares the Mac's network and cannot go offline by itself. Launch it there with the argument `-onlineTiles NO` instead: the package then hands out no online source, and the map draws only from the installed files.
 5. Trail search. Trails searches the installed regions by number, name or place. The trail you pick is drawn in the accent colour and shown whole. Tap a trail on the map to open its record.
-6. Places along a bearing. Sight line starts at the map's centre. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
+6. Places along a bearing. Sight line starts at the map's centre, marked with a pin the demo draws itself, in one look for light and one for dark. Move the bearing slider: the line is solid where the ground is in sight, dashed where it isn't and broken where elevations are missing, and the places near it show as markers, greyed out unless they are in sight. The sheet lists each place as in sight, out of sight or elevation unknown, says under the profile why elevations are missing (rate limited, network failure, request cap or no data), and says why when there is no line at all. With `-onlineTiles NO` and no region installed under the line, every elevation is missing for lack of data.
 7. Elevation profile. The same sheet charts the ground along the line.
 8. Growing track. The round record button at the top right starts a synthetic recording that gets a point every tenth of a second, with a gap every 150 points; switch between light and dark while it runs. Launched with `-trackPoints 30000`, the demo starts with that many points already there. In Instruments, the `track append` interval (os_signpost, subsystem `com.lucavallin.maqs`) shows what each point costs.
 9. Share picture. The button under the round record button draws the middle of the map as a still picture, with the lines, the growing track and the credits on it, and opens it with a share button; do it in light and in dark, and once in airplane mode outside the installed region, where the sheet says that parts are empty.
@@ -814,6 +814,7 @@ Examples/MaqsDemo/
 │   ├── SightLineSheet.swift       # places along a bearing, the sight line, the profile
 │   ├── SightLine.swift            # the stretches in sight and the places near the line, with no UI import
 │   ├── SightLine+Map.swift        # the sight line's stretches and places as map lines and markers
+│   ├── ObserverPin.swift          # the observer's marker, a pin the demo draws itself
 │   ├── AreaFill.swift             # every municipality in one of five colours by its roads; -boundaries <path> adds a file
 │   ├── GrowingTrack.swift         # a synthetic recording, a point every 0.1 s, with gaps; -trackPoints <n> starts it
 │   ├── SharePicture.swift · SharePictureSheet.swift # a still picture of the map, with a share button
@@ -826,6 +827,7 @@ Examples/MaqsDemo/
 │   └── Logging.swift
 └── MaqsDemoTests/
     ├── AreaFillTests.swift        # the colour each municipality gets, the box around them
+    ├── ObserverPinTests.swift     # the observer's pin has a light and a dark variant
     ├── SharePictureTests.swift    # what a picture to share is asked for with
     ├── SightLineTests.swift       # the sight line's maths: what is seen, the stretches, the destination
     └── RequestedPacksTests.swift  # the stored pack strings: the format, malformed entries, duplicates; which install drops a pack

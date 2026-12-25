@@ -15,10 +15,11 @@ extension SightLine {
         }
     }
 
-    /// The observer as a dot, and each place as a marker with its pictogram, muted unless it is in sight. VoiceOver
+    /// The observer as the demo's own pin, and each place as a marker with its pictogram, muted unless it is in sight. VoiceOver
     /// reads a place's name and its answer in the sheet's words, since muted alone says nothing to it.
     var mapMarkers: [MapMarker] {
-        let observer = MapMarker(id: "observer", coordinate: origin, content: .dot, accessibilityLabel: "Observer")
+        let observer = MapMarker(id: "observer", coordinate: origin, content: .artwork(ObserverPin.artwork),
+                                 accessibilityLabel: "Observer")
         return [observer] + sights.map { sight in
             let place = sight.found.place
             return MapMarker(id: sight.id, coordinate: place.coordinate, content: Self.content(for: place.kind),
