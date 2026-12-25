@@ -75,7 +75,7 @@ extension SharedGatewaySuite {
 
         /// New markers have MapLibre cut every tile of the view again.
         @Test(arguments: [
-            Look(zoom: 13.4), Look(zoom: 13.7, heading: 30), Look(zoom: 13.4, pitch: 45, heading: 120),
+            Look(zoom: 13), Look(zoom: 13.4), Look(zoom: 13.7, heading: 30), Look(zoom: 13.4, pitch: 45, heading: 120),
             Look(zoom: 13.7, pitch: 60, heading: 20), Look(zoom: 3.5), Look(zoom: 19.4, heading: 30),
         ])
         func theTilesWorkedOutAreThoseMapLibreCuts(_ view: Look) async throws {

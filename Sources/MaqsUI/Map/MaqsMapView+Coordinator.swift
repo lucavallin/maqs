@@ -394,6 +394,9 @@ extension MaqsMapView {
             }
             shownMarkers = (keys, map.selectedMarkerID)
             unrankedMarkers = keys.filter { $0.isDrawnInOrder && $0.id != map.selectedMarkerID }.map(\.coordinate)
+            // Now, because nothing else may note them before the order is put right: a new style and new markers are no
+            // move, and for fewer than two unranked markers none is noted.
+            noteTilesCovered(moved: false)
             markerOrder.tilesWillCome(at: .now)
             markersChanged = .now
             // Removed once the data that named them is replaced, as a new image went in before the data naming it.

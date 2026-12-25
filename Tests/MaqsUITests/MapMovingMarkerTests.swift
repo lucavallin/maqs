@@ -158,64 +158,118 @@ extension SharedGatewaySuite {
             #expect(try Pixels(image).colors == [Self.green], "a move added the image again")
         }
 
-        /// Two markers on either side of a tile border, by which the map has only the left one's tile. A short move of the
-        /// camera brings the other's, and then the camera holds still while the marker goes on. Whether that
-        /// keeps the map from becoming idle is a matter of timing, so here the map is never told that it is. Ranked markers need no order, but VoiceOver has to find them.
+        // MARK: The other markers meanwhile
+
+        /// The coordinate `right` points beside a border between two tiles at zoom 13, and `up` points above the middle.
+        private func beside(_ right: Double, up: Double = 0) -> CLLocationCoordinate2D {
+            let tile = 360 / pow(2, 13.0)
+            return CLLocationCoordinate2D(latitude: place(up: up).latitude,
+                                          longitude: (center.longitude / tile).rounded() * tile + right * tile / 512)
+        }
+
+        /// Two markers on either side of that border, which overlap unless they are ranked: ranked ones give way to each
+        /// other. The left one is the later, so it lies on top.
+        private func pairAcrossTheBorder(ranked: Bool = false) -> [MapMarker] {
+            [("right", UIColor.blue, 1.0), ("left", .red, -1)].map { id, color, side in
+                MapMarker(id: id, coordinate: beside(side * (ranked ? 40 : 10)),
+                          content: .artwork(MarkerArtwork(image: square(color))), rank: ranked ? 1 : nil)
+            }
+        }
+
+        private func elements(_ host: MapHost) -> [MarkerAccessibilityElement] {
+            (0..<host.mapView.accessibilityElementCount()).compactMap {
+                host.mapView.accessibilityElement(at: $0) as? MarkerAccessibilityElement
+            }
+        }
+
+        private func spoken(_ host: MapHost) -> Set<String> {
+            Set(elements(host).compactMap(\.accessibilityLabel))
+        }
+
+        /// Moves the marker once a frame, near the top of the view, until `isOver`.
+        private func play(_ host: MapHost, _ map: MaqsMap, _ pixels: MapPixels, until isOver: () -> Bool) async throws {
+            let position = square(.green)
+            while !isOver() {
+                map.movingMarker = marker("position", position, at: beside(Double(pixels.frames % 50) - 150, up: 200))
+                try await nextFrame(host, pixels)
+            }
+        }
+
+        private func play(_ host: MapHost, _ map: MaqsMap, _ pixels: MapPixels, for duration: Duration) async throws {
+            let end = ContinuousClock.now + duration
+            try await play(host, map, pixels) { ContinuousClock.now >= end }
+        }
+
+        /// The map has only the left marker's tile. A short move of the camera brings the other's, and then the camera holds
+        /// still while the marker goes on. Whether that keeps the map from becoming idle is a matter of timing, so here the
+        /// map is never told that it is. Ranked markers need no order, but VoiceOver has to find them.
         @Test(arguments: [false, true])
         func theOtherMarkersAreSettledWhileItMoves(ranked: Bool) async throws {
-            let tile = 360 / pow(2, 13.0)
-            func beside(_ right: Double, up: Double = 0) -> CLLocationCoordinate2D {
-                CLLocationCoordinate2D(latitude: place(up: up).latitude,
-                                       longitude: (center.longitude / tile).rounded() * tile + right * tile / 512)
-            }
-            func other(_ id: String, _ color: UIColor, right: Double) -> MapMarker {
-                MapMarker(id: id, coordinate: beside(right), content: .artwork(MarkerArtwork(image: square(color))),
-                          rank: ranked ? 1 : nil)
-            }
-            // Ranked ones give way to each other, so they stand apart.
-            let right = ranked ? 40.0 : 10
-            let position = square(.green)
-            let (host, map, pixels) = try await show { map in
-                map.markers = [other("right", .blue, right: right), other("left", .red, right: -right)]
-                map.movingMarker = marker("position", position, at: beside(-260))
-            }
+            let (host, map, pixels) = try await show { $0.markers = pairAcrossTheBorder(ranked: ranked) }
             defer { host.close() }
             try await redraw(host) { host.mapView.setCenter(beside(-260), zoomLevel: 13, animated: false) }
             for _ in 1...2 { try await redraw(host) {} }
             let coordinator = host.coordinator
-            func spoken() -> Set<String> {
-                Set((0..<host.mapView.accessibilityElementCount()).compactMap {
-                    (host.mapView.accessibilityElement(at: $0) as? MarkerAccessibilityElement)?.accessibilityLabel
-                })
-            }
-            var step = 0
-            func play(for duration: Duration) async throws {
-                let end = ContinuousClock.now + duration
-                while ContinuousClock.now < end {
-                    step += 1
-                    map.movingMarker = marker("position", position, at: beside(Double(step % 50) - 150, up: 200))
-                    try await nextFrame(host, pixels)
-                }
-            }
             let neverIdle = IdleKeeper(coordinator)
             host.mapView.delegate = neverIdle
             defer { host.mapView.delegate = coordinator }
             let repairs = coordinator.markerOrderRepairs
 
             host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false)
-            try #require(!spoken().contains("right"), "its tile was there before the move")
-            try await play(for: .seconds(2))
+            try #require(!spoken(host).contains("right"), "its tile was there before the move")
+            try await play(host, map, pixels, for: .seconds(2))
 
-            #expect(spoken() == ["left", "right"])
+            #expect(spoken(host) == ["left", "right"])
             #expect(coordinator.markerOrderRepairs - repairs == (ranked ? 0 : 1))
             if !ranked { #expect(try color(host, pixels, beside(0)) == Self.red) }
 
-            map.markers.append(other("late", .blue, right: 120))
-            try #require(!spoken().contains("late"), "it was drawn at once")
-            try await play(for: .seconds(2))
+            map.markers.append(marker("late", square(.blue), at: beside(120)))
+            try #require(!spoken(host).contains("late"), "it was drawn at once")
+            try await play(host, map, pixels, for: .seconds(2))
 
-            #expect(spoken() == ["left", "right", "late"])
+            #expect(spoken(host) == ["left", "right", "late"])
             #expect(coordinator.markerOrderRepairs - repairs == (ranked ? 0 : 2))
+        }
+
+        /// What brings tiles without a move of the camera by the app or the user.
+        enum StillChange: CaseIterable {
+            /// From light to dark: every tile comes again.
+            case scheme
+            /// From one marker to two: until then nobody needed to know which tiles there are.
+            case secondMarker
+            /// From a view that ends 50 points left of the border to one across it.
+            case size
+        }
+
+        @Test(arguments: StillChange.allCases)
+        func theOrderIsPutRightWhileItMovesOverAStillMap(after change: StillChange) async throws {
+            let pair = pairAcrossTheBorder()
+            let (host, map, pixels) = try await show { $0.markers = change == .secondMarker ? [pair[1]] : pair }
+            defer { host.close() }
+            if change == .size { host.resize(to: CGSize(width: 200, height: 600)) }
+            try await redraw(host) { host.mapView.setCenter(beside(change == .size ? -150 : 0), zoomLevel: 13, animated: false) }
+            for _ in 1...2 { try await redraw(host) {} }
+            let coordinator = host.coordinator
+            let neverIdle = IdleKeeper(coordinator)
+            host.mapView.delegate = neverIdle
+            defer { host.mapView.delegate = coordinator }
+            try await play(host, map, pixels, for: .milliseconds(100))
+            var repairs = coordinator.markerOrderRepairs
+
+            switch change {
+            case .scheme:
+                let loads = coordinator.styleLoads
+                host.setInterfaceStyle(.dark)
+                try await play(host, map, pixels) { coordinator.styleLoads > loads }
+                repairs = 0
+            case .secondMarker: map.markers = pair
+            case .size: host.resize(to: CGSize(width: 390, height: 600))
+            }
+            try await play(host, map, pixels, for: .seconds(2))
+
+            #expect(coordinator.markerOrderRepairs - repairs == 1)
+            #expect(try color(host, pixels, beside(0)) == Self.red)
+            #expect(spoken(host) == ["left", "right"])
         }
 
         @Test func theMovingMarkerEndsWhereItWasLastPut() async throws {
