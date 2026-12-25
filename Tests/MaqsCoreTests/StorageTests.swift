@@ -308,10 +308,15 @@ import MaqsTestSupport
         let layout = StorageLayout(root: tmp.url)
         try FileManager.default.createDirectory(at: layout.downloadsDirectory, withIntermediateDirectories: true)
         try Self.setProtection(.complete, at: layout.downloadsDirectory)
-        // URLSession's temporary file in Complete: a move keeps a file's own class.
-        let location = tmp.url.appending(path: "download.tmp")
+        // URLSession's temporary file in Complete: a move keeps a file's own class. The file takes it from its folder as
+        // it is made, never by a change of its own: for some milliseconds after one change of a file's class the system
+        // refuses the next with EBUSY (macOS 27, 2026-12-25), and the one under test would be the next.
+        let incoming = tmp.url.appending(path: "incoming", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+        try Self.setProtection(.complete, at: incoming)
+        let location = incoming.appending(path: "download.tmp")
         try Data("bytes".utf8).write(to: location)
-        try Self.setProtection(.complete, at: location)
+        try #require(try Self.protection(of: location) == .complete)
         let destination = layout.downloadURL(fileName: "k.bin")
         try DownloadSession.moveFinishedDownload(from: location, to: destination)
         #expect(try String(contentsOf: destination, encoding: .utf8) == "bytes")
