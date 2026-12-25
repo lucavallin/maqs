@@ -458,8 +458,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         }
         try fileManager.moveItem(at: location, to: destination)
         do {
-            try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                                          ofItemAtPath: destination.path(percentEncoded: false))
+            try FileProtection.setReadableAfterFirstUnlock(destination)
         } catch {
             let nsError = error as NSError
             logger.error("protection not set on the download \(destination.lastPathComponent, privacy: .private): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")

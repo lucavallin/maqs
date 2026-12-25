@@ -517,6 +517,7 @@ MaqsCore/
 ├── Storage/
 │   ├── StorageLayout.swift        # every path under the storage root; nothing else builds a path
 │   ├── PackStore.swift            # the storage root: out of backups, pack.json, atomic moves
+│   ├── FileProtection.swift       # marks a file readable while the phone is locked
 │   ├── PackRecord.swift           # one installed file as pack.json records it, by relative path
 │   ├── UnsupportedFormatVersion.swift # a pack.json or .meta.json in a format a newer package wrote
 │   └── CachedDocument.swift       # a fetched document and its metadata, written atomically

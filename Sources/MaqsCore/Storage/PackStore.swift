@@ -129,10 +129,10 @@ struct PackStore: Sendable {
         // Readable once the phone has been unlocked once, so an app can record a trip with the screen locked. The files
         // hold public data.
         do {
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                                                  ofItemAtPath: source.path(percentEncoded: false))
+            try FileProtection.setReadableAfterFirstUnlock(source)
         } catch {
-            logger.error("protection failed")
+            let nsError = error as NSError
+            logger.error("protection failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
             throw StorageError.writeFailed(destination.lastPathComponent)
         }
         let result: Int32 = source.withUnsafeFileSystemRepresentation { from in
