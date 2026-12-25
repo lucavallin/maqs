@@ -59,6 +59,7 @@ localizes switches on the cases it has a text for. Any version, a minor one too,
 ### Camera and location
 
 - ``MapCamera``
+- ``MapGestures``
 - ``FollowMode``
 - ``UserLocationMode``
 

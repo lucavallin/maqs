@@ -44,10 +44,10 @@ extension MaqsMapView {
         private(set) var loadedStyle: String?
         /// The marker images in the loaded style: those of the markers last set, which a marker update keeps to. A style
         /// load drops every image added at run time.
-        @ObservationIgnored private var markerImages: Set<String> = []
+        @ObservationIgnored var markerImages: Set<String> = []
         /// The markers and selection last set on `maqs-markers`, so an update that changes neither sets nothing; `nil`
         /// after a style load, which drops the data.
-        @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
+        @ObservationIgnored var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
         /// The ids of those markers.
         @ObservationIgnored var markerIDs: Set<String> = []
         /// When the markers' order may be off, since the style loaded.
@@ -58,7 +58,7 @@ extension MaqsMapView {
         /// VoiceOver's elements for the markers listed so far that the map still has, by marker id.
         @ObservationIgnored var markerElements: [String: MarkerAccessibilityElement] = [:]
         /// Where the unranked markers in `maqs-markers` are.
-        @ObservationIgnored private(set) var unrankedMarkers: [CLLocationCoordinate2D] = []
+        @ObservationIgnored var unrankedMarkers: [CLLocationCoordinate2D] = []
         /// How often ``restoreMarkerOrder()`` changed the layer since the style loaded.
         @ObservationIgnored var markerOrderRepairs = 0
         /// The map's areas in the loaded style; `nil` before one loads.
@@ -353,14 +353,6 @@ extension MaqsMapView {
             showLines(on: style)
         }
 
-        /// Adds the images of the map's markers that the style lacks, sets the `maqs-markers` data unless the markers and
-        /// the selection are those last set, then removes the images no marker uses any more.
-        func showMarkers() {
-            guard let style = mapView.style else { return }
-            showMarkers(on: style)
-            mapView.invalidateMarkerElements()
-        }
-
         /// Filters each region's selected-trail layer to the selected feature, or to nothing.
         func showSelectedOverlayFeature() {
             guard let style = mapView.style else { return }
@@ -371,48 +363,6 @@ extension MaqsMapView {
             guard let map, let source = style.source(withIdentifier: "maqs-lines") as? MLNShapeSource else { return }
             let colors = LineFeatures.colors(of: map.lines, dark: styleLoad.loadedDark)
             Self.setShape(LineFeatures.geoJSON(map.lines, activeID: map.activeLineID, colors: colors), of: source)
-        }
-
-        private func showMarkers(on style: MLNStyle) {
-            guard let map, let source = style.source(withIdentifier: "maqs-markers") as? MLNShapeSource else { return }
-            let dark = styleLoad.loadedDark
-            let accent = map.accentColor(dark: dark)
-            let images = AppImages()
-            var used: Set<String> = []
-            let keys = map.markers.map { marker in
-                let selected = marker.id == map.selectedMarkerID
-                let name = MarkerImages.name(
-                    for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark, images: images)
-                if !name.isEmpty, used.insert(name).inserted, !markerImages.contains(name) {
-                    let image = MarkerImages.image(
-                        for: marker.content, hidden: marker.isHidden, selected: selected, accent: accent, dark: dark,
-                        images: images)
-                    style.setImage(image, forName: name)
-                }
-                return MarkerKey(marker, imageName: name, selected: selected, dark: dark, images: images)
-            }
-            // The GeoJSON and MapLibre's parse of it grow with the markers. Equal keys name the images already set, so
-            // none was added above and none has gone out of use.
-            if let shown = shownMarkers, shown.keys == keys, shown.selectedID == map.selectedMarkerID { return }
-            guard Self.setShape(MarkerFeatures.geoJSON(keys, selectedID: map.selectedMarkerID), of: source) else {
-                // The source keeps its old data, and with it the images that data names.
-                markerImages.formUnion(used)
-                return
-            }
-            shownMarkers = (keys, map.selectedMarkerID)
-            markerIDs = Set(keys.map(\.id))
-            markerElements = markerElements.filter { markerIDs.contains($0.key) }
-            unrankedMarkers = keys.filter { $0.isDrawnInOrder && $0.id != map.selectedMarkerID }.map(\.coordinate)
-            // Now, because nothing else may note them before the order is put right: a new style and new markers are no
-            // move, and for fewer than two unranked markers none is noted.
-            noteTilesCovered(moved: false)
-            markerOrder.tilesWillCome(at: .now)
-            markersChanged = .now
-            // Removed once the data that named them is replaced, as a new image went in before the data naming it.
-            for name in markerImages.subtracting(used) {
-                style.removeImage(forName: name)
-            }
-            markerImages = used
         }
 
         /// The overlays' trails are `maqs-trails-<region>`, each with a `-selected` layer the assembled style filters to

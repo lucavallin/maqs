@@ -674,6 +674,7 @@ MaqsUI/
 │   ├── MaqsMap+ZoomPan.swift      # zoom(by:) and pan(by:), for buttons, keys and screens without touch
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
 │   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
+│   ├── MaqsMapView+Markers.swift  # the markers in the loaded style, set only when they change, with their images
 │   ├── MaqsMapView+MarkerOrder.swift # has MapLibre put the markers in order again once a tile of theirs may have come
 │   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
 │   ├── MaqsMapView+ZoomPan.swift  # moves the camera for them, quick calls adding up

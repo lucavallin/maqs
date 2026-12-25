@@ -2,6 +2,7 @@
 ///
 /// A later version can add one, which ``all`` then holds too: name the ones you want, or take some away from ``all``.
 public struct MapGestures: OptionSet, Sendable {
+    /// The gestures of the set as bits, one for each name below.
     public let rawValue: Int
 
     /// Creates a set from its raw value; the names below are the way to write one.
