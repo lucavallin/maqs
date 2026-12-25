@@ -1,15 +1,18 @@
 #if canImport(MapLibre)
 import MapLibre
 import MetalKit
+import Observation
 import Testing
 import UIKit
 
 /// Reads back what a live map drew. In the hostless test bundle `drawHierarchy` and `layer.render` leave a Metal view
 /// blank, so this stands between MapLibre's Metal view and its delegate, and keeps the texture of the last frame.
-@MainActor final class MapPixels: NSObject, MTKViewDelegate {
+@MainActor @Observable final class MapPixels: NSObject, MTKViewDelegate {
+    /// How many frames were drawn, for whoever waits for the next.
+    private(set) var frames = 0
     private let view: MTKView
     private let renderer: any MTKViewDelegate
-    private var frame: (any MTLTexture)?
+    @ObservationIgnored private var frame: (any MTLTexture)?
 
     init(_ mapView: MLNMapView) throws {
         func metalView(in view: UIView) -> MTKView? {
@@ -31,6 +34,7 @@ import UIKit
         // The view keeps one drawable for the length of a frame, so this is the one MapLibre draws to.
         frame = view.currentDrawable?.texture
         renderer.draw(in: view)
+        frames += 1
     }
 
     /// The last frame, once the graphics processor has finished it.

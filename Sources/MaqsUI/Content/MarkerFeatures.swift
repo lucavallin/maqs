@@ -22,6 +22,11 @@ struct MarkerKey: Equatable {
     /// The width and height of the alignment rect, in points; nil for an image without alignment insets.
     var size: [Double]?
 
+    /// Whether the marker is drawn, and in the app's order rather than by its rank.
+    var isDrawnInOrder: Bool {
+        rank?.isFinite != true && coordinate.isOnEarth && !imageName.isEmpty
+    }
+
     /// Written out because `CLLocationCoordinate2D` is not `Equatable`. The map view compares the keys it last set with
     /// new ones and skips an update that changes nothing, so every field the GeoJSON carries counts.
     static func == (lhs: MarkerKey, rhs: MarkerKey) -> Bool {
@@ -37,13 +42,13 @@ struct MarkerKey: Equatable {
 extension MarkerKey {
     /// `marker`, drawn with the image called `imageName`, which is the one for `selected` and `dark`. An artwork stands
     /// on the coordinate by its alignment rect, and has no label under it.
-    init(_ marker: MapMarker, imageName: String, selected: Bool, dark: Bool) {
+    init(_ marker: MapMarker, imageName: String, selected: Bool, dark: Bool, images: AppImages = AppImages()) {
         self.init(id: marker.id, coordinate: marker.coordinate, imageName: imageName, label: marker.label,
                   isHidden: marker.isHidden, rank: marker.rank,
                   accessibilityLabel: MarkerAccessibility.spokenLabel(for: marker))
         guard case .artwork(let artwork) = marker.content else { return }
         label = nil
-        guard let image = AppImage(artwork.image(selected: selected), dark: dark) else { return }
+        guard let image = images.image(artwork.image(selected: selected), dark: dark) else { return }
         let rect = image.alignmentRect
         let isBottom = artwork.anchor == .bottom
         if isBottom {

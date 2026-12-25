@@ -53,4 +53,24 @@ struct AppImage {
         }
     }
 }
+
+/// The app's images of one pass over its markers, each resolved once for a scheme however many markers share it. Only for
+/// as long as those markers keep the images alive: it knows them by identity.
+final class AppImages {
+    private struct Key: Hashable {
+        var image: ObjectIdentifier
+        var dark: Bool
+    }
+
+    private var known: [Key: AppImage?] = [:]
+
+    /// `image` for the dark or light scheme; nil when it has no size.
+    func image(_ image: UIImage, dark: Bool) -> AppImage? {
+        let key = Key(image: ObjectIdentifier(image), dark: dark)
+        if let resolved = known[key] { return resolved }
+        let resolved = AppImage(image, dark: dark)
+        known[key] = .some(resolved)
+        return resolved
+    }
+}
 #endif

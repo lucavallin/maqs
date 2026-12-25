@@ -48,16 +48,6 @@ extension SharedGatewaySuite {
             }
         }
 
-        /// A red image inside a green edge: the edge is outside its alignment rect, as a shadow or a glow would be.
-        private func glowing() -> UIImage {
-            UIGraphicsImageRenderer(size: CGSize(width: 70, height: 98)).image { context in
-                UIColor.green.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 70, height: 98))
-                UIColor.red.setFill()
-                context.fill(CGRect(x: 30, y: 20, width: 40, height: 40))
-            }.withAlignmentRectInsets(UIEdgeInsets(top: 20, left: 30, bottom: 38, right: 0))
-        }
-
         private static let red = Pixels.Color(red: 255, green: 0, blue: 0)
         private static let green = Pixels.Color(red: 0, green: 255, blue: 0)
         private static let blue = Pixels.Color(red: 0, green: 0, blue: 255)
@@ -113,7 +103,7 @@ extension SharedGatewaySuite {
         func artworkStandsOnItsAlignmentRect(anchor: MarkerArtwork.Anchor) async throws {
             let center = TestRegion.center
             let (host, _, pixels) = try await show(
-                [MapMarker(id: "pin", coordinate: center, content: .artwork(MarkerArtwork(image: glowing(), anchor: anchor)))])
+                [MapMarker(id: "pin", coordinate: center, content: .artwork(MarkerArtwork(image: ArtworkPlaces.image(), anchor: anchor)))])
             defer { host.close() }
 
             for (right, down, expected) in ArtworkPlaces.of(anchor) {
@@ -163,17 +153,95 @@ extension SharedGatewaySuite {
         /// MapLibre draws a tile that comes later over the ones it has. The left marker is the later one in the array
         /// and its tile is there first: the map shows only that until it moves.
         @Test func theLaterMarkerIsOnTopOfOneInATileThatComesAfter() async throws {
-            let (left, right) = (border(right: -10), border(right: 10))
-            let (host, _, pixels) = try await show([
-                MapMarker(id: "blue", coordinate: right, content: .artwork(MarkerArtwork(image: artwork(.blue)))),
-                MapMarker(id: "red", coordinate: left, content: .artwork(MarkerArtwork(image: artwork(.red)))),
-            ], at: border(right: -260))
+            let (host, _, pixels) = try await show(pairAcrossTheBorder(), at: border(right: -260))
             defer { host.close() }
 
             try await redraw(host) { host.mapView.setCenter(border(), zoomLevel: 13, animated: false) }
             // The map may ask for one more frame once every tile has come.
             try await redraw(host) {}
 
+            #expect(try color(host, pixels, border()) == Self.red)
+        }
+
+        /// Two markers on either side of a tile border, the left one the later in the array.
+        private func pairAcrossTheBorder() -> [MapMarker] {
+            [
+                MapMarker(id: "blue", coordinate: border(right: 10), content: .artwork(MarkerArtwork(image: artwork(.blue)))),
+                MapMarker(id: "red", coordinate: border(right: -10), content: .artwork(MarkerArtwork(image: artwork(.red)))),
+            ]
+        }
+
+        /// Ends the running move and starts another, a slow turn, as each reading of the compass does to a map that follows
+        /// it.
+        private func startTurn(_ host: MapHost, step: Int, for duration: TimeInterval) {
+            let camera = host.mapView.camera
+            camera.heading = step.isMultiple(of: 2) ? 3 : 357
+            host.mapView.setCamera(camera, withDuration: duration, animationTimingFunction: nil)
+        }
+
+        /// Starts a turn and waits for the next frame. Turns that follow one another keep the map from becoming idle.
+        private func turn(_ host: MapHost, _ pixels: MapPixels, step: Int, for duration: TimeInterval) async throws {
+            startTurn(host, step: step, for: duration)
+            let frames = pixels.frames
+            try await waitUntil { pixels.frames > frames }
+        }
+
+        /// The right marker's tile comes while the camera keeps moving. No idle says when it is there, so the end of a move
+        /// puts the order right.
+        @Test func aTileThatComesWhileTheMapIsNeverIdleIsPutInOrder() async throws {
+            let (host, _, pixels) = try await show(pairAcrossTheBorder(), at: border(right: -260))
+            defer { host.close() }
+            let coordinator = host.coordinator
+            let idles = coordinator.idlesSinceStyleLoad
+            #expect(coordinator.markerOrderRepairs == 0, "one tile needs none")
+
+            host.mapView.setCenter(border(), zoomLevel: 13, animated: false)
+            var step = 0
+            while coordinator.markerOrderRepairs == 0 {
+                step += 1
+                try await turn(host, pixels, step: step, for: 100)
+            }
+            try await turn(host, pixels, step: step + 1, for: 100)
+
+            #expect(coordinator.idlesSinceStyleLoad == idles)
+            #expect(try color(host, pixels, border()) == Self.red)
+            #expect(coordinator.markerOrderRepairs == 1)
+        }
+
+        /// Putting the order right asks for a frame, and that frame ends in an idle: it must not ask for another.
+        @Test func aMoveIsFollowedByOneRepairAndThenRest() async throws {
+            let (host, _, pixels) = try await show(pairAcrossTheBorder(), at: border(right: -260))
+            defer { host.close() }
+            let coordinator = host.coordinator
+            let idles = coordinator.idlesSinceStyleLoad
+
+            try await redraw(host) { host.mapView.setCenter(border(), zoomLevel: 13, animated: false) }
+            for _ in 1...5 { try await redraw(host) {} }
+
+            #expect(coordinator.markerOrderRepairs == 1)
+            // The move's, the repair's and the five asked for here.
+            #expect(coordinator.idlesSinceStyleLoad - idles <= 7)
+            #expect(try color(host, pixels, border()) == Self.red)
+        }
+
+        /// A map that follows the location and the heading ends a move at every fix and every turn of the phone, for
+        /// hours. As long as no tile comes, that must not have the markers prepared again.
+        @Test func movesInsideTheSameTilesRepairNothing() async throws {
+            let (host, map, pixels) = try await show(pairAcrossTheBorder(), at: border())
+            defer { host.close() }
+            for _ in 1...2 { try await redraw(host) {} }
+            let coordinator = host.coordinator
+            let repairs = coordinator.markerOrderRepairs
+
+            var headings: Set<Double> = []
+            for step in 1...60 {
+                try await turn(host, pixels, step: step, for: 0.3)
+                headings.insert(map.camera.heading)
+            }
+            try await redraw(host) { host.mapView.setCenter(border(right: 5), zoomLevel: 13, animated: false) }
+
+            #expect(headings.count > 30, "the moves ended")
+            #expect(coordinator.markerOrderRepairs == repairs)
             #expect(try color(host, pixels, border()) == Self.red)
         }
 
@@ -250,7 +318,7 @@ extension SharedGatewaySuite {
         @Test func aTapOnTheShadowOfAnArtworkMissesIt() async throws {
             let center = TestRegion.center
             let (host, map, _) = try await show(
-                [MapMarker(id: "pin", coordinate: center, content: .artwork(MarkerArtwork(image: glowing(), anchor: .bottom)))])
+                [MapMarker(id: "pin", coordinate: center, content: .artwork(MarkerArtwork(image: ArtworkPlaces.image(), anchor: .bottom)))])
             defer { host.close() }
             var hits: [MapHit] = []
             map.onTap = { hits = $0.hits }

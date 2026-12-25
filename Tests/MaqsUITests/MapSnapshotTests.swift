@@ -235,16 +235,7 @@ extension SharedGatewaySuite {
         /// marker is on top, and one of no size is left out.
         @Test(arguments: [MarkerArtwork.Anchor.center, .bottom])
         func aStillPictureDrawsArtwork(anchor: MarkerArtwork.Anchor) async throws {
-            func image(_ size: CGSize, _ draw: @escaping (UIGraphicsImageRendererContext) -> Void) -> UIImage {
-                UIGraphicsImageRenderer(size: size).image(actions: draw)
-            }
-            let glowing = image(CGSize(width: 70, height: 98)) { context in
-                UIColor.green.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 70, height: 98))
-                UIColor.red.setFill()
-                context.fill(CGRect(x: 30, y: 20, width: 40, height: 40))
-            }.withAlignmentRectInsets(UIEdgeInsets(top: 20, left: 30, bottom: 38, right: 0))
-            let under = image(CGSize(width: 120, height: 160)) { context in
+            let under = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 160)).image { context in
                 UIColor.blue.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 120, height: 160))
             }
@@ -252,7 +243,7 @@ extension SharedGatewaySuite {
             request.markers = [
                 MapMarker(id: "under", coordinate: TestRegion.center, content: .artwork(MarkerArtwork(image: under))),
                 MapMarker(id: "pin", coordinate: TestRegion.center,
-                          content: .artwork(MarkerArtwork(image: glowing, selectedImage: under, anchor: anchor))),
+                          content: .artwork(MarkerArtwork(image: ArtworkPlaces.image(), selectedImage: under, anchor: anchor))),
                 MapMarker(id: "empty", coordinate: TestRegion.center, content: .artwork(MarkerArtwork(image: UIImage()))),
             ]
             let snapshot = try await offlineInTheRegion().snapshot(request)

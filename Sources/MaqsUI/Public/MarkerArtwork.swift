@@ -9,9 +9,11 @@ import UIKit
 ///
 /// The image's `alignmentRectInsets` say which part of it is only a shadow or a glow. The rest is what stands on the
 /// coordinate, by its centre or its bottom edge, and what a tap touches. So a pin with 8 points of shadow under it
-/// stands on its tip once it has a bottom inset of 8 (`withAlignmentRectInsets(_:)`). Give the light and the dark
-/// variant their insets before registering them in a `UIImageAsset`: UIKit's copy with other insets does not follow the
-/// scheme any more.
+/// stands on its tip once it has a bottom inset of 8 (`withAlignmentRectInsets(_:)`).
+///
+/// The copy that method makes of an image with a light and a dark variant no longer follows the scheme. So set the
+/// insets of such an image in the asset catalog, as its alignment, or give them to each variant before registering it in
+/// a `UIImageAsset`.
 public struct MarkerArtwork: Sendable {
     /// The part of the image that is on the marker's coordinate.
     public enum Anchor: Sendable, Equatable {

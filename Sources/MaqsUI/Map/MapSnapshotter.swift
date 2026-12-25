@@ -151,15 +151,16 @@ import os
     /// The markers' GeoJSON keys and the images those name, made as a map view makes them.
     private func markers(_ request: MapSnapshotRequest) -> (keys: [MarkerKey], images: [String: UIImage]) {
         let accent = map.accentColor(dark: request.dark)
+        let artworks = AppImages()
         var images: [String: UIImage] = [:]
         let keys = request.markers.map { marker in
             let name = MarkerImages.name(for: marker.content, hidden: marker.isHidden, selected: false, accent: accent,
-                                         dark: request.dark)
+                                         dark: request.dark, images: artworks)
             if !name.isEmpty, images[name] == nil {
                 images[name] = MarkerImages.image(for: marker.content, hidden: marker.isHidden, selected: false,
-                                                  accent: accent, dark: request.dark)
+                                                  accent: accent, dark: request.dark, images: artworks)
             }
-            return MarkerKey(marker, imageName: name, selected: false, dark: request.dark)
+            return MarkerKey(marker, imageName: name, selected: false, dark: request.dark, images: artworks)
         }
         return (keys, images)
     }

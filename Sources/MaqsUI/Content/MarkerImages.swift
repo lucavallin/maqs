@@ -34,9 +34,12 @@ enum MarkerImages {
     /// picture counts by what its marker shows of it, drawn and hashed once per instance (``ImageDigests``). Of an
     /// artwork only its own pixels and size and whether it is muted count, because the package draws nothing else.
     ///
-    /// Empty for an artwork of no size: it has no image, and ``MarkerFeatures`` leaves its marker out.
+    /// Empty for an artwork of no size: it has no image, and ``MarkerFeatures`` leaves its marker out. A caller with
+    /// many markers passes the same `images` for all of them.
     @MainActor
-    static func name(for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool) -> String {
+    static func name(
+        for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool, images: AppImages = AppImages()
+    ) -> String {
         let shown: String
         switch content {
         case .dot: shown = "dot"
@@ -47,7 +50,7 @@ enum MarkerImages {
             shown = "symbol:" + ImageDigests.shared.digest(of: image, placement: .fit) + ":" + rgba(UIColor(fill))
         case .artwork(let artwork):
             let picture = artwork.image(selected: selected)
-            guard let size = AppImage(picture, dark: dark)?.size else { return "" }
+            guard let size = images.image(picture, dark: dark)?.size else { return "" }
             let digest = ImageDigests.shared.digest(of: picture, placement: .whole(dark: dark))
             return name(describing: "artwork:\(digest):\(size.width)x\(size.height)|hidden=\(hidden)")
         }
@@ -130,12 +133,14 @@ enum MarkerImages {
 
     // MARK: Images
 
-    /// The image ``name(for:hidden:selected:accent:dark:)`` names: the content inside the package's circle, or an
+    /// The image ``name(for:hidden:selected:accent:dark:images:)`` names: the content inside the package's circle, or an
     /// artwork alone, muted at half its opacity.
-    static func image(for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool) -> UIImage {
+    static func image(
+        for content: MarkerContent, hidden: Bool, selected: Bool, accent: UIColor, dark: Bool, images: AppImages = AppImages()
+    ) -> UIImage {
         if case .artwork(let artwork) = content {
             let picture = artwork.image(selected: selected)
-            return AppImage(picture, dark: dark)?.drawn(opacity: hidden ? 0.5 : 1) ?? picture
+            return images.image(picture, dark: dark)?.drawn(opacity: hidden ? 0.5 : 1) ?? picture
         }
         let diameter = circleDiameter * (selected ? selectedScale : 1)
         let center = CGPoint(x: canvasSide / 2, y: canvasSide / 2)

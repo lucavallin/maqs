@@ -310,7 +310,7 @@ A `MapTrack` is for a line that grows, such as a recording: give it to `map.trac
 
 A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then spares the main actor the outlines, which the map keeps, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
 
-A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
+A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. For an image with a light and a dark variant, set the insets in the asset catalog instead (an image's Alignment), since the copy `withAlignmentRectInsets(_:)` makes no longer follows the scheme. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
 
 VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
@@ -661,6 +661,7 @@ MaqsUI/
 │   ├── MaqsMap+ZoomPan.swift      # zoom(by:) and pan(by:), for buttons, keys and screens without touch
 │   ├── MaqsMapView.swift          # the SwiftUI view; light or dark style by the environment; no ornaments
 │   ├── MaqsMapView+Coordinator.swift # owns the MapLibre view: styles, camera, location, content, its delegate
+│   ├── MaqsMapView+MarkerOrder.swift # has MapLibre put the markers in order again once a tile of theirs may have come
 │   ├── MaqsMapView+Taps.swift     # taps, long presses and the markers VoiceOver reads, with what lies there
 │   ├── MaqsMapView+ZoomPan.swift  # moves the camera for them, quick calls adding up
 │   ├── CameraTarget.swift         # where a zoom or a pan ends: the maths of a pan in points
@@ -706,6 +707,7 @@ MaqsUI/
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
 │   ├── TrackChunks.swift          # a growing track's points in chunks, each as GeoJSON; which ones changed
 │   ├── MarkerFeatures.swift       # the app's markers as GeoJSON, ranked or in the app's order
+│   ├── MarkerOrder.swift          # when tiles may have mixed up the order of the markers: which ones a view covers
 │   ├── MarkerImages.swift         # the markers' images, named by a stable SHA-256
 │   ├── AppImage.swift             # an image the app draws itself: its size on the map, its variant for the scheme
 │   ├── ImageDigests.swift         # one digest per image instance
