@@ -18,7 +18,7 @@ extension StyleAssemblerTests {
 
     @Test func appendsOnlyTheContentLayersAfterTheBaseLayers() throws {
         let overlays = Self.overlays(["veneto", "friuli"])
-        let base = try Array(ids(bundled(dark: false, Self.inputs())).dropLast(8))
+        let base = try Array(ids(bundled(dark: false, Self.inputs())).dropLast(9))
         let style = try bundled(dark: false, Self.inputs(overlays: overlays))
         // Every overlay layer sits among the base layers (the next test); only the app's content follows them.
         let all = ids(style).filter { !Self.overlayBlock.contains($0) }

@@ -1,0 +1,311 @@
+#if canImport(MapLibre)
+import CoreLocation
+import MapLibre
+import MaqsTestSupport
+import Testing
+import UIKit
+
+@testable import MaqsCore
+@testable import MaqsUI
+
+extension SharedGatewaySuite {
+    /// The one marker that moves, on real MapLibre views whose pixels are read back.
+    @MainActor @Suite(.timeLimit(.minutes(1))) struct MapMovingMarkerTests {
+        /// An image that counts how often the package looks at it: whatever is made of it, a size, a name or a picture,
+        /// starts from its configuration.
+        private final class WatchedImage: UIImage, @unchecked Sendable {
+            // Only the main actor reads the image in these tests, which is why `@unchecked` holds.
+            nonisolated(unsafe) private(set) var reads = 0
+
+            override var configuration: UIImage.Configuration? {
+                reads += 1
+                return super.configuration
+            }
+        }
+
+        private let server = StubServer()
+        private let directory: TemporaryDirectory
+        private let center = TestRegion.center
+
+        private static let red = Pixels.Color(red: 255, green: 0, blue: 0)
+        private static let green = Pixels.Color(red: 0, green: 255, blue: 0)
+        private static let blue = Pixels.Color(red: 0, green: 0, blue: 255)
+
+        init() throws {
+            directory = try TemporaryDirectory()
+            GatewayState.shared.resetForTesting()
+            NetworkTripwire.reset()
+        }
+
+        /// The coordinate `right` and `up` points from the middle of a map at zoom 13.
+        private func place(right: Double = 0, up: Double = 0) -> CLLocationCoordinate2D {
+            let point = 360 / pow(2, 13.0) / 512
+            return CLLocationCoordinate2D(
+                latitude: center.latitude + up * point * cos(center.latitude * .pi / 180),
+                longitude: center.longitude + right * point)
+        }
+
+        private func square(_ color: UIColor, side: CGFloat = 30) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            }
+        }
+
+        private func marker(_ id: String, _ image: UIImage, at coordinate: CLLocationCoordinate2D) -> MapMarker {
+            MapMarker(id: id, coordinate: coordinate, content: .artwork(MarkerArtwork(image: image)))
+        }
+
+        /// Shows a map set up by `prepare`, at zoom 13, with what its Metal view draws read back. Without the `MapPixels`
+        /// the map draws nothing more, so a test holds on to it.
+        private func show(_ prepare: (MaqsMap) -> Void) async throws -> (host: MapHost, map: MaqsMap, pixels: MapPixels) {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: MapSeams(
+                gatewaySession: server.configuration, connectivity: { AsyncStream { $0.yield(.online) } },
+                gatewayReadInterval: .milliseconds(20)))
+            prepare(map)
+            let host = try await MapHost.show(map)
+            let pixels = try MapPixels(host.mapView)
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+            return (host, map, pixels)
+        }
+
+        /// Runs `change` and waits until the map has drawn it.
+        private func redraw(_ host: MapHost, _ change: () -> Void) async throws {
+            let coordinator = host.coordinator
+            let idles = coordinator.idlesSinceStyleLoad
+            change()
+            host.mapView.triggerRepaint()
+            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+        }
+
+        private func nextFrame(_ host: MapHost, _ pixels: MapPixels) async throws {
+            let frames = pixels.frames
+            host.mapView.triggerRepaint()
+            try await waitUntil { pixels.frames > frames }
+        }
+
+        private func color(_ host: MapHost, _ pixels: MapPixels, _ coordinate: CLLocationCoordinate2D) throws -> Pixels.Color {
+            try pixels.read().color(at: host.mapView.convert(coordinate, toPointTo: host.mapView))
+        }
+
+        /// What a source holds in the tiles MapLibre has drawn; a marker by a tile's edge can come back twice.
+        private func features(_ host: MapHost, _ source: String) -> [any MLNFeature] {
+            (host.mapView.style?.source(withIdentifier: source) as? MLNShapeSource)?.features(matching: nil) ?? []
+        }
+
+        /// Whether the moving marker is drawn at `coordinate` and nowhere else, to a tile's precision.
+        private func isMoving(_ host: MapHost, at coordinate: CLLocationCoordinate2D) -> Bool {
+            let drawn = features(host, "maqs-moving")
+            return !drawn.isEmpty && drawn.allSatisfy {
+                abs($0.coordinate.latitude - coordinate.latitude) < 1e-5
+                    && abs($0.coordinate.longitude - coordinate.longitude) < 1e-5
+            }
+        }
+
+        private func movingImageName(_ host: MapHost) throws -> String {
+            try #require(features(host, "maqs-moving").first?.attribute(forKey: "maqs_image") as? String)
+        }
+
+        @Test func itIsDrawnOnTopOfASelectedMarker() async throws {
+            let (host, _, pixels) = try await show { map in
+                map.markers = [marker("red", square(.red), at: center)]
+                map.selectedMarkerID = "red"
+                map.movingMarker = marker("position", square(.blue), at: center)
+            }
+            defer { host.close() }
+            #expect(try color(host, pixels, center) == Self.blue)
+        }
+
+        /// The markers' source is emptied behind the map's back, and the moving marker's image painted over: whatever set
+        /// one of them again would show.
+        @Test func movingItLeavesTheOtherMarkersAlone() async throws {
+            let shared = square(.red)
+            let watched = WatchedImage(cgImage: try #require(square(.blue).cgImage), scale: 3, orientation: .up)
+            let (host, map, pixels) = try await show { map in
+                map.markers = (0..<100).map {
+                    marker("m\($0)", shared, at: place(right: Double($0 % 10) * 40 - 180, up: Double($0 / 10) * 50 - 225))
+                }
+                map.movingMarker = marker("position", watched, at: center)
+            }
+            defer { host.close() }
+            for _ in 1...2 { try await redraw(host) {} }
+            let coordinator = host.coordinator
+            let style = try #require(host.mapView.style)
+            #expect(isMoving(host, at: center))
+            let name = try movingImageName(host)
+            try #require(coordinator.markerOrder.isAtStake(for: coordinator.unrankedMarkers, zoom: 13), "one tile holds all markers")
+            let source = try #require(style.source(withIdentifier: "maqs-markers") as? MLNShapeSource)
+            try await redraw(host) { source.shape = MLNShapeCollectionFeature(shapes: []) }
+            try #require(features(host, "maqs-markers").isEmpty)
+            style.setImage(square(.green), forName: name)
+            let (repairs, reads, frames) = (coordinator.markerOrderRepairs, watched.reads, pixels.frames)
+            try #require(reads > 0)
+
+            for step in 1...300 {
+                map.movingMarker = marker("position", watched, at: place(right: Double(step) / 3))
+                if step.isMultiple(of: 30) { try await redraw(host) {} }
+            }
+
+            #expect(pixels.frames > frames)
+            #expect(isMoving(host, at: place(right: 100)))
+            #expect(features(host, "maqs-markers").isEmpty, "a move set the other markers again")
+            #expect(coordinator.markerOrderRepairs == repairs, "a move had the other markers put in order")
+            #expect(watched.reads == reads, "a move looked at the image")
+            #expect(try movingImageName(host) == name)
+            let image = try #require(style.image(forName: name))
+            #expect(try Pixels(image).colors == [Self.green], "a move added the image again")
+        }
+
+        @Test func theMovingMarkerEndsWhereItWasLastPut() async throws {
+            let image = square(.blue)
+            let (host, map, pixels) = try await show { $0.movingMarker = marker("position", image, at: center) }
+            defer { host.close() }
+            let end = place(right: 150, up: 60)
+
+            try await redraw(host) {
+                for step in 1...300 {
+                    map.movingMarker = marker("position", image, at: place(right: Double(step) / 2, up: Double(step) / 5))
+                }
+            }
+
+            #expect(isMoving(host, at: end))
+            #expect(try color(host, pixels, end) == Self.blue)
+            #expect(try color(host, pixels, center) != Self.blue)
+        }
+
+        /// MapLibre takes a symbol that is somewhere else after an update for a new one, and fades new ones in. A marker
+        /// that jumps farther than its own size at every step must not be see-through for it.
+        @Test func itIsNotSeeThroughWhileItMoves() async throws {
+            let image = square(.blue)
+            let (host, map, pixels) = try await show { $0.movingMarker = marker("position", image, at: center) }
+            defer { host.close() }
+            try #require(try color(host, pixels, center) == Self.blue)
+
+            for step in 1...30 {
+                let next = place(right: step.isMultiple(of: 2) ? -120 : 120, up: Double(step) * 4)
+                map.movingMarker = marker("position", image, at: next)
+                while !isMoving(host, at: next) { try await nextFrame(host, pixels) }
+                try await nextFrame(host, pixels)
+                #expect(try color(host, pixels, next) == Self.blue, "step \(step)")
+            }
+        }
+
+        @Test(arguments: [
+            CLLocationCoordinate2D(latitude: .nan, longitude: 12.25), CLLocationCoordinate2D(latitude: 46.1, longitude: .infinity),
+            CLLocationCoordinate2D(latitude: 91, longitude: 12.25),
+        ])
+        func aBadCoordinateHidesTheMovingMarker(_ bad: CLLocationCoordinate2D) async throws {
+            let image = square(.blue)
+            let (host, map, pixels) = try await show { $0.movingMarker = marker("position", image, at: center) }
+            defer { host.close() }
+            #expect(try color(host, pixels, center) == Self.blue)
+
+            try await redraw(host) { map.movingMarker = marker("position", image, at: bad) }
+            #expect(features(host, "maqs-moving").isEmpty)
+            #expect(try color(host, pixels, center) != Self.blue)
+
+            try await redraw(host) { map.movingMarker = marker("position", image, at: center) }
+            #expect(try color(host, pixels, center) == Self.blue)
+        }
+
+        /// A marker that looks the same keeps its own image.
+        @Test func nilRemovesItAndItsImage() async throws {
+            let image = square(.blue), other = place(right: 100)
+            let (host, map, pixels) = try await show { map in
+                map.markers = [marker("same", image, at: other)]
+                map.movingMarker = marker("position", image, at: center)
+            }
+            defer { host.close() }
+            let style = try #require(host.mapView.style)
+            let name = try movingImageName(host)
+            #expect(style.image(forName: name) != nil)
+
+            try await redraw(host) { map.movingMarker = nil }
+
+            #expect(features(host, "maqs-moving").isEmpty)
+            #expect(style.image(forName: name) == nil)
+            #expect(try color(host, pixels, center) != Self.blue)
+            #expect(try color(host, pixels, other) == Self.blue)
+
+            try await redraw(host) { map.movingMarker = marker("position", image, at: center) }
+            #expect(try color(host, pixels, center) == Self.blue)
+            try await redraw(host) { map.markers = [] }
+            #expect(try color(host, pixels, center) == Self.blue)
+        }
+
+        /// Another look takes the place of the last one, whose image goes; a new instance of the same picture adds none.
+        @Test func anotherLookReplacesTheLastOne() async throws {
+            let (host, map, pixels) = try await show { $0.movingMarker = marker("position", square(.blue), at: center) }
+            defer { host.close() }
+            let style = try #require(host.mapView.style)
+            let blue = try movingImageName(host)
+
+            try await redraw(host) { map.movingMarker = marker("position", square(.red), at: center) }
+            #expect(try color(host, pixels, center) == Self.red)
+            #expect(style.image(forName: blue) == nil)
+            let red = try movingImageName(host)
+
+            try await redraw(host) { map.movingMarker = marker("position", square(.red), at: place(right: 50)) }
+            #expect(try movingImageName(host) == red)
+            #expect(try color(host, pixels, place(right: 50)) == Self.red)
+
+            try await redraw(host) { map.movingMarker = marker("position", UIImage(), at: center) }
+            #expect(features(host, "maqs-moving").isEmpty, "an image of no size is not drawn")
+            #expect(style.image(forName: red) == nil)
+
+            try await redraw(host) { map.movingMarker = MapMarker(id: "position", coordinate: center, content: .count(7)) }
+            let count = try movingImageName(host)
+            try await redraw(host) { map.movingMarker = MapMarker(id: "position", coordinate: center, content: .count(8)) }
+            #expect(try movingImageName(host) != count)
+            #expect(style.image(forName: count) == nil)
+        }
+
+        @Test func itSurvivesAChangeOfScheme() async throws {
+            let asset = UIImageAsset()
+            asset.register(square(.red), with: UITraitCollection(userInterfaceStyle: .light))
+            asset.register(square(.blue), with: UITraitCollection(userInterfaceStyle: .dark))
+            let adaptive = asset.image(with: UITraitCollection(userInterfaceStyle: .light))
+            let (host, map, pixels) = try await show { $0.movingMarker = marker("position", adaptive, at: center) }
+            defer { host.close() }
+            #expect(try color(host, pixels, center) == Self.red)
+            let coordinator = host.coordinator
+            let loads = coordinator.styleLoads
+
+            host.setInterfaceStyle(.dark)
+
+            try await waitUntil {
+                coordinator.styleLoads > loads && coordinator.loadedStyle == map.styles?.dark
+                    && coordinator.idlesSinceStyleLoad > 0
+            }
+            #expect(try color(host, pixels, center) == Self.blue)
+            let end = place(right: 80)
+            try await redraw(host) { map.movingMarker = marker("position", adaptive, at: end) }
+            #expect(try color(host, pixels, end) == Self.blue)
+        }
+
+        /// It takes no taps and VoiceOver leaves it out: both go by what lies under it.
+        @Test func aTapOnItReportsWhatLiesUnder() async throws {
+            let (host, map, pixels) = try await show { map in
+                map.lines = [MapLine(id: "route", coordinates: [place(right: -150), place(right: 150)])]
+                map.markers = [marker("under", square(.red), at: center)]
+                map.movingMarker = marker("position", square(.blue, side: 40), at: center)
+            }
+            defer { host.close() }
+            var hits: [MapHit] = []
+            map.onTap = { hits = $0.hits }
+            #expect(try color(host, pixels, center) == Self.blue)
+
+            host.coordinator.tap(at: host.mapView.convert(center, toPointTo: host.mapView))
+
+            #expect(hits == [.marker("under"), .line("route")])
+            let view = host.mapView
+            let spoken = (0..<view.accessibilityElementCount()).compactMap {
+                (view.accessibilityElement(at: $0) as? MarkerAccessibilityElement)?.accessibilityLabel
+            }
+            #expect(spoken == ["under"])
+        }
+    }
+}
+#endif

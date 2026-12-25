@@ -104,6 +104,23 @@ struct MapStyles: Sendable, Equatable {
         didSet { if selectedMarkerID != oldValue { coordinator?.showMarkers() } }
     }
 
+    /// One more marker, for a position that plays back or moves on its own; nil, as at first, for none. Set it as often
+    /// as 30 times a second: a move redraws this marker and leaves ``markers`` alone.
+    ///
+    /// It is drawn above every other marker, the selected one too, and no marker or label gives way to it. It takes no
+    /// taps: ``onTap`` and ``onLongPress`` report what lies under it. VoiceOver leaves it out, because it would not stand
+    /// still to be read, so say where the position is in the app's own views. Its ``MapMarker/label``,
+    /// ``MapMarker/rank`` and ``MapMarker/accessibilityLabel`` do nothing, and ``selectedMarkerID`` does not select it.
+    ///
+    /// Give each move the same content, with the same `UIImage` instance: the map then looks at the image once. A new
+    /// instance is drawn and hashed on the main actor each time, however alike the pictures are.
+    ///
+    /// It jumps from place to place, so the app sets the steps between. A marker with a bad coordinate is not drawn until
+    /// the next good one. ``MapSnapshotter`` does not draw it.
+    public var movingMarker: MapMarker? {
+        didSet { coordinator?.showMovingMarker() }
+    }
+
     /// The trails and places of the installed regions that the map draws.
     public var overlays: MapOverlays {
         didSet { if overlays != oldValue { rebuildStyles() } }

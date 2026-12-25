@@ -291,6 +291,7 @@ enum StyleAssembler {
             "maqs-areas": ["type": "geojson", "data": empty] as JSON,
             "maqs-lines": ["type": "geojson", "data": empty] as JSON,
             "maqs-markers": ["type": "geojson", "data": empty] as JSON,
+            "maqs-moving": ["type": "geojson", "data": empty] as JSON,
         ]
         let active: [Any] = ["==", ["get", "maqs_active"], true]
         let cased: [Any] = ["all", isSolid(), ["==", ["get", "maqs_casing"], true]]
@@ -320,23 +321,37 @@ enum StyleAssembler {
             markerLayer("maqs-markers-ranked", filter: ["all", ["has", "maqs_rank"], unselected] as [Any], palette, ranked: true),
             markerLayer("maqs-markers", filter: ["all", ["!", ["has", "maqs_rank"]], unselected] as [Any], palette),
             markerLayer("maqs-markers-selected", filter: ["==", ["get", "maqs_selected"], true], palette),
+            movingMarkerLayer,
         ]
         return (sources, layers)
     }
 
-    /// The markers' symbol layer. Ranked markers (`maqs_rank`) do not overlap one another and are placed highest rank
-    /// first, so the less important give way; the others are always drawn, in the app's order (`maqs_order`), the last
-    /// on top. An image stands on its coordinate by its centre, or as the marker's data says.
-    private static func markerLayer(_ id: String, filter: [Any], _ palette: Palette, ranked: Bool = false) -> JSON {
-        let sortKey: [Any] = ranked ? ["-", 0, ["get", "maqs_rank"]] : ["get", "maqs_order"]
-        let layout: JSON = [
-            "icon-image": ["get", "maqs_image"], "icon-allow-overlap": !ranked,
+    /// The one marker that moves. It is always drawn, and neither pushes a label aside nor makes one come and go where it
+    /// passes.
+    private static var movingMarkerLayer: JSON {
+        let layout: JSON = markerPlacement.merging(["icon-allow-overlap": true, "icon-ignore-placement": true]) { _, new in new }
+        return ["id": "maqs-moving", "type": "symbol", "source": "maqs-moving", "layout": layout]
+    }
+
+    /// An image stands on its coordinate by its centre, or as the marker's data says.
+    private static var markerPlacement: JSON {
+        [
+            "icon-image": ["get", "maqs_image"],
             "icon-anchor": ["coalesce", ["get", "maqs_anchor"], "center"] as [Any],
             "icon-offset": ["coalesce", ["get", "maqs_offset"], ["literal", [0, 0]]] as [Any],
-            "symbol-sort-key": sortKey,
+        ]
+    }
+
+    /// The markers' symbol layer. Ranked markers (`maqs_rank`) do not overlap one another and are placed highest rank
+    /// first, so the less important give way; the others are always drawn, in the app's order (`maqs_order`), the last
+    /// on top.
+    private static func markerLayer(_ id: String, filter: [Any], _ palette: Palette, ranked: Bool = false) -> JSON {
+        let sortKey: [Any] = ranked ? ["-", 0, ["get", "maqs_rank"]] : ["get", "maqs_order"]
+        let layout: JSON = markerPlacement.merging([
+            "icon-allow-overlap": !ranked, "symbol-sort-key": sortKey,
             "text-field": ["get", "maqs_label"], "text-font": boldFont, "text-size": 13,
             "text-anchor": "top", "text-offset": [0, 0.8], "text-optional": true,
-        ]
+        ]) { _, new in new }
         return [
             "id": id, "type": "symbol", "source": "maqs-markers", "filter": filter,
             "layout": layout,

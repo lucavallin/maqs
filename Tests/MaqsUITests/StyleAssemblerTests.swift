@@ -196,7 +196,7 @@ import Testing
             "maqs-places-v-names", "maqs-trails-v-plate", "maqs-places-v-markers",
             "label", "label-brace", "label-other", "label-expr", "poi-amenity", "poi-tourism",
         ])
-        #expect(ids(style).last == "maqs-markers-selected")
+        #expect(ids(style).last == "maqs-moving")
     }
 
     /// Each base with the part of the `invalidStyle` reason that names the clash; the rest of the wording is not pinned.

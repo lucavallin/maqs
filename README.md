@@ -262,6 +262,7 @@ if let pin = UIImage(named: "pin") {                          // the app's own d
     map.markers.append(MapMarker(id: "start", coordinate: here, content: .artwork(MarkerArtwork(image: pin, anchor: .bottom)),
                                  label: "Start"))
 }
+map.movingMarker = MapMarker(id: "position", coordinate: here) // set again for every step of a playback, above the others
 map.onTap = { [weak map] tap in                               // what the tap touched, topmost first
     guard case .trail(let feature)? = tap.hits.first else { return }
     map?.selectedOverlayFeature = feature                     // the trail in the accent
@@ -311,6 +312,8 @@ A `MapTrack` is for a line that grows, such as a recording: give it to `map.trac
 A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then spares the main actor the outlines, which the map keeps, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
 
 A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. For an image with a light and a dark variant, set the insets in the asset catalog instead (an image's Alignment), since the copy `withAlignmentRectInsets(_:)` makes no longer follows the scheme. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
+
+`movingMarker` is one more marker, for a position that plays back: set it as often as 30 times a second, and only it is drawn again. Give each step the same content, with the same `UIImage`, so the map looks at the image once. It lies above every other marker, takes no taps (`onTap` reports what lies under it), shows no label, and VoiceOver leaves it out, so say where the position is in your own views. It jumps from step to step, and nil removes it. Still pictures don't draw it.
 
 The user's location can be the app's own image too: set `userLocationImage`, and nil brings MapLibre's blue dot back. It is centred on the location, stays upright however the map turns or tilts, and follows the same rules as an artwork: its own size up to 256 points, the variant for the map's scheme, a shadow kept out of the middle by its alignment insets. It shows no arrow for the heading or course and no ring for an inaccurate location, which the dot does. It can change while the map follows the location.
 
@@ -675,6 +678,7 @@ MaqsUI/
 │   ├── SnapshotStyleFile.swift    # the temporary file a picture starts from: where letters and icons are
 │   ├── AreaLayer.swift            # the filled areas in the loaded style: the outlines when they change, else only colours
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
+│   ├── MovingMarkerLayer.swift    # the one moving marker in the loaded style: a move sets one point, not its image
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it; the switch that lets touches pass it by

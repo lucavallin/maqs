@@ -58,6 +58,8 @@ extension MaqsMapView {
         @ObservationIgnored var areaLayer: AreaLayer?
         /// The map's tracks in the loaded style; `nil` before one loads.
         @ObservationIgnored var trackLayers: TrackLayers?
+        /// The map's moving marker in the loaded style; `nil` before one loads.
+        @ObservationIgnored var movingMarkerLayer: MovingMarkerLayer?
         /// How often an assembled style loaded, and how often the map became idle since the last load, for whoever
         /// waits on the map.
         private(set) var styleLoads = 0
@@ -434,6 +436,7 @@ extension MaqsMapView {
             showLines(on: style)
             loadTracks(into: style, dark: dark)
             showMarkers(on: style)
+            loadMovingMarker(into: style, dark: dark)
             showSelectedOverlayFeature(on: style)
             showUserLocationImage()
             styleLoads += 1

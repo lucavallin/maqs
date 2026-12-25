@@ -6,14 +6,14 @@ import Testing
 extension StyleAssemblerTests {
     @Test func appendsTheContentLayersLastInOrder() throws {
         let light = ids(try bundled(dark: false, Self.inputs()))
-        #expect(Array(light.suffix(8)) == [
+        #expect(Array(light.suffix(9)) == [
             "maqs-lines-hidden", "maqs-lines-casing-edge", "maqs-lines-casing", "maqs-lines-solid", "maqs-lines-active",
-            "maqs-markers-ranked", "maqs-markers", "maqs-markers-selected",
+            "maqs-markers-ranked", "maqs-markers", "maqs-markers-selected", "maqs-moving",
         ])
         let dark = ids(try bundled(dark: true, Self.inputs(dark: true)))
-        #expect(Array(dark.suffix(8)) == [
+        #expect(Array(dark.suffix(9)) == [
             "maqs-lines-hidden", "maqs-lines-glow", "maqs-lines-casing", "maqs-lines-solid", "maqs-lines-active",
-            "maqs-markers-ranked", "maqs-markers", "maqs-markers-selected",
+            "maqs-markers-ranked", "maqs-markers", "maqs-markers-selected", "maqs-moving",
         ])
         #expect(!light.contains("maqs-lines-glow"))
         #expect(!dark.contains("maqs-lines-casing-edge"))
@@ -21,7 +21,7 @@ extension StyleAssemblerTests {
 
     @Test func contentSourcesAreEmptyGeoJSON() throws {
         let style = try bundled(dark: false, Self.inputs())
-        for name in ["maqs-areas", "maqs-lines", "maqs-markers"] {
+        for name in ["maqs-areas", "maqs-lines", "maqs-markers", "maqs-moving"] {
             let source = try #require(sources(style)[name] as? JSON)
             #expect(source["type"] as? String == "geojson")
             #expect(json(source["data"]) == #"{"features":[],"type":"FeatureCollection"}"#)
@@ -187,6 +187,24 @@ extension StyleAssemblerTests {
             #expect(json(layout["icon-anchor"]) == #"["coalesce",["get","maqs_anchor"],"center"]"#, "\(id)")
             #expect(json(layout["icon-offset"]) == #"["coalesce",["get","maqs_offset"],["literal",[0,0]]]"#, "\(id)")
         }
+    }
+
+    /// The moving marker is alone in its source and its layer, on top of the selected one. It is always drawn, pushes no
+    /// label aside, and has none of its own.
+    @Test(arguments: [false, true])
+    func theMovingMarkerIsAboveASelectedOne(dark: Bool) throws {
+        let style = try bundled(dark: dark, Self.inputs(dark: dark))
+        #expect(Array(ids(style).suffix(2)) == ["maqs-markers-selected", "maqs-moving"])
+        #expect(layers(style).filter { $0["source"] as? String == "maqs-moving" }.count == 1)
+        let moving = try layer(style, "maqs-moving")
+        #expect(moving["type"] as? String == "symbol" && moving["source"] as? String == "maqs-moving")
+        let layout = try #require(moving["layout"] as? JSON)
+        #expect(layout["icon-allow-overlap"] as? Bool == true)
+        #expect(layout["icon-ignore-placement"] as? Bool == true)
+        #expect(json(layout["icon-image"]) == #"["get","maqs_image"]"#)
+        #expect(json(layout["icon-anchor"]) == #"["coalesce",["get","maqs_anchor"],"center"]"#)
+        #expect(json(layout["icon-offset"]) == #"["coalesce",["get","maqs_offset"],["literal",[0,0]]]"#)
+        #expect(layout["text-field"] == nil)
     }
 
     /// Every marker layer's labels take the scheme's text colour and casing halo, read from the scheme itself.
