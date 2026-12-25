@@ -16,8 +16,8 @@ extension MaqsMapView.Coordinator {
     /// number or plate it shows, else its id: a button whose activation taps the map on it, or text when the app
     /// handles no tap or the map takes no touches.
     ///
-    /// A marker keeps its element for as long as it is drawn, so VoiceOver does not lose its place: the list is made again
-    /// whenever the map becomes idle, many times a second while something on it moves.
+    /// A marker keeps its element for as long as the map has it, drawn or not, so VoiceOver does not lose its place: the
+    /// list is made again whenever the map becomes idle, many times a second while something on it moves.
     func markerAccessibilityElements() -> [Any] {
         guard let style = mapView.style else { return [] }
         let layers = Set(["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"].filter {
@@ -26,7 +26,9 @@ extension MaqsMapView.Coordinator {
         guard !layers.isEmpty else { return [] }
         let drawn = mapView.visibleFeatures(in: mapView.bounds, styleLayerIdentifiers: layers).compactMap {
             feature -> DrawnMarker? in
-            guard let id = feature.attribute(forKey: "maqs_id") as? String else { return nil }
+            // A marker the map no longer has can stay drawn for a few frames more.
+            guard let id = feature.attribute(forKey: "maqs_id") as? String, markerIDs.contains(id)
+            else { return nil }
             return DrawnMarker(
                 id: id, label: feature.attribute(forKey: "maqs_label") as? String,
                 spokenLabel: feature.attribute(forKey: "maqs_a11y") as? String,
@@ -34,10 +36,8 @@ extension MaqsMapView.Coordinator {
                 point: mapView.convert(feature.coordinate, toPointTo: mapView), lift: feature.lift)
         }
         let isActionable = map?.onTap != nil && mapView.takesTouches
-        let last = markerElements
-        markerElements = [:]
         return MarkerAccessibility.items(drawn, in: mapView.bounds, isActionable: isActionable).map { item in
-            let element = last[item.id] ?? MarkerAccessibilityElement(accessibilityContainer: mapView)
+            let element = markerElements[item.id] ?? MarkerAccessibilityElement(accessibilityContainer: mapView)
             markerElements[item.id] = element
             element.accessibilityLabel = item.label
             element.accessibilityIdentifier = item.id

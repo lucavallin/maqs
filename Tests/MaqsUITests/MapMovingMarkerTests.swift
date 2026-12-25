@@ -318,10 +318,65 @@ extension SharedGatewaySuite {
             #expect(element("left") === left)
             #expect(!left.accessibilityTraits.contains(.button) && !left.accessibilityActivate())
 
-            try await redraw(host) { map.markers.removeAll { $0.id == "left" } }
+            try await redraw(host) {
+                map.markers.removeAll { $0.id == "left" }
+                #expect(elements(host).map(\.accessibilityIdentifier) == ["right"], "it was still drawn")
+            }
             #expect(elements(host).map(\.accessibilityIdentifier) == ["right"])
             #expect(element("right") === right)
             #expect(host.mapView.index(ofAccessibilityElement: left) == NSNotFound)
+            try await redraw(host) { map.markers = pairAcrossTheBorder(ranked: true) }
+            let another = try #require(element("left"))
+            #expect(another !== left, "the element of a marker the map no longer had")
+        }
+
+        @Test func voiceOverFindsAMarkerThatCameBackIntoTheViewWhereItWas() async throws {
+            let (host, _, pixels) = try await show { $0.markers = [marker("a", square(.red), at: center)] }
+            defer { host.close(); withExtendedLifetime(pixels) {} }
+            let element = try #require(elements(host).first)
+
+            try await redraw(host) { host.mapView.setCenter(place(right: 600), zoomLevel: 13, animated: false) }
+            #expect(elements(host).isEmpty)
+            try await redraw(host) { host.mapView.setCenter(center, zoomLevel: 13, animated: false) }
+
+            #expect(elements(host).count == 1 && elements(host).first === element)
+        }
+
+        /// The list is asked for anew before the new style has drawn anything and at every frame until the map is idle, as after
+        /// a move or a change of the markers.
+        @Test func voiceOverKeepsItsPlaceThroughAChangeOfScheme() async throws {
+            let markers = [marker("a", square(.red), at: beside(-120)), marker("b", square(.blue), at: beside(-40))]
+            let (host, map, pixels) = try await show { $0.markers = markers }
+            defer { host.close(); withExtendedLifetime(pixels) {} }
+            try await redraw(host) { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
+            let before = elements(host)
+            try #require(before.map(\.accessibilityIdentifier) == ["a", "b"])
+            let coordinator = host.coordinator
+            let loads = coordinator.styleLoads
+            var looks = 0, others = 0
+            let watcher = FrameWatcher(coordinator)
+            watcher.onFrame = {
+                guard coordinator.styleLoads > loads, coordinator.idlesSinceStyleLoad == 0 else { return }
+                looks += 1
+                coordinator.mapView.invalidateMarkerElements()
+                if !elements(host).elementsEqual(before, by: ===) { others += 1 }
+            }
+            host.mapView.delegate = watcher
+            defer { host.mapView.delegate = coordinator }
+
+            host.setInterfaceStyle(.dark)
+            try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
+
+            try #require(looks > 1, "nobody looked before the map was idle")
+            #expect(others == 0, "\(others) of \(looks) looks found another list")
+            #expect(elements(host).elementsEqual(before, by: ===))
+
+            // One the app removes is not listed any more, whether or not the next style has drawn it.
+            watcher.onFrame = {}
+            host.setInterfaceStyle(.light)
+            try await waitUntil { coordinator.styleLoads > loads + 1 }
+            map.markers = [markers[1]]
+            #expect(elements(host).elementsEqual([before[1]], by: ===))
         }
 
         @Test func theMovingMarkerEndsWhereItWasLastPut() async throws {

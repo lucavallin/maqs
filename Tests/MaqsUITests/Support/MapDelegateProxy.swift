@@ -18,6 +18,17 @@ class MapDelegateProxy: NSObject, MLNMapViewDelegate {
     override func forwardingTarget(for selector: Selector!) -> Any? { delegate }
 }
 
+/// Has a test look at the map at the start and the end of every frame, the end before the map's own delegate hears whether
+/// it is idle.
+final class FrameWatcher: MapDelegateProxy {
+    var onFrame: () -> Void = {}
+
+    @objc(mapViewWillStartRenderingFrame:) func mapViewWillStartRenderingFrame(_ mapView: MLNMapView) { onFrame() }
+
+    @objc(mapViewDidFinishRenderingFrame:fullyRendered:)
+    func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) { onFrame() }
+}
+
 /// Makes a map look as if it never became idle to its own delegate, as one can that something keeps drawing.
 final class IdleKeeper: MapDelegateProxy {
     private(set) var idles = 0

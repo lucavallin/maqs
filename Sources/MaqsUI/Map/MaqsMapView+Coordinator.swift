@@ -48,12 +48,14 @@ extension MaqsMapView {
         /// The markers and selection last set on `maqs-markers`, so an update that changes neither sets nothing; `nil`
         /// after a style load, which drops the data.
         @ObservationIgnored private var shownMarkers: (keys: [MarkerKey], selectedID: String?)?
+        /// The ids of those markers.
+        @ObservationIgnored var markerIDs: Set<String> = []
         /// When the markers' order may be off, since the style loaded.
         @ObservationIgnored var markerOrder = MarkerOrder()
         /// When the drawn markers last changed, by new ones or a move of the camera, unless the map has been idle since:
         /// VoiceOver's elements may be older than what is drawn.
         @ObservationIgnored var markersChanged: ContinuousClock.Instant?
-        /// VoiceOver's elements for the markers last listed, by marker id.
+        /// VoiceOver's elements for the markers listed so far that the map still has, by marker id.
         @ObservationIgnored var markerElements: [String: MarkerAccessibilityElement] = [:]
         /// Where the unranked markers in `maqs-markers` are.
         @ObservationIgnored private(set) var unrankedMarkers: [CLLocationCoordinate2D] = []
@@ -395,6 +397,8 @@ extension MaqsMapView {
                 return
             }
             shownMarkers = (keys, map.selectedMarkerID)
+            markerIDs = Set(keys.map(\.id))
+            markerElements = markerElements.filter { markerIDs.contains($0.key) }
             unrankedMarkers = keys.filter { $0.isDrawnInOrder && $0.id != map.selectedMarkerID }.map(\.coordinate)
             // Now, because nothing else may note them before the order is put right: a new style and new markers are no
             // move, and for fewer than two unranked markers none is noted.
