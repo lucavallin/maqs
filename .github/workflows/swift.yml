@@ -207,6 +207,9 @@ jobs:
             | if any($schemes[]; . == $chosen) then $chosen else error("no Maqs or Maqs-Package scheme") end') \
             || { echo 'could not pick the Xcode scheme: xcodebuild -list -json failed or lists neither Maqs-Package nor Maqs' >&2; exit 1; }
           echo "scheme: $scheme"
+          # Boots the simulator while the package builds, so it has settled when the tests start: the first test process
+          # stood still for 35 to 89 seconds in some runs, and 60 is a test's limit. Without it xcodebuild boots one itself.
+          xcrun simctl bootstatus 'iPhone 17' -b > /dev/null 2>&1 &
           # Without -collect-test-diagnostics never, a test that hits its time limit adds about ten minutes of simctl diagnose.
           # SWIFT_TREAT_WARNINGS_AS_ERRORS=YES makes warnings errors in every target, as -warnings-as-errors does for swift build.
           set +e
