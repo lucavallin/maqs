@@ -104,6 +104,14 @@ extension MaqsMapView.Coordinator {
         return abs(place.x - content.midX) >= 1 || abs(place.y - content.midY) >= 1
     }
 
+    /// Whether a new mode the app asks for may fly to the location: the first time, and again from a flight that still runs,
+    /// which would otherwise end at the zoom it is passing. After that MapLibre glides there and the map keeps its zoom; a
+    /// flight from below ``lowestZoomAFlightKeeps`` would zoom in.
+    var mayFly: Bool {
+        guard mapView.userTrackingMode != .none, flownMode != .none else { return true }
+        return cameraStep.map { abs($0.zoom - mapView.zoomLevel) > 0.01 } ?? false
+    }
+
     /// Whether MapLibre's next move to the location in `mode` is its flight. Turning to the heading from another mode that
     /// has flown needs none.
     func startsWithAFlight(_ mode: MLNUserTrackingMode) -> Bool {

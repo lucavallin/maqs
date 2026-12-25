@@ -84,6 +84,9 @@ extension MaqsMapView {
         @ObservationIgnored var nextMove: CameraMove?
         /// The mode MapLibre has flown to the location in. It flies once in a mode, and glides to the fixes after that.
         @ObservationIgnored var flownMode = MLNUserTrackingMode.none
+        /// Who sets the tracking mode now; nil when it is MapLibre itself, for a gesture.
+        @ObservationIgnored private var modeSetter: ModeSetter?
+        private enum ModeSetter { case map, flightRemoval }
         /// Whether the view has been laid out with a size. Until then MapLibre counts 64 points a side, so the camera
         /// is neither set nor reported, does not follow and gets no provided location; ``didLayOut()`` does all that.
         @ObservationIgnored private var isLaidOut = false
@@ -277,11 +280,23 @@ extension MaqsMapView {
         /// MapLibre reports the mode back through the delegate, which updates the map's ``MaqsMap/followMode``.
         /// Before the first layout the mode waits for ``didLayOut()``.
         func follow(_ mode: FollowMode) {
-            if isLaidOut { track(mode, flies: true) } else { map?.followOnceShown(mode) }
+            if isLaidOut { track(mode, flies: mayFly) } else { map?.followOnceShown(mode) }
         }
 
         private func track(_ mode: FollowMode, flies: Bool) {
+            modeSetter = .map
+            defer { modeSetter = nil }
             mapView.setUserTrackingMode(MLNUserTrackingMode(mode), animated: flies, completionHandler: nil)
+        }
+
+        /// Follows the position without the flight MapLibre has started or keeps for a later fix; it glides instead. That
+        /// takes a change of mode, and the one to none in between is not the user's, so the map does not report it.
+        private func removeFlight() {
+            modeSetter = .flightRemoval
+            defer { modeSetter = nil }
+            mapView.setUserTrackingMode(.none, animated: false, completionHandler: nil)
+            mapView.setUserTrackingMode(.follow, animated: false, completionHandler: nil)
+            flownMode = .follow
         }
 
         /// Whether the map follows the location, or will once the view is laid out.
@@ -482,9 +497,15 @@ extension MaqsMapView {
 
         /// Every change of MapLibre's tracking comes here: the map's own, a pan (none), a rotation or north-up
         /// (heading and course become follow), a hidden or denied location (none). Without an animation MapLibre leaves
-        /// the flight out.
+        /// the flight out. When a gesture turns a map that has flown already, MapLibre would fly once more, and from below
+        /// zoom 10.5 zoom in, so that flight goes.
         func mapView(_ mapView: MLNMapView, didChange mode: MLNUserTrackingMode, animated: Bool) {
-            if animated, startsWithAFlight(mode) { flownMode = .none } else { flownMode = mode }
+            guard modeSetter != .flightRemoval else { return }
+            if modeSetter == nil, mode == .follow, flownMode != .none {
+                removeFlight()
+            } else {
+                flownMode = animated && startsWithAFlight(mode) ? .none : mode
+            }
             map?.followModeDidChange(FollowMode(mode))
         }
 

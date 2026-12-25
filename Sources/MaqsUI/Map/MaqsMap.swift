@@ -388,10 +388,11 @@ struct MapStyles: Sendable, Equatable {
     // MARK: Camera actions
 
     /// Makes the camera follow the user's location, or stop with ``FollowMode/none``; ``followMode`` says what it
-    /// does. Following needs the location shown: while ``userLocation`` is ``UserLocationMode/hidden`` only `.none`
-    /// does anything. A mode chosen before a ``MaqsMapView`` shows the map applies when it does. The map glides to the
-    /// location also under Reduce Motion, because MapLibre cannot be told to jump there; to get there without the
-    /// flight, show the location with ``show(_:zoom:)`` first.
+    /// does. The first move to the location is a flight, which ends at zoom 14 when it starts below zoom 10.5. From then on
+    /// the map keeps its zoom, also in another mode, until it stops following. Following needs the location shown: while
+    /// ``userLocation`` is ``UserLocationMode/hidden`` only `.none` does anything. A mode chosen before a ``MaqsMapView``
+    /// shows the map applies when it does. The map glides to the location also under Reduce Motion, because MapLibre
+    /// cannot be told to jump there; to get there without the flight, show the location with ``show(_:zoom:)`` first.
     public func follow(_ mode: FollowMode) {
         guard mode == .none || userLocation != .hidden else {
             logger.debug("map follow ignored: the user's location is hidden")

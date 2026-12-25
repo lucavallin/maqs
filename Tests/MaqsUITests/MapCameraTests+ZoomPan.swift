@@ -300,29 +300,21 @@ extension SharedGatewaySuite.MapCameraTests {
         #expect(map.followMode == .position)
     }
 
-    /// From below zoom 10.5 MapLibre's first flight zooms in to 14, and it flies again when following turns to the course.
-    @Test(arguments: [FollowMode.none, .position])
-    func aZoomDuringAFlightThatZoomsInAddsTo14(before mode: FollowMode) async throws {
+    /// From below zoom 10.5 MapLibre's first flight zooms in to 14.
+    @Test func aZoomDuringAFlightThatZoomsInAddsTo14() async throws {
         let (map, host) = try await shownMap { $0.userLocation = .provided }
         defer { host.close() }
-        var fix = offset(TestRegion.center, lat: 0.3)
-        if mode == .none {
-            host.mapView.setZoomLevel(8, animated: false)
-            map.follow(.position)
-            map.provide(location(fix))
-        } else {
-            try await followFromAFirstFix(map, host, mode: mode)
-            map.zoom(by: -5)
-            fix = offset(TestRegion.center, lat: -0.004)
-            map.follow(.course)
-        }
+        let fix = offset(TestRegion.center, lat: 0.3)
+        host.mapView.setZoomLevel(8, animated: false)
+        map.follow(.position)
+        map.provide(location(fix))
 
         map.zoom(by: 1)
 
         try await waitForIdle(host)
         #expect(isAt(map.camera.center, fix), "centre \(map.camera.center), not \(fix)")
         #expect(abs(map.camera.zoom - 15) < 0.01, "zoom \(map.camera.zoom)")
-        #expect(map.followMode == (mode == .none ? .position : .course))
+        #expect(map.followMode == .position)
     }
 
     /// The map is at the location already, so nothing flies and the compass turns the map. The flight comes with a fix
