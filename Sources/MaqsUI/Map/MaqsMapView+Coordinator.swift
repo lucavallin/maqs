@@ -195,6 +195,9 @@ extension MaqsMapView {
             }
             guard !isLaidOut else { return }
             isLaidOut = true
+            // The markers came with the style, before the view knew which tiles it covers, and on a still map nothing else
+            // tells it until the map is idle.
+            noteTilesCovered(moved: false)
             reportCamera()
             // MapLibre leaves its flight out when it is told not to animate, and goes on from where the map is.
             track(map.followMode, flies: start?.hasFlownToLocation != true)

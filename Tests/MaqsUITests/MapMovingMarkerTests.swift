@@ -272,6 +272,35 @@ extension SharedGatewaySuite {
             #expect(spoken(host) == ["left", "right"])
         }
 
+        /// The map has its styles by then, so the new view has the markers before its first layout. The zoom is not a whole
+        /// one, or the new camera could come out a hair below it, in the next larger tiles.
+        @Test func aNewViewOfAPlayingMapPutsTheOrderRight() async throws {
+            let (first, map, pixels) = try await show { $0.markers = pairAcrossTheBorder() }
+            defer { first.close() }
+            try await redraw(first) { first.mapView.setCenter(beside(0), zoomLevel: 13.2, animated: false) }
+            try await play(first, map, pixels, for: .milliseconds(100))
+            first.removeMap()
+            while map.coordinator != nil {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+            first.close()
+
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            let coordinator = host.coordinator
+            let neverIdle = IdleKeeper(coordinator)
+            host.mapView.delegate = neverIdle
+            defer { host.mapView.delegate = coordinator }
+            try #require(coordinator.styleLoads == 1 && coordinator.idlesSinceStyleLoad == 0, "the style came later")
+            let newPixels = try MapPixels(host.mapView)
+            try await play(host, map, newPixels, for: .seconds(2))
+
+            #expect(coordinator.markerOrderRepairs == 1)
+            #expect(try color(host, newPixels, beside(0)) == Self.red)
+            #expect(spoken(host) == ["left", "right"])
+        }
+
         /// Every idle has the list made again, and the moving marker makes the map idle many times a second. VoiceOver stands
         /// on an element, and goes on from there only while the list still holds that one.
         @Test func voiceOverKeepsItsPlaceWhileItMoves() async throws {
