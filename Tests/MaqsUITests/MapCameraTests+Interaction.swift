@@ -299,7 +299,8 @@ extension SharedGatewaySuite.MapCameraTests {
     }
 
     /// MapLibre drops the end of a gesture it hears of after its switch is off, and then never reports the camera again.
-    @Test func takingAGestureAwayEndsTheOneUnderWayFirst() async throws {
+    /// A gesture that is added ends one too: see ``givingThePanBackDuringAPinchDoesNotMoveTheMap()``.
+    @Test func changingTheGesturesEndsTheOneUnderWayFirst() async throws {
         let (map, host) = try await shownMap()
         defer { host.close() }
         let mapView = host.mapView
@@ -320,30 +321,64 @@ extension SharedGatewaySuite.MapCameraTests {
 
         map.gestures = .all
 
-        #expect(gesture.switches == [false, true], "a gesture more ends none")
+        #expect(gesture.switches == [false, true, false, true])
+        #expect(found == [.all, [.pan, .zoom]])
+        #expect(rates == [MLNMapViewDecelerationRate.immediate.rawValue, MLNMapViewDecelerationRate.immediate.rawValue])
+        #expect(mapView.decelerationRate == MLNMapViewDecelerationRate.normal.rawValue)
+
+        map.gestures = .all
+
+        #expect(gesture.switches.count == 4, "the same set again changes nothing")
+    }
+
+    /// Puts a pinch the test plays in the place of the map's own.
+    private func playedPinch(on host: MapHost) throws -> PlayedPinch {
+        let mapView = host.mapView
+        let handler = Selector(("handlePinchGesture:"))
+        try #require(mapView.responds(to: handler), "MapLibre names its handler otherwise now")
+        mapView.removeGestureRecognizer(try #require(mapView.gestureRecognizers?.first { $0 is UIPinchGestureRecognizer }))
+        let pinch = PlayedPinch()
+        pinch.onStep = { [unowned mapView] in mapView.perform(handler, with: $0) }
+        mapView.addGestureRecognizer(pinch)
+        return pinch
     }
 
     /// Hands MapLibre a pinch that moves by `drag` points while two fingers are down, zooms in by one level and drags on
     /// with the finger that is left.
     private func pinch(_ host: MapHost, drag: CGFloat) throws {
-        let mapView = host.mapView
-        let real = try #require(mapView.gestureRecognizers?.first { $0 is UIPinchGestureRecognizer })
-        mapView.removeGestureRecognizer(real)
-        let pinch = PlayedPinch()
-        mapView.addGestureRecognizer(pinch)
-        defer {
-            mapView.removeGestureRecognizer(pinch)
-            mapView.addGestureRecognizer(real)
-        }
+        let pinch = try playedPinch(on: host)
         let start = CGPoint(x: 100, y: 200)
         let steps: [(UIGestureRecognizer.State, Int, CGFloat, CGFloat)] = [
             (.began, 2, 1, 0), (.changed, 2, 1, drag), (.changed, 2, 2, drag),
             (.changed, 1, 2, drag), (.changed, 1, 2, 2 * drag), (.ended, 0, 2, 2 * drag),
         ]
         for (state, touches, scale, moved) in steps {
-            pinch.played = (state, touches, scale, CGPoint(x: start.x + moved, y: start.y + moved))
-            mapView.perform(Selector(("handlePinchGesture:")), with: pinch)
+            pinch.play(state, touches: touches, scale: scale, at: CGPoint(x: start.x + moved, y: start.y + moved))
         }
+    }
+
+    /// Without the pan a pinch goes about the middle of the map, with it about the fingers. One that went on after the
+    /// change would move the map from the one to the other.
+    @Test func givingThePanBackDuringAPinchDoesNotMoveTheMap() async throws {
+        let (map, host) = try await shownMap { $0.gestures = [.zoom] }
+        defer { host.close() }
+        let pinch = try playedPinch(on: host)
+        let fingers = CGPoint(x: 60, y: 100)
+        pinch.play(.began, touches: 2, scale: 1, at: fingers)
+        pinch.play(.changed, touches: 2, scale: 1, at: fingers)
+
+        map.gestures = .all
+        pinch.play(.changed, touches: 2, scale: 1, at: fingers)
+        pinch.play(.ended, touches: 0, scale: 1, at: fingers)
+
+        #expect(pinch.wasCancelled)
+        try await waitForIdle(host)
+        let center = host.mapView.centerCoordinate
+        #expect(abs(center.latitude - TestRegion.center.latitude) < 1e-5, "centre \(center)")
+        #expect(abs(center.longitude - TestRegion.center.longitude) < 1e-5, "centre \(center)")
+        map.zoom(by: 1)
+        try await waitForIdle(host)
+        #expect(abs(map.camera.zoom - 14) < 0.01, "the camera is still reported: zoom \(map.camera.zoom)")
     }
 
     /// MapLibre drags the map along with a pinch, with two fingers and with the one left on the map after it.
@@ -415,7 +450,7 @@ extension SharedGatewaySuite.MapCameraTests {
         map.gestures.remove(.zoom)
 
         let place = try puck()
-        #expect(place.accessibilityTraits.contains(.button), "a tap on it still reaches the app")
+        #expect(place.accessibilityTraits.contains(.button), "the map still takes taps, so it is not text")
         #expect(!place.accessibilityTraits.contains(.adjustable))
         place.accessibilityIncrement()
         place.accessibilityDecrement()
@@ -441,9 +476,27 @@ private final class SwitchedRecognizer: UIGestureRecognizer {
     }
 }
 
-/// A pinch a test plays, step by step.
+/// A pinch a test plays, step by step. Switched off under way, it is cancelled at once and plays no more, as UIKit's is.
 private final class PlayedPinch: UIPinchGestureRecognizer {
-    var played: (state: UIGestureRecognizer.State, touches: Int, scale: CGFloat, location: CGPoint) = (.possible, 0, 1, .zero)
+    /// Hands MapLibre the step.
+    var onStep: (PlayedPinch) -> Void = { _ in }
+    private(set) var wasCancelled = false
+    private var played: (state: UIGestureRecognizer.State, touches: Int, scale: CGFloat, location: CGPoint)
+        = (.possible, 0, 1, .zero)
+
+    func play(_ state: UIGestureRecognizer.State, touches: Int, scale: CGFloat, at location: CGPoint) {
+        guard !wasCancelled else { return }
+        played = (state, touches, scale, location)
+        onStep(self)
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            guard !isEnabled, [.began, .changed].contains(played.state) else { return }
+            play(.cancelled, touches: 0, scale: played.scale, at: played.location)
+            wasCancelled = true
+        }
+    }
 
     override var state: UIGestureRecognizer.State {
         get { played.state }

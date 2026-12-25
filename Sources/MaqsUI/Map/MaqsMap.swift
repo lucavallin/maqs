@@ -167,8 +167,9 @@ struct MapStyles: Sendable, Equatable {
     /// map that stays north up and flat under the fingers. ``onTap`` and ``onLongPress`` work whatever is left, and so do
     /// the app's calls and ``follow(_:)``, which turns the map with the course also without ``MapGestures/rotate``.
     ///
-    /// It can change at any time. Taking a gesture away ends the one under way, whichever it is, without coasting. While
-    /// ``isInteractive`` is `false` the user has none, whatever this says, and it holds again afterwards.
+    /// It can change at any time. Any change, also one that only adds a gesture, ends the one under way without coasting:
+    /// the user lifts the fingers and starts again. While ``isInteractive`` is `false` the user has none, whatever this
+    /// says, and it holds again afterwards.
     public var gestures: MapGestures = .all {
         // Applied to the view at once, as `isInteractive` is.
         didSet { if gestures != oldValue { coordinator?.showGestures() } }

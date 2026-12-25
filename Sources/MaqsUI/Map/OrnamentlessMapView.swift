@@ -40,7 +40,8 @@ final class OrnamentlessMapView: MLNMapView {
     }
 
     /// MapLibre stops the camera at any touch, a tap too, and following with it while the map still flies to the location.
-    /// On a map without the pan only the gestures that are left do that.
+    /// On a map without the pan a touch does neither. A gesture that is left still stops the camera, but not following: a
+    /// flight it stops ends partway, and the next location takes the map the rest of the way.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard gestures.contains(.pan) else { return }
         super.touchesBegan(touches, with: event)
@@ -51,9 +52,10 @@ final class OrnamentlessMapView: MLNMapView {
     /// the delegate's answer to a pinch.
     var gestures: MapGestures = .all {
         didSet {
-            // Before the switches: MapLibre ignores what the recognizer of a gesture that is off reports, the end of
-            // one under way too, and then waits for it and reports no camera again.
-            if !gestures.isSuperset(of: oldValue) { endGestures() }
+            // First, and also when only a gesture is added. MapLibre ignores what the recognizer of a gesture that is off
+            // reports, the end of one under way too, and then waits for it and reports no camera again. And a pinch under
+            // way would go on about another point than before, which moves the map by up to half a screen.
+            endGestures()
             isScrollEnabled = gestures.contains(.pan)
             isZoomEnabled = gestures.contains(.zoom)
             isRotateEnabled = gestures.contains(.rotate)
