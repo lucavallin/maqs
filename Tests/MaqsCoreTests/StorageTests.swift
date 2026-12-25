@@ -308,9 +308,9 @@ import MaqsTestSupport
         let layout = StorageLayout(root: tmp.url)
         try FileManager.default.createDirectory(at: layout.downloadsDirectory, withIntermediateDirectories: true)
         try Self.setProtection(.complete, at: layout.downloadsDirectory)
-        // URLSession's temporary file in Complete: a move keeps a file's own class. The file takes it from its folder as
-        // it is made, never by a change of its own: for some milliseconds after one change of a file's class the system
-        // refuses the next with EBUSY (macOS 27, 2026-12-25), and the one under test would be the next.
+        // URLSession's temporary file in Complete: a move keeps a file's own class. The file is made in a Complete
+        // folder, not raised to Complete afterwards: for some milliseconds after a file made in the default class is
+        // raised, the system refuses the next change with EBUSY (macOS 27, 2026-12-25), here the one under test.
         let incoming = tmp.url.appending(path: "incoming", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
         try Self.setProtection(.complete, at: incoming)

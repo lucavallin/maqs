@@ -248,9 +248,11 @@ public actor Maqs {
     }
 
     /// Deletes a downloaded pack, or unregisters a bundled one without touching the app's file. An install of the
-    /// pack that is queued, running or waiting for a cancelled one is cancelled first, and so is a transfer of the
-    /// pack that was still running from before a relaunch. The pack's partial and completed downloads under the
-    /// current manifest are deleted with their resume data.
+    /// pack that is queued, running or waiting for a cancelled one is cancelled first.
+    ///
+    /// For the files the current manifest lists for the pack in the configured layers, a transfer that was still
+    /// running from before a relaunch is stopped, and partial and completed downloads are deleted with their resume
+    /// data. ``refreshCatalog(policy:)`` does the same for files the manifest no longer lists.
     ///
     /// - Throws: ``MaqsError/storage(_:)``: ``StorageError/invalidPackID(_:)`` for an id that is not valid (nothing is
     ///   deleted); another storage error when the files cannot be deleted, and the state then shows what is left.
