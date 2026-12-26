@@ -2230,13 +2230,13 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 **Consequences.**
 - A bend is as good as the line OpenStreetMap draws. The files know nothing of the surface, the width, the camber or the sight.
 - `entry` is a few metres early and `exit` as much late, up to about 15 m on a wide bend drawn with few points. Under 45° the radius is that of the whole bend with those metres in it, so a 20 m bend of 30° reads 30 m. A wide bend drawn with few points can come as two.
-- Measured on made-up trips with an error of 5 m, drifting: 96 to 97 % of the bends were known in time at 30 to 90 km/h, 1 to 2 % missed, and 5 to 14 in 100 km were false.
+- Measured on made-up trips with an error of 5 m, drifting: 96 to 97 % of the bends were known in time at 30 to 90 km/h, 1 to 2 % missed, and 5 to 14 in 100 km were false. The true bends are those the same rule finds on the undisturbed line, so this says how early a bend is known, not whether the rule is right.
 - The bends add little time: a lookahead of 1,000 m on two regional files takes 0.25 to 0.31 ms at the median on a Mac, 0.04 ms of it for the bends. A phone was not measured.
 - Bends and corners follow two rules and don't pair up. A recorded track's score and corners (`Curvature`) still compare with the files' corners.
 - The bends of the next answer are new values: an app matches them to the last answer's by turn and overlap, as `Lookahead.bends` says. At the end of a way the bend the user is in changes at once, because behind the user only their own segment is looked at.
 
 **Rejected.**
 - **Better corners in the files now:** every region would need a rebuild under a new format version, an installed one would say nothing until its update, and a bend would still end where its way ends. If a version 2 is due for another reason, `min_radius_m` can follow this method there.
-- **The stored corners with a rule on top:** a hairpin and an easy bend of 80 m carry the same number, and no rule tells them apart. At 30 km/h that missed seven in ten of the bends a user has to slow down for.
+- **The stored corners with a rule on top:** a hairpin and an easy bend of 80 m carry the same number, and no rule tells them apart. At 30 km/h that missed seven in ten of the bends a user has to slow down for, counted by this decision's rule, which leans against them.
 - **Following every way on at a fork:** 80 false bends in 100 km instead of 11 for a user who keeps to the road, and nothing gained.
 - **Nothing past the first fork:** 4 points fewer of the bends in time. `afterFork` lets an app choose that.

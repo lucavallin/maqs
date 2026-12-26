@@ -126,8 +126,9 @@ public actor Roads {
     /// whole, trimmed, with whitespace collapsed and case ignored, and a branch without the tag never matches. Among
     /// what is left it takes the smallest turn, measured over 20 m either side of the junction (or the whole
     /// stretch, when shorter); ties go to the lower way id, then `forward`. Each guess is a ``Fork``, and the corners
-    /// past it are marked ``UpcomingCorner/afterFork``; ask again on every position update and a wrong guess is
-    /// corrected once the user is through the junction.
+    /// and bends past it are marked ``UpcomingCorner/afterFork`` and ``UpcomingBend/afterFork``, the turn made at
+    /// the fork itself among the bends; ask again on every position update and a wrong guess is corrected once the
+    /// user is through the junction.
     ///
     /// The walk never enters a segment against its effective one-way (``RoadSegment/oneway``), except that it keeps
     /// to the user's own segment in the direction given, straight on past junctions and across a ring's closing
