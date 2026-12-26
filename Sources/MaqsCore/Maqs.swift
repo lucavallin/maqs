@@ -40,6 +40,8 @@ public actor Maqs {
     /// Installs in call order: the first one runs, the others wait for their turn.
     private var line: [QueuedInstall] = []
     private var nextTicket = 0
+    /// How many ``removeAll()`` calls run. While one does, no install is registered.
+    private var removals = 0
 
     private struct RegisteredInstall {
         /// Its ticket in the line, which also tells an ending install whether it is still the registered one.
@@ -208,7 +210,8 @@ public actor Maqs {
     ///   ``PackState/failed(_:)``), the last also for a finished download that cannot be read yet, as under Complete
     ///   data protection while the phone is locked, which is kept for the next call (``remove(_:)`` deletes it, should
     ///   it never become readable); `cancelled` after
-    ///   ``cancelInstall(_:)`` (the pack returns to installed if it was, else not installed).
+    ///   ``cancelInstall(_:)`` (the pack returns to installed if it was, else not installed), or while
+    ///   ``removeAll()`` runs.
     ///   ``MaqsError/storage(_:)`` when a download cannot be written, as on a full disk, or the files cannot
     ///   be moved into place (the pack becomes ``PackState/failed(_:)``), or ``StorageError/corruptRecord(_:)``
     ///   when the pack's `pack.json` was written by a newer version of the package: nothing is downloaded, its files
@@ -226,6 +229,7 @@ public actor Maqs {
         guard pack.isValid else { throw MaqsError.download(.notInCatalog(pack)) }
         // The app's own file is installed; there is nothing to download.
         if bundled[pack] != nil { return nil }
+        guard removals == 0 else { throw MaqsError.download(.cancelled) }
         let current = installs[pack]?.task
         // A queued or running install is joined. A cancelled one is not: the new install waits for it to end.
         if let current, !current.isCancelled { return current }
@@ -284,6 +288,50 @@ public actor Maqs {
             $0.catalog = catalog
         }
         if let failure { throw failure }
+    }
+
+    /// Deletes every downloaded pack and everything in the downloads folder, for an app that lets its user erase all
+    /// data. Unlike ``remove(_:)`` for each pack, it needs no manifest to name the files: it also deletes the partial
+    /// downloads of an older release, and a pack whose record is unreadable or was written by a newer version of the
+    /// package.
+    ///
+    /// Every install is cancelled first, running or queued: none starts, and an ``install(_:network:)`` called while
+    /// this runs throws `cancelled`. Every transfer still running from before a relaunch is stopped, whatever its file.
+    /// Once this has returned, nothing from before it writes a pack or a download any more, and a pack can be installed again.
+    ///
+    /// ``MaqsState/packs`` is then empty and the catalog lists every pack as not installed. That includes the bundled
+    /// packs, whose files belong to the app and stay: call ``registerBundledBasePack(id:basemap:)`` again to go on
+    /// using one. The cached manifest and `sources.json` stay; they say nothing about the user.
+    ///
+    /// - Throws: ``MaqsError/storage(_:)`` with ``StorageError/writeFailed(_:)`` when something cannot be deleted.
+    ///   Everything else is deleted all the same, the state shows the packs that are left, and a second call tries the
+    ///   rest again.
+    public func removeAll() async throws {
+        removals += 1
+        defer { removals -= 1 }
+        // All cancelled before any of them goes on, so a queued one does not start when the one before it ends. The
+        // newest install of a pack ends only after the one it waited for, and no other is registered meanwhile.
+        let running = installs.values.map(\.task)
+        for task in running { task.cancel() }
+        for task in running { _ = try? await task.value }
+        // After the installs: a cancelled one keeps the resume data of its restored transfers, which is deleted below.
+        await downloadSession.discardRestoredTasks()
+        // Nothing suspends between the deletion and the new state.
+        var failure: MaqsError?
+        do {
+            try store.removeEverything()
+        } catch {
+            failure = Self.typed(error, fallback: .storage(.writeFailed("packs")))
+        }
+        bundled = [:]
+        let left = installedPacks().mapValues(PackState.installed)
+        let catalog = buildCatalog()
+        await publish {
+            $0.packs = left
+            $0.catalog = catalog
+        }
+        if let failure { throw failure }
+        logger.info("removed every pack and download")
     }
 
     /// Registers a base pack the app ships in its own bundle (ADR 0007): it counts as installed, is never

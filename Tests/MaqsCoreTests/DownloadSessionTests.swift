@@ -547,6 +547,33 @@ import MaqsTestSupport
         orphan.cancel()
     }
 
+    /// `allTasks` can leave out a task that ended before the call, while its events are still on their way.
+    @Test("nothing of a restored task is kept once they are discarded, and a new download still is")
+    func discardRestored() async throws {
+        let session = session()
+        await session.discardRestoredTasks()
+
+        server.route(request("late.bin").url, body: Data("late".utf8))
+        let other = URLSession(configuration: server.configuration)
+        let (answered, signal) = AsyncStream<Void>.makeStream()
+        let finished = other.downloadTask(with: request("late.bin").url) { _, _, _ in signal.yield() }
+        finished.resume()
+        await waitForRequests([answered])
+        finished.taskDescription = "late.bin"
+        let location = tmp.url.appending(path: "finished.tmp")
+        try Data("late".utf8).write(to: location)
+        session.urlSession(session.urlSession, downloadTask: finished, didFinishDownloadingTo: location)
+        #expect(!downloadExists("late.bin"))
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost,
+                            userInfo: [NSURLSessionDownloadTaskResumeData: Data("resume".utf8)])
+        session.urlSession(session.urlSession, task: finished, didCompleteWithError: error)
+        #expect(!exists(layout.resumeDataURL(fileName: "late.bin", network: .any)))
+
+        server.route(request("new.bin").url, body: Data("new".utf8))
+        try await session.download(request("new.bin")) { _ in }
+        #expect(try downloaded("new.bin") == "new")
+    }
+
     // MARK: Background events
 
     @Test("a background handler set before the events finish runs once, on the main thread")

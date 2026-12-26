@@ -74,6 +74,8 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         var stoppedTaskIDs: Set<Int> = []
         /// The stopped tasks of which nothing is kept, not even a file that was complete when they were stopped.
         var discardedTaskIDs: Set<Int> = []
+        /// Set by `discardRestoredTasks()`: from then on nothing is kept of a task nobody waits for.
+        var discardsRestoredTasks = false
 
         func transfer(for task: URLSessionTask) -> Transfer? {
             guard let key = Request.validKey(task.taskDescription), let transfer = transfers[key],
@@ -87,6 +89,11 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         func isRunning(_ task: URLSessionTask) -> Bool {
             task.state != .completed && !completedTaskIDs.contains(task.taskIdentifier)
                 && !stoppedTaskIDs.contains(task.taskIdentifier)
+        }
+
+        /// Whether neither the file nor the resume data of `task` may be kept.
+        func isDiscarded(_ task: URLSessionTask) -> Bool {
+            discardedTaskIDs.contains(task.taskIdentifier) || (discardsRestoredTasks && transfer(for: task) == nil)
         }
 
         /// Cancels a restored task that is not wanted any more and keeps nothing of it.
@@ -253,6 +260,19 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         }
     }
 
+    /// Cancels every task that nobody in this process waits for, one without a usable key included, and keeps nothing of
+    /// it. This holds for the life of the process: `allTasks` leaves out a task that has just ended while its events are
+    /// still on their way, and every restored task is one from before this call. Once this returns, only a
+    /// ``download(_:progress:)`` that runs or is still to come writes into the downloads folder.
+    func discardRestoredTasks() async {
+        state.withLock { $0.discardsRestoredTasks = true }
+        for task in await urlSession.allTasks {
+            state.withLock { state in
+                if state.transfer(for: task) == nil { state.stop(task) }
+            }
+        }
+    }
+
     /// Cancels the transfer for `key`, keeping resume data at the key's resume URL when the server allows it; every
     /// caller waiting on it gets `.cancelled`. Does nothing when no transfer for `key` is running.
     func cancel(key: String) {
@@ -286,7 +306,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             // One lock for the look and the move: a task stopped before it leaves no file, and the file of one stopped
             // after it is there for whoever stopped the task to delete.
             try state.withLock { state in
-                guard !state.discardedTaskIDs.contains(downloadTask.taskIdentifier) else { return }
+                guard !state.isDiscarded(downloadTask) else { return }
                 // No transfer means a task restored after a relaunch that nobody has joined: whether it was resumed is
                 // unknown, and the installer hashes the file anyway.
                 let resumed = state.transfer(for: downloadTask)?.resumed ?? true
@@ -323,7 +343,7 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
             state.completedTaskIDs.insert(task.taskIdentifier)
             let moved = state.movedTaskIDs.remove(task.taskIdentifier) != nil
             guard let key else { return (nil, moved) }
-            if let resumeData, !state.stoppedTaskIDs.contains(task.taskIdentifier) {
+            if let resumeData, !state.stoppedTaskIDs.contains(task.taskIdentifier), !state.isDiscarded(task) {
                 Self.keepResumeData(resumeData, at: layout.resumeDataURL(fileName: key, network: Self.network(of: task)))
             }
             guard state.transfer(for: task) != nil else { return (nil, moved) }

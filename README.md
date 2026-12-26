@@ -775,7 +775,7 @@ Tests/
 │                                   #   pipeline's golden values (terrain-golden.json, data-golden.json)
 ├── MaqsCoreTests/                  # manifest and compatibility, catalog, base packs, storage and the goldens
 │   │                               #   of every pack.json and .meta.json shape, downloads, installs (bad
-│   │                               #   checksum rejected, atomic), sources, errors, the stub server
+│   │                               #   checksum rejected, atomic), removals, sources, errors, the stub server
 │   └── Support/                    # Waiting, ManifestEdits, FixtureRelease
 ├── MaqsTerrainTests/               # terrarium decoding, Web Mercator, tiles and their cache, local and online
 │   │                               #   providers, the limiter and cool-down, sampling and batching, elevation,
@@ -1226,9 +1226,9 @@ The tiles fetched online stay on the device, in two caches that show roughly
 where the user looked: `MaqsTerrain`'s HTTP cache under `Caches/Maqs/terrain-tiles`
 and MapLibre's tile cache of the areas the map showed. An app that lets the
 user erase its data calls `Terrain.clearTileCaches()` and
-`MaqsMap.clearTileCache()`, and removes the installed packs with
-`Maqs.remove(_:)`. The cached `manifest.json` and `sources.json` carry no
-position and stay.
+`MaqsMap.clearTileCache()`, and `Maqs.removeAll()`, which deletes every
+installed pack and download and throws if one is left. The cached
+`manifest.json` and `sources.json` carry no position and stay.
 
 ## Conventions
 

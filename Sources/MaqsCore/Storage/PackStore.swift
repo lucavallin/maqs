@@ -118,6 +118,40 @@ struct PackStore: Sendable {
         }
     }
 
+    /// Empties `packs/` and `downloads/`, whatever the names in them, each pack's `pack.json` first, as in
+    /// ``removePack(_:)``. One entry that cannot be deleted does not stop the others.
+    ///
+    /// - Throws: `writeFailed` with the first entry, or folder, that is left.
+    func removeEverything() throws {
+        let fileManager = FileManager.default
+        var left: String?
+        for folder in [layout.packsDirectory, layout.downloadsDirectory] {
+            let names: [String]
+            do {
+                names = try fileManager.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                continue   // deleted outside the package: nothing is left in it
+            } catch {
+                logger.error("\(folder.lastPathComponent, privacy: .public) folder unreadable")
+                left = left ?? folder.lastPathComponent
+                continue
+            }
+            for name in names.sorted() {
+                let url = folder.appending(path: name)
+                // Without an error of its own: a download has none, and one that stays fails the next line too.
+                try? fileManager.removeItem(at: url.appending(path: "pack.json"))
+                do {
+                    try fileManager.removeItem(at: url)
+                } catch {
+                    let nsError = error as NSError
+                    logger.error("could not delete \(name, privacy: .private): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+                    left = left ?? name
+                }
+            }
+        }
+        if let left { throw StorageError.writeFailed(left) }
+    }
+
     /// Marks a verified download Protected Until First User Authentication, then moves it into place in one `rename(2)`,
     /// which replaces an existing file atomically. A file that cannot be marked is not installed.
     func moveIntoPlace(from source: URL, to destination: URL) throws {
