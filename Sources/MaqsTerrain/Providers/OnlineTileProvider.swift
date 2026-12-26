@@ -111,7 +111,8 @@ actor OnlineTileProvider: TileProvider {
     /// Empties the session's HTTP cache. When it returns, the cache answers nothing and its database names no tile;
     /// URLSession has moved the stored bodies aside (into `fsCachedData_remove`, seen on macOS and the iOS Simulator)
     /// and deletes them on its own thread a moment later, or, while every thread of Swift's cooperative pool is busy,
-    /// once one is free (seen on the iOS Simulator). A request already sent stores its tile when it arrives.
+    /// once one is free (seen on the iOS Simulator). A request already sent stores its tile when it arrives,
+    /// unless its ``CachePass`` has ended.
     nonisolated func clearCache() async {
         await session.reset()
     }
@@ -136,6 +137,11 @@ actor OnlineTileProvider: TileProvider {
     /// Joins the fetch of `key` already running, or starts one. A cancelled caller throws `CancellationError` at once;
     /// the fetch carries on for the other callers, and sends no request if none is left when its turn comes.
     func load(_ key: TileKey) async throws -> TileLoad {
+        try await load(key, pass: CacheClears().pass())
+    }
+
+    /// As ``load(_:)``. The pass of the caller that starts a fetch decides for those that join it.
+    func load(_ key: TileKey, pass: CachePass) async throws -> TileLoad {
         try Task.checkCancellation()
         guard !isCoolingDown(at: now()) else { return .missing(.rateLimited) }
         let waiter = takeID()
@@ -145,7 +151,7 @@ actor OnlineTileProvider: TileProvider {
                     let flight = takeID()
                     flights[key] = Flight(id: flight, waiters: [waiter: continuation])
                     // Unstructured on purpose: cancelling the caller that started it must not cancel it.
-                    Task { await self.fetch(key, flight: flight) }
+                    Task { await self.fetch(key, flight: flight, pass: pass) }
                 } else {
                     flights[key]?.waiters[waiter] = continuation
                 }
@@ -180,7 +186,7 @@ actor OnlineTileProvider: TileProvider {
 
     /// Fetches one tile through the limiter, then hands the result to every caller still waiting and ends the flight.
     /// A request already sent completes even when nobody waits any more; its result is dropped.
-    private func fetch(_ key: TileKey, flight: UInt64) async {
+    private func fetch(_ key: TileKey, flight: UInt64, pass: CachePass) async {
         let result: TileLoad
         if let url = source.url(for: key) {
             var request = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy)
@@ -194,7 +200,7 @@ actor OnlineTileProvider: TileProvider {
                     case .coolingDown: return .missing(.rateLimited)
                     case .send: break
                     }
-                    let response = await Self.perform(request, on: session, tileSize: tileSize)
+                    let response = await Self.perform(request, on: session, pass: pass, tileSize: tileSize)
                     // Settled before the slot is given back, so a request queued behind a 429 sees the cool-down.
                     return await self.settle(response, for: key)
                 }
@@ -230,15 +236,20 @@ actor OnlineTileProvider: TileProvider {
     }
 
     /// Sends one request and reads its body up to `maxTileBytes`; a longer body is dropped, its download cancelled, and
-    /// never decoded. A 2xx read this way is still stored in and served from the session's `URLCache`.
+    /// never decoded. A 2xx read this way is still stored in and served from the session's `URLCache`, unless `pass` has
+    /// ended by then.
     /// `@concurrent`, so the decode never runs on the limiter's actor, which would make the four slots decode one at a
     /// time.
-    @concurrent private static func perform(_ request: URLRequest, on session: URLSession, tileSize: Int) async -> Response {
+    @concurrent private static func perform(
+        _ request: URLRequest, on session: URLSession, pass: CachePass, tileSize: Int
+    ) async -> Response {
         let body: URLSession.AsyncBytes
         let response: URLResponse
         let received: Data?
+        let check = CachePassCheck(pass)
+        defer { check.requestEnded() }
         do {
-            (body, response) = try await session.bytes(for: request)
+            (body, response) = try await session.bytes(for: request, delegate: check)
             received = try await read(body, declaredLength: response.expectedContentLength, limit: maxTileBytes)
         } catch {
             return .transportFailure(code: (error as? URLError)?.code.rawValue)

@@ -2,6 +2,7 @@ import CoreLocation
 import Foundation
 import MaqsPMTiles
 import MaqsTestSupport
+import Synchronization
 import Testing
 @testable import MaqsTerrain
 
@@ -176,6 +177,46 @@ import Testing
         #expect(await terrain.cachedBytes == 0)
     }
 
+    /// The first tile's request is out when the caches are cleared; the call asks for the second only afterwards, because
+    /// the memory limit makes it load one tile at a time. A later call's tile is stored, after which theirs would be too.
+    @Test func aCallRunningDuringTheClearPutsNothingBackOnDisk() async throws {
+        let directory = try TemporaryDirectory()
+        let gate = StubGate()
+        defer { gate.release() }
+        let body = try Self.fixtureTile()
+        let keys = [Self.key, TileKey(z: 12, x: 2186, y: 1455), TileKey(z: 12, x: 2185, y: 1455)]
+        for key in keys {
+            server.route(try #require(URL(string: "https://tiles.example.org/\(key.z)/\(key.x)/\(key.y)"))) { _ in
+                var response = StubResponse(headers: ["Cache-Control": "max-age=21600"], body: body, gate: gate)
+                response.isCacheable = true
+                return response
+            }
+        }
+        let centres = keys.map { key in
+            let place = SyntheticTerrain.lonLat(key: key, pixelX: 256, pixelY: 256, tileSize: 512)
+            return CLLocationCoordinate2D(latitude: place.lat, longitude: place.lon)
+        }
+        let terrain = Terrain(providers: [try provider(cacheDirectory: directory.url)], memoryCacheBytes: 1 << 20)
+        let running = Task { try await terrain.samples(at: Array(centres[..<2]), zoomLimits: [12, 12]) }
+        try await Self.waitUntil { !server.requests.isEmpty }
+
+        await terrain.clearTileCaches()
+        gate.release()
+
+        let samples = try await running.value
+        #expect(samples.allSatisfy { if case .elevation = $0 { true } else { false } }, "\(samples)")
+        #expect(server.requests.count == 2)
+        #expect(await terrain.cachedBytes == 0)
+        _ = try await terrain.samples(at: [centres[2]], zoomLimits: [12])
+        #expect(await terrain.cachedBytes > 0)
+        try await Self.waitUntil(listing: directory.url) {
+            Self.file(under: directory.url, holding: Data("12/2185/1455".utf8)) != nil
+        }
+        for key in ["12/2187/1455", "12/2186/1455"] {
+            #expect(Self.file(under: directory.url, holding: Data(key.utf8)) == nil, "\(key) was stored")
+        }
+    }
+
     @Test func withoutAnOnlineSourceTheTilesAnEarlierLaunchFetchedAreCleared() async throws {
         let directory = try TemporaryDirectory()
         let cacheDirectory = directory.url.appending(path: "terrain-tiles", directoryHint: .isDirectory)
@@ -194,6 +235,44 @@ import Testing
         #expect(await terrain.cachedBytes == 0)
         try await Self.expectCleared(under: cacheDirectory)
         withExtendedLifetime(earlier) {}
+    }
+
+    /// URLSession stores an answer a moment after it asked for it, and a reset in between does not catch it. So a clear
+    /// waits until a request whose answer was let in has ended, and lets in none after it has begun.
+    @Test func aClearWaitsForAnAnswerThatIsBeingStored() async throws {
+        let clears = CacheClears()
+        let session = URLSession(configuration: server.configuration)
+        defer { session.invalidateAndCancel() }
+        let response = try #require(HTTPURLResponse(url: Self.tileURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
+        func isStored(_ check: CachePassCheck) -> Bool {
+            let answer = Mutex(false)
+            check.urlSession(session, dataTask: session.dataTask(with: Self.tileURL),
+                             willCacheResponse: CachedURLResponse(response: response, data: Self.marker)) { stored in
+                answer.withLock { $0 = stored != nil }
+            }
+            return answer.withLock { $0 }
+        }
+        let pass = clears.pass()
+        let storing = CachePassCheck(pass), late = CachePassCheck(pass)
+        #expect(isStored(storing))
+        let hasBegun = Mutex(false)
+
+        async let clear: Void = {
+            await clears.begin()
+            hasBegun.withLock { $0 = true }
+        }()
+        try await Self.waitUntil { !pass.isValid }
+        #expect(!isStored(late), "the clear has begun")
+        #expect(!clears.pass().isValid, "it still runs")
+        #expect(!hasBegun.withLock { $0 }, "it did not wait")
+        storing.requestEnded()
+        await clear
+        clears.end()
+
+        #expect(clears.pass().isValid && !pass.isValid)
+        let over = CachePassCheck(clears.pass())
+        over.requestEnded()
+        #expect(!isStored(over), "nothing would end the wait for it")
     }
 
     @Test func whereNoCacheExistsClearingCreatesNone() async throws {

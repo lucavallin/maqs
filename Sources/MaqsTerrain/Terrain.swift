@@ -8,6 +8,14 @@ struct SamplePoint: Sendable {
     let pixelY: Double
 }
 
+/// What one public call of a terrain may still do.
+struct CallBudget {
+    /// Online tile fetches left.
+    var fetches: Int
+    /// Whether the call may still keep the tiles it loads, on disk and in memory.
+    let pass: CachePass
+}
+
 /// Empties a terrain's tile cache when the system reports memory pressure, for as long as the terrain lives.
 ///
 /// The decoded tiles are the largest memory the package can re-create, up to `memoryCacheBytes` between calls, and a
@@ -44,9 +52,11 @@ public actor Terrain {
     private let cache: TileCache
     /// The cache bound; every call sizes its batches of tiles by it.
     private let memoryCacheBytes: Int
-    /// Bumped by `setArchives` and `clearTileCaches`; a load that started under an older value does not cache its tiles,
-    /// whose provider indexes are stale or which the clear was to erase.
+    /// Bumped by `setArchives`; a load that started under an older value does not cache its tiles, whose provider
+    /// indexes are stale.
     private var generation = 0
+    /// Gives each call its pass to keep tiles, which `clearTileCaches` ends.
+    private let clears = CacheClears()
     /// Told of every archive that fails to open in `setArchives`; nil unless a test passes one.
     private let logSink: (@Sendable (TerrainLogEvent) -> Void)?
     /// Runs `dropCachedTiles()` on the system's memory-pressure events while this terrain lives.
@@ -166,13 +176,19 @@ public actor Terrain {
         return SamplePoint(tile: SourceTile(provider: index, key: position.key), pixelX: position.pixelX, pixelY: position.pixelY)
     }
 
+    /// The budget of a call that begins now.
+    func newBudget() -> CallBudget {
+        CallBudget(fetches: Self.fetchCap, pass: clears.pass())
+    }
+
     /// Loads each tile from the cache or its provider. An online fetch takes one from `budget`; at zero the tile is `.missing(.requestCap)`.
     /// Local read errors propagate. A cancelled caller throws `CancellationError`: before anything loads, from an online
     /// provider it waits on, or once the tiles have loaded, after they are cached, so a call cancelled during its last
-    /// load returns no answer and the next call still finds the tiles.
-    func load(_ tiles: Set<SourceTile>, budget: inout Int) async throws -> [SourceTile: TileLoad] {
+    /// load returns no answer and the next call still finds the tiles. Once the call's pass has ended nothing is kept.
+    func load(_ tiles: Set<SourceTile>, budget: inout CallBudget) async throws -> [SourceTile: TileLoad] {
         try Task.checkCancellation()
         let startedUnder = generation
+        let pass = budget.pass
         var loaded: [SourceTile: TileLoad] = [:]
         var pending: [SourceTile] = []
         let interval = signposter.beginInterval(
@@ -183,8 +199,8 @@ public actor Terrain {
             if let tile = cache.tile(for: source) {
                 loaded[source] = .tile(tile)
             } else if providers[source.provider].isOnline {
-                if budget > 0 {
-                    budget -= 1
+                if budget.fetches > 0 {
+                    budget.fetches -= 1
                     pending.append(source)
                 } else {
                     loaded[source] = .missing(.requestCap)
@@ -196,14 +212,15 @@ public actor Terrain {
         let fetched = try await withThrowingTaskGroup(of: (SourceTile, TileLoad).self) { group in
             for source in pending {
                 let provider = providers[source.provider]
-                group.addTask { (source, try await provider.load(source.key)) }
+                group.addTask { (source, try await provider.load(source.key, pass: pass)) }
             }
             var results: [(SourceTile, TileLoad)] = []
             for try await result in group { results.append(result) }
             return results
         }
+        let keeps = generation == startedUnder && pass.isValid
         for (source, result) in fetched {
-            if case .tile(let tile) = result, generation == startedUnder { cache.insert(tile, for: source) }
+            if case .tile(let tile) = result, keeps { cache.insert(tile, for: source) }
             loaded[source] = result
         }
         // Neither the cache nor a local provider checks for cancellation.
@@ -234,7 +251,7 @@ public actor Terrain {
         var results = [ElevationSample](repeating: .missing(.noData), count: coordinates.count)
         var pixelX = [Double](repeating: 0, count: coordinates.count)
         var pixelY = [Double](repeating: 0, count: coordinates.count)
-        var budget = Self.fetchCap
+        var budget = newBudget()
         var unsampled = Array(coordinates.indices)
         while !unsampled.isEmpty {
             let locatedUnder = generation
@@ -263,8 +280,7 @@ public actor Terrain {
                 }
                 next = batch.endIndex
                 // setArchives may have run while the batch loaded; the points still to sample were located with the old
-                // providers, whose indexes are stale, so they are located again. After clearTileCaches they find the
-                // same tiles.
+                // providers, whose indexes are stale, so they are located again.
                 if generation != locatedUnder, next < tiles.count {
                     unsampled = tiles[next...].flatMap { indexesByTile[$0] ?? [] }.sorted()
                     break
@@ -302,17 +318,18 @@ public actor Terrain {
     /// busy, once one is free (seen on the iOS Simulator). The call cannot fail and can be repeated. Afterwards
     /// the online source fetches tiles again as calls need them, and the caches fill as before.
     ///
-    /// Call it while no other call of this terrain runs, on the one `Terrain` the app shares. A call that runs
-    /// meanwhile still answers, and puts none of the tiles it loaded before the clear ended back in memory, but a tile
-    /// it is fetching online goes to the disk cache when it arrives.
+    /// Call it on the one `Terrain` the app shares, at any time. A call of this terrain that began before the clear
+    /// returned still answers, and once the clear has returned it writes nothing to either cache: not the tiles that were
+    /// on their way, nor those it asks for afterwards. It holds the tiles it works on until it ends. Another `Terrain`
+    /// over the same directory is not covered.
     public func clearTileCaches() async {
+        await clears.begin()
         if let online = providers.lazy.compactMap({ $0 as? OnlineTileProvider }).first {
             await online.clearCache()
         } else if let diskCache {
             await OnlineTileProvider.clearCache(at: diskCache.directory, diskCacheBytes: diskCache.bytes)
         }
-        // After the disk, so a load that started before the clear ended does not cache its tiles (see `load`).
-        generation += 1
+        clears.end()
         cache.removeAll()
         logger.info("terrain tile caches cleared")
     }
@@ -338,7 +355,7 @@ extension Terrain {
     /// The elevation of the observer's eye: an `.absolute` height as given, an `.aboveGround` one added to the ground at
     /// the observer, read at the zoom `bands` gives for distance 0 (an online fetch takes one from `budget`). Missing
     /// when that ground is.
-    func eyeElevation(of observer: Observer, bands: ZoomBands, budget: inout Int) async throws -> ElevationSample {
+    func eyeElevation(of observer: Observer, bands: ZoomBands, budget: inout CallBudget) async throws -> ElevationSample {
         switch observer.height {
         case .absolute(let metres):
             return .elevation(metres)

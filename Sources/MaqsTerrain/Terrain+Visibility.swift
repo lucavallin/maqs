@@ -61,7 +61,7 @@ extension Terrain {
         let lines = Self.sightLines(to: targets, from: origin, maxDistance: options.maxDistance, answering: &results)
         guard let farthest = lines.map(\.distance).max() else { return results.compactMap { $0 } }
 
-        var budget = Self.fetchCap
+        var budget = newBudget()
         let eyeHeight: Double
         switch try await eyeElevation(of: observer, bands: options.bands, budget: &budget) {
         case .elevation(let elevation):
@@ -139,7 +139,7 @@ extension Terrain {
 
     /// Loads one chunk's tiles and decides each of its lines.
     private func settle(
-        _ chunk: [PreparedLine], tiles: Set<SourceTile>, into results: inout [Visibility?], budget: inout Int,
+        _ chunk: [PreparedLine], tiles: Set<SourceTile>, into results: inout [Visibility?], budget: inout CallBudget,
         origin: CLLocationCoordinate2D, eyeHeight: Double, ladder: [Double], options: VisibilityOptions
     ) async throws {
         guard !chunk.isEmpty else { return }

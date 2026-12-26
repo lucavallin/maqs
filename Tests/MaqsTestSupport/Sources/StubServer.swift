@@ -18,6 +18,9 @@ public struct StubResponse: Sendable {
     public var delay: TimeInterval
     /// When set, the response is held until the test releases the gate, however long that takes.
     public var gate: StubGate?
+    /// Whether URLSession may store the response in its cache, as its headers allow. Off, so that no test finds what
+    /// another left there.
+    public var isCacheable = false
     /// Creates a response; every field has a default, a 200 with no headers and an empty body.
     public init(status: Int = 200, headers: [String: String] = [:], body: Data = Data(), transportError: URLError.Code? = nil,
                 delay: TimeInterval = 0, gate: StubGate? = nil) {
@@ -144,7 +147,7 @@ final class StubURLProtocol: URLProtocol {
             // below are ignored; when it refuses, they deliver the 3xx as the response.
             client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
         }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: stub.isCacheable ? .allowed : .notAllowed)
         if !stub.body.isEmpty { client?.urlProtocol(self, didLoad: stub.body) }
         client?.urlProtocolDidFinishLoading(self)
     }

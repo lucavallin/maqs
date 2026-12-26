@@ -16,4 +16,11 @@ protocol TileProvider: Sendable {
     /// Whether the provider has this tile. Local: a directory lookup; online: the zoom is in range.
     func covers(_ key: TileKey) throws -> Bool
     func load(_ key: TileKey) async throws -> TileLoad
+    /// The same for a call with `pass`: nothing is written to disk once that has ended. Only an online provider writes
+    /// anything.
+    func load(_ key: TileKey, pass: CachePass) async throws -> TileLoad
+}
+
+extension TileProvider {
+    func load(_ key: TileKey, pass: CachePass) async throws -> TileLoad { try await load(key) }
 }

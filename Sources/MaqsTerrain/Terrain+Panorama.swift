@@ -70,7 +70,7 @@ extension Terrain {
         let empty = [BandRidge?](repeating: nil, count: bands.count - 1)
         var columns = headings.map { PanoramaColumn(bearing: $0, ridges: empty) }
 
-        var budget = Self.fetchCap
+        var budget = newBudget()
         guard case .elevation(let eye) = try await eyeElevation(of: observer, bands: options.bands, budget: &budget) else {
             return Panorama(bands: bands, columns: columns)
         }
@@ -121,7 +121,7 @@ extension Terrain {
 
     /// Loads one chunk's tiles and finds each of its bearings' ridges.
     private func settlePanorama(
-        _ chunk: [PreparedColumn], tiles: Set<SourceTile>, into columns: inout [PanoramaColumn], budget: inout Int,
+        _ chunk: [PreparedColumn], tiles: Set<SourceTile>, into columns: inout [PanoramaColumn], budget: inout CallBudget,
         ladder: [Double], bands: [Double], eye: Double, earth: EarthModel
     ) async throws {
         guard !chunk.isEmpty else { return }
