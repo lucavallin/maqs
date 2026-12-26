@@ -5,7 +5,7 @@ import MapLibre
 /// implements. MapLibre holds its delegate weakly, so a test holds on to this.
 class MapDelegateProxy: NSObject, MLNMapViewDelegate {
     // Set once and only handed to the Objective-C runtime, which is why `unsafe` holds.
-    nonisolated(unsafe) private let delegate: any MLNMapViewDelegate
+    nonisolated(unsafe) fileprivate let delegate: any MLNMapViewDelegate
 
     init(_ delegate: any MLNMapViewDelegate) {
         self.delegate = delegate
@@ -27,6 +27,17 @@ final class FrameWatcher: MapDelegateProxy {
 
     @objc(mapViewDidFinishRenderingFrame:fullyRendered:)
     func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) { onFrame() }
+}
+
+/// Has a test look at the map at the end of every frame that leaves it idle, once the map's own delegate has heard of it.
+/// MapLibre sends an idle from inside the frame, so no tile has changed since that frame was drawn.
+final class IdleWatcher: MapDelegateProxy {
+    var onIdle: () -> Void = {}
+
+    @objc(mapViewDidBecomeIdle:) func mapViewDidBecomeIdle(_ mapView: MLNMapView) {
+        delegate.mapViewDidBecomeIdle?(mapView)
+        onIdle()
+    }
 }
 
 /// Makes a map look as if it never became idle to its own delegate, as one can that something keeps drawing.

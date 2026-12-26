@@ -57,8 +57,8 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
     func theOtherMarkersAreSettledWhileItMoves(ranked: Bool) async throws {
         let (host, map, pixels) = try await show { $0.markers = pairAcrossTheBorder(ranked: ranked) }
         defer { host.close() }
-        try await redraw(host) { host.mapView.setCenter(beside(-260), zoomLevel: 13, animated: false) }
-        for _ in 1...2 { try await redraw(host) {} }
+        try await host.redraw { host.mapView.setCenter(beside(-260), zoomLevel: 13, animated: false) }
+        for _ in 1...2 { try await host.redraw {} }
         let coordinator = host.coordinator
         let neverIdle = IdleKeeper(coordinator)
         host.mapView.delegate = neverIdle
@@ -97,8 +97,8 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         let (host, map, pixels) = try await show { $0.markers = change == .secondMarker ? [pair[1]] : pair }
         defer { host.close() }
         if change == .size { host.resize(to: CGSize(width: 200, height: 600)) }
-        try await redraw(host) { host.mapView.setCenter(beside(change == .size ? -150 : 0), zoomLevel: 13, animated: false) }
-        for _ in 1...2 { try await redraw(host) {} }
+        try await host.redraw { host.mapView.setCenter(beside(change == .size ? -150 : 0), zoomLevel: 13, animated: false) }
+        for _ in 1...2 { try await host.redraw {} }
         let coordinator = host.coordinator
         let neverIdle = IdleKeeper(coordinator)
         host.mapView.delegate = neverIdle
@@ -127,7 +127,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
     @Test func aNewViewOfAPlayingMapPutsTheOrderRight() async throws {
         let (first, map, pixels) = try await show { $0.markers = pairAcrossTheBorder() }
         defer { first.close() }
-        try await redraw(first) { first.mapView.setCenter(beside(0), zoomLevel: 13.2, animated: false) }
+        try await first.redraw { first.mapView.setCenter(beside(0), zoomLevel: 13.2, animated: false) }
         try await play(first, map, pixels, for: .milliseconds(100))
         first.removeMap()
         while map.coordinator != nil {
@@ -156,7 +156,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
     @Test func voiceOverKeepsItsPlaceWhileItMoves() async throws {
         let (host, map, pixels) = try await show { $0.markers = pairAcrossTheBorder(ranked: true) }
         defer { host.close() }
-        try await redraw(host) { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
+        try await host.redraw { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
         func element(_ id: String) -> MarkerAccessibilityElement? {
             elements(host).first { $0.accessibilityIdentifier == id }
         }
@@ -168,13 +168,13 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         let index = host.mapView.index(ofAccessibilityElement: right)
         #expect(isOver(left, beside(-40)) && isOver(right, beside(40)))
 
-        try await redraw(host) {}
+        try await host.redraw {}
         #expect(element("left") === left, "after an idle")
         try await play(host, map, pixels, for: .seconds(1))
         #expect(element("left") === left && element("right") === right, "after steps of the marker")
         #expect(host.mapView.index(ofAccessibilityElement: right) == index)
 
-        try await redraw(host) { host.mapView.setCenter(beside(30, up: 50), zoomLevel: 13, animated: false) }
+        try await host.redraw { host.mapView.setCenter(beside(30, up: 50), zoomLevel: 13, animated: false) }
         #expect(element("left") === left, "after a move of the camera")
         #expect(isOver(left, beside(-40)) && isOver(right, beside(40)))
 
@@ -182,7 +182,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         #expect(!left.accessibilityActivate())
         var hits: [MapHit] = []
         map.onTap = { hits = $0.hits }
-        try await redraw(host) {
+        try await host.redraw {
             map.markers = pairAcrossTheBorder(ranked: true).map {
                 MapMarker(id: $0.id, coordinate: $0.coordinate, content: $0.content, rank: $0.rank, accessibilityLabel: "Hut")
             }
@@ -197,14 +197,14 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         #expect(element("left") === left)
         #expect(!left.accessibilityTraits.contains(.button) && !left.accessibilityActivate())
 
-        try await redraw(host) {
+        try await host.redraw {
             map.markers.removeAll { $0.id == "left" }
             #expect(elements(host).map(\.accessibilityIdentifier) == ["right"], "it was still drawn")
         }
         #expect(elements(host).map(\.accessibilityIdentifier) == ["right"])
         #expect(element("right") === right)
         #expect(host.mapView.index(ofAccessibilityElement: left) == NSNotFound)
-        try await redraw(host) { map.markers = pairAcrossTheBorder(ranked: true) }
+        try await host.redraw { map.markers = pairAcrossTheBorder(ranked: true) }
         let another = try #require(element("left"))
         #expect(another !== left, "the element of a marker the map no longer had")
     }
@@ -214,9 +214,9 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         defer { host.close(); withExtendedLifetime(pixels) {} }
         let element = try #require(elements(host).first)
 
-        try await redraw(host) { host.mapView.setCenter(place(right: 600), zoomLevel: 13, animated: false) }
+        try await host.redraw { host.mapView.setCenter(place(right: 600), zoomLevel: 13, animated: false) }
         #expect(elements(host).isEmpty)
-        try await redraw(host) { host.mapView.setCenter(center, zoomLevel: 13, animated: false) }
+        try await host.redraw { host.mapView.setCenter(center, zoomLevel: 13, animated: false) }
 
         #expect(elements(host).count == 1 && elements(host).first === element)
     }
@@ -227,7 +227,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         let markers = [marker("a", square(.red), at: beside(-120)), marker("b", square(.blue), at: beside(-40))]
         let (host, map, pixels) = try await show { $0.markers = markers }
         defer { host.close(); withExtendedLifetime(pixels) {} }
-        try await redraw(host) { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
+        try await host.redraw { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
         let before = elements(host)
         try #require(before.map(\.accessibilityIdentifier) == ["a", "b"])
         let coordinator = host.coordinator

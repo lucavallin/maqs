@@ -81,15 +81,6 @@ extension SharedGatewaySuite {
             return (host, map, pixels)
         }
 
-        /// Runs `change` and waits until the map has drawn it.
-        func redraw(_ host: MapHost, _ change: () -> Void) async throws {
-            let coordinator = host.coordinator
-            let idles = coordinator.idlesSinceStyleLoad
-            change()
-            host.mapView.triggerRepaint()
-            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
-        }
-
         func nextFrame(_ host: MapHost, _ pixels: MapPixels) async throws {
             let frames = pixels.frames
             host.mapView.triggerRepaint()
@@ -140,14 +131,14 @@ extension SharedGatewaySuite {
                 map.movingMarker = marker("position", watched, at: center)
             }
             defer { host.close() }
-            for _ in 1...2 { try await redraw(host) {} }
+            for _ in 1...2 { try await host.redraw {} }
             let coordinator = host.coordinator
             let style = try #require(host.mapView.style)
             #expect(isMoving(host, at: center))
             let name = try movingImageName(host)
             try #require(coordinator.markerOrder.isAtStake(for: coordinator.unrankedMarkers, zoom: 13), "one tile holds all markers")
             let source = try #require(style.source(withIdentifier: "maqs-markers") as? MLNShapeSource)
-            try await redraw(host) { source.shape = MLNShapeCollectionFeature(shapes: []) }
+            try await host.redraw { source.shape = MLNShapeCollectionFeature(shapes: []) }
             try #require(features(host, "maqs-markers").isEmpty)
             style.setImage(square(.green), forName: name)
             let (repairs, reads, frames) = (coordinator.markerOrderRepairs, watched.reads, pixels.frames)
@@ -155,7 +146,7 @@ extension SharedGatewaySuite {
 
             for step in 1...300 {
                 map.movingMarker = marker("position", watched, at: place(right: Double(step) / 3))
-                if step.isMultiple(of: 30) { try await redraw(host) {} }
+                if step.isMultiple(of: 30) { try await host.redraw {} }
             }
 
             #expect(pixels.frames > frames)
@@ -174,7 +165,7 @@ extension SharedGatewaySuite {
             defer { host.close() }
             let end = place(right: 150, up: 60)
 
-            try await redraw(host) {
+            try await host.redraw {
                 for step in 1...300 {
                     map.movingMarker = marker("position", image, at: place(right: Double(step) / 2, up: Double(step) / 5))
                 }
@@ -212,11 +203,11 @@ extension SharedGatewaySuite {
             defer { host.close() }
             #expect(try color(host, pixels, center) == Self.blue)
 
-            try await redraw(host) { map.movingMarker = marker("position", image, at: bad) }
+            try await host.redraw { map.movingMarker = marker("position", image, at: bad) }
             #expect(features(host, "maqs-moving").isEmpty)
             #expect(try color(host, pixels, center) != Self.blue)
 
-            try await redraw(host) { map.movingMarker = marker("position", image, at: center) }
+            try await host.redraw { map.movingMarker = marker("position", image, at: center) }
             #expect(try color(host, pixels, center) == Self.blue)
         }
 
@@ -232,16 +223,16 @@ extension SharedGatewaySuite {
             let name = try movingImageName(host)
             #expect(style.image(forName: name) != nil)
 
-            try await redraw(host) { map.movingMarker = nil }
+            try await host.redraw { map.movingMarker = nil }
 
             #expect(features(host, "maqs-moving").isEmpty)
             #expect(style.image(forName: name) == nil)
             #expect(try color(host, pixels, center) != Self.blue)
             #expect(try color(host, pixels, other) == Self.blue)
 
-            try await redraw(host) { map.movingMarker = marker("position", image, at: center) }
+            try await host.redraw { map.movingMarker = marker("position", image, at: center) }
             #expect(try color(host, pixels, center) == Self.blue)
-            try await redraw(host) { map.markers = [] }
+            try await host.redraw { map.markers = [] }
             #expect(try color(host, pixels, center) == Self.blue)
         }
 
@@ -252,22 +243,22 @@ extension SharedGatewaySuite {
             let style = try #require(host.mapView.style)
             let blue = try movingImageName(host)
 
-            try await redraw(host) { map.movingMarker = marker("position", square(.red), at: center) }
+            try await host.redraw { map.movingMarker = marker("position", square(.red), at: center) }
             #expect(try color(host, pixels, center) == Self.red)
             #expect(style.image(forName: blue) == nil)
             let red = try movingImageName(host)
 
-            try await redraw(host) { map.movingMarker = marker("position", square(.red), at: place(right: 50)) }
+            try await host.redraw { map.movingMarker = marker("position", square(.red), at: place(right: 50)) }
             #expect(try movingImageName(host) == red)
             #expect(try color(host, pixels, place(right: 50)) == Self.red)
 
-            try await redraw(host) { map.movingMarker = marker("position", UIImage(), at: center) }
+            try await host.redraw { map.movingMarker = marker("position", UIImage(), at: center) }
             #expect(features(host, "maqs-moving").isEmpty, "an image of no size is not drawn")
             #expect(style.image(forName: red) == nil)
 
-            try await redraw(host) { map.movingMarker = MapMarker(id: "position", coordinate: center, content: .count(7)) }
+            try await host.redraw { map.movingMarker = MapMarker(id: "position", coordinate: center, content: .count(7)) }
             let count = try movingImageName(host)
-            try await redraw(host) { map.movingMarker = MapMarker(id: "position", coordinate: center, content: .count(8)) }
+            try await host.redraw { map.movingMarker = MapMarker(id: "position", coordinate: center, content: .count(8)) }
             #expect(try movingImageName(host) != count)
             #expect(style.image(forName: count) == nil)
         }
@@ -301,7 +292,7 @@ extension SharedGatewaySuite {
             #expect(isMoving(host, at: last))
             #expect(try color(host, pixels, last) == Self.blue)
             let end = place(right: 80)
-            try await redraw(host) { map.movingMarker = marker("position", adaptive, at: end) }
+            try await host.redraw { map.movingMarker = marker("position", adaptive, at: end) }
             #expect(try color(host, pixels, end) == Self.blue)
         }
 
@@ -328,7 +319,7 @@ extension SharedGatewaySuite {
                 try await waitUntil {
                     coordinator.loadedStyle == (isDark ? map.styles?.dark : map.styles?.light) && coordinator.idlesSinceStyleLoad > 0
                 }
-                try await redraw(host) {}
+                try await host.redraw {}
 
                 for place in places[0...1] { #expect(try color(host, pixels, place) == (isDark ? Self.blue : Self.red)) }
                 #expect(isMoving(host, at: places[2]))

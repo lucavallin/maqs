@@ -60,15 +60,6 @@ extension SharedGatewaySuite {
             return MLNMapCamera(lookingAtCenter: center, altitude: altitude, pitch: look.pitch, heading: look.heading)
         }
 
-        /// Runs `change` and waits until the map has drawn it.
-        private func redraw(_ host: MapHost, _ change: () -> Void) async throws {
-            let coordinator = host.coordinator
-            let idles = coordinator.idlesSinceStyleLoad
-            change()
-            host.mapView.triggerRepaint()
-            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
-        }
-
         private func marker(_ id: String, at coordinate: CLLocationCoordinate2D) -> MapMarker {
             MapMarker(id: id, coordinate: coordinate)
         }
@@ -84,13 +75,13 @@ extension SharedGatewaySuite {
             defer { host.close() }
             host.mapView.setCamera(camera(host, at: center, view), animated: false)
             try await host.waitUntilDrawn()
-            for _ in 1...2 { try await redraw(host) {} }
+            for _ in 1...2 { try await host.redraw {} }
             try #require(abs(host.mapView.zoomLevel - view.zoom) < 0.01 && abs(map.camera.pitch - view.pitch) < 0.01)
             let watcher = TileWatcher(host.coordinator)
             host.mapView.delegate = watcher
             defer { host.mapView.delegate = host.coordinator }
 
-            try await redraw(host) { map.markers = [marker("a", at: center)] }
+            try await host.redraw { map.markers = [marker("a", at: center)] }
 
             let expected = try #require(host.coordinator.tilesCovered)
             #expect(Set(expected.map { "\($0.zoom)/\($0.x)/\($0.y)" }) == watcher.cut)
@@ -108,11 +99,11 @@ extension SharedGatewaySuite {
         /// A move `takingTime` may end with one of its own, for the tiles it came past.
         private func expectOneRepair(_ host: MapHost, takingTime: Bool = false, after move: () -> Void) async throws {
             let coordinator = host.coordinator
-            for _ in 1...3 { try await redraw(host) {} }
+            for _ in 1...3 { try await host.redraw {} }
             let (idles, repairs) = (coordinator.idlesSinceStyleLoad, coordinator.markerOrderRepairs)
 
-            try await redraw(host, move)
-            for _ in 1...5 { try await redraw(host) {} }
+            try await host.redraw(move)
+            for _ in 1...5 { try await host.redraw {} }
 
             #expect(coordinator.tilesCovered == nil)
             let made = coordinator.markerOrderRepairs - repairs

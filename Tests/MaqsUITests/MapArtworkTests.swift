@@ -66,15 +66,6 @@ extension SharedGatewaySuite {
             return (host, map, pixels)
         }
 
-        /// Runs `change` and waits until the map has drawn it.
-        private func redraw(_ host: MapHost, _ change: () -> Void) async throws {
-            let coordinator = host.coordinator
-            let idles = coordinator.idlesSinceStyleLoad
-            change()
-            host.mapView.triggerRepaint()
-            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
-        }
-
         /// The colour `right` and `down` points from where `coordinate` is on the map.
         private func color(
             _ host: MapHost, _ pixels: MapPixels, _ coordinate: CLLocationCoordinate2D, right: CGFloat = 0, down: CGFloat = 0
@@ -143,7 +134,7 @@ extension SharedGatewaySuite {
             host.coordinator.tap(at: self.point(host, middle))
             #expect(hits == [.marker("blue"), .marker("red")])
 
-            try await redraw(host) { map.markers = [blue, red] }
+            try await host.redraw { map.markers = [blue, red] }
 
             #expect(try color(host, pixels, middle) == Self.red)
             host.coordinator.tap(at: self.point(host, middle))
@@ -156,9 +147,9 @@ extension SharedGatewaySuite {
             let (host, _, pixels) = try await show(pairAcrossTheBorder(), at: border(right: -260))
             defer { host.close() }
 
-            try await redraw(host) { host.mapView.setCenter(border(), zoomLevel: 13, animated: false) }
+            try await host.redraw { host.mapView.setCenter(border(), zoomLevel: 13, animated: false) }
             // The map may ask for one more frame once every tile has come.
-            try await redraw(host) {}
+            try await host.redraw {}
 
             #expect(try color(host, pixels, border()) == Self.red)
         }
@@ -215,8 +206,8 @@ extension SharedGatewaySuite {
             let coordinator = host.coordinator
             let idles = coordinator.idlesSinceStyleLoad
 
-            try await redraw(host) { host.mapView.setCenter(border(), zoomLevel: 13, animated: false) }
-            for _ in 1...5 { try await redraw(host) {} }
+            try await host.redraw { host.mapView.setCenter(border(), zoomLevel: 13, animated: false) }
+            for _ in 1...5 { try await host.redraw {} }
 
             #expect(coordinator.markerOrderRepairs == 1)
             // The move's, the repair's and the five asked for here.
@@ -229,7 +220,7 @@ extension SharedGatewaySuite {
         @Test func movesInsideTheSameTilesRepairNothing() async throws {
             let (host, map, pixels) = try await show(pairAcrossTheBorder(), at: border())
             defer { host.close() }
-            for _ in 1...2 { try await redraw(host) {} }
+            for _ in 1...2 { try await host.redraw {} }
             let coordinator = host.coordinator
             let repairs = coordinator.markerOrderRepairs
 
@@ -238,7 +229,7 @@ extension SharedGatewaySuite {
                 try await turn(host, pixels, step: step, for: 0.3)
                 headings.insert(map.camera.heading)
             }
-            try await redraw(host) { host.mapView.setCenter(border(right: 5), zoomLevel: 13, animated: false) }
+            try await host.redraw { host.mapView.setCenter(border(right: 5), zoomLevel: 13, animated: false) }
 
             #expect(headings.count > 30, "the moves ended")
             #expect(coordinator.markerOrderRepairs == repairs)
@@ -294,7 +285,7 @@ extension SharedGatewaySuite {
             ])
             defer { host.close() }
             #expect(try color(host, pixels, center) == Self.blue)
-            try await redraw(host) { map.selectedMarkerID = "a" }
+            try await host.redraw { map.selectedMarkerID = "a" }
             #expect(try color(host, pixels, center) == Self.green)
         }
 
