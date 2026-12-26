@@ -22,11 +22,11 @@ struct Bend {
 
 /// Finds the bends of a line by its turn per metre.
 ///
-/// The published corner formula (``Curvature``) takes the vertices before and after a bend for its ends, however far down
-/// the straights they lie. Here a vertex speaks only for the road close to it: half the way to its neighbours, and no
-/// further than a curve drawn to within ``tolerance`` metres can reach. Where an arc meets a
-/// straight the line turns little, and the vertex there can speak for up to 55 m of the straight. So a bend can start that
-/// much early and end that much late; its radius and its tightest part are not affected.
+/// The published corner formula (``Curvature``) takes the vertices before and after a bend for its ends, however far
+/// down the straights they lie. Here a vertex speaks only for the road close to it: half the way to its neighbours, and
+/// no further than a curve drawn to within ``tolerance`` metres can reach. Where a bend meets a straight the line turns
+/// little, so that reach would be long: the first and the last vertex of a bend speak for no more road outside it than
+/// inside.
 enum BendFinder {
     /// How far a drawn line may lie from the road, in metres.
     static let tolerance = 1.5
@@ -42,18 +42,35 @@ enum BendFinder {
     static let merge = 5.0
 
     private struct Vertex {
-        let index: Int
         /// Radians, positive to the left.
         let turn: Double
-        /// Metres along the line where the vertex's part of the road starts and ends.
-        let from: Double
-        let to: Double
+        /// Metres along the line to the vertex, and to where its part of the road starts and ends.
+        let at: Double
+        var from: Double
+        var to: Double
+
+        /// How far it speaks on both sides, which is how far it does outside a bend that it starts or ends.
+        var reach: Double { min(at - from, to - at) }
+
+        /// Whether so little road lies between this vertex and `next` that both draw one bend.
+        func isJoined(to next: Vertex) -> Bool {
+            (turn > 0) == (next.turn > 0) && (next.at - next.reach) - (at + reach) < BendFinder.joined
+        }
+    }
+
+    /// Vertices that turn the same way, close to each other.
+    private struct Run {
+        var vertices: [Vertex]
+        /// Radians from the first vertex to the last, less what the wobbles between them turn back.
+        var turn: Double
     }
 
     /// The bends of `line`, in its order. A line of one place, or of two, has none.
     static func bends(on line: [CLLocationCoordinate2D]) -> [Bend] {
         var offsets = [0.0]
-        for (a, b) in zip(line, line.dropFirst()) { offsets.append(offsets[offsets.count - 1] + Geodesy.distance(a, b)) }
+        for (a, b) in zip(line, line.dropFirst()) {
+            offsets.append(offsets[offsets.count - 1] + Geodesy.distance(a, b))
+        }
         // The merge of the published formula, which keeps both ends.
         var kept: [Int] = []
         for index in line.indices where kept.isEmpty || offsets[index] - offsets[kept[kept.count - 1]] >= merge {
@@ -67,35 +84,38 @@ enum BendFinder {
         let points = kept.map { line[$0] }
         let along = kept.map { offsets[$0] }
 
-        var runs: [[Vertex]] = []
+        var runs: [Run] = []
         for index in 1..<(points.count - 1) {
             let vertex = vertex(index, points, along)
             let half = abs(vertex.turn) / 2
             let radius = (vertex.to - vertex.from) / 2 / max(1e-9, sin(half))
             // A line that doubles back is a trip that turned round, not a road that bends.
             guard half > 1e-4, half < 85 * .pi / 180, radius < widest else { continue }
-            if let last = runs.last?.last, (last.turn > 0) == (vertex.turn > 0), vertex.from - last.to < joined {
-                runs[runs.count - 1].append(vertex)
+            if let last = runs.last?.vertices.last, last.isJoined(to: vertex) {
+                runs[runs.count - 1].vertices.append(vertex)
+                runs[runs.count - 1].turn += abs(vertex.turn)
             } else {
-                runs.append([vertex])
+                runs.append(Run(vertices: [vertex], turn: abs(vertex.turn)))
             }
         }
         return joinedAcrossWobbles(runs).map { bend($0, points, along) }
     }
 
-    /// The runs without the small turns the other way that a badly placed vertex draws inside a bend.
-    private static func joinedAcrossWobbles(_ runs: [[Vertex]]) -> [[Vertex]] {
-        func turned(_ run: [Vertex]) -> Double { run.reduce(0) { $0 + $1.turn } }
-        var result: [[Vertex]] = []
+    /// The runs without the small turns the other way that a badly placed vertex draws inside a bend. Such a turn is
+    /// smaller than the bend on either side of it, or a straight drawn with a jitter would be one long bend.
+    private static func joinedAcrossWobbles(_ runs: [Run]) -> [Run] {
+        var result: [Run] = []
         var index = 0
         while index < runs.count {
-            if index + 1 < runs.count, let before = result.last, let last = before.last,
-               abs(turned(runs[index])) < wobble * .pi / 180, let next = runs[index + 1].first,
-               (last.turn > 0) == (next.turn > 0), next.from - last.to < joined {
-                result[result.count - 1] += runs[index + 1]
+            let run = runs[index]
+            if index + 1 < runs.count, let before = result.last, let last = before.vertices.last,
+               let next = runs[index + 1].vertices.first, last.isJoined(to: next),
+               run.turn < min(wobble * .pi / 180, before.turn, runs[index + 1].turn) {
+                result[result.count - 1].vertices += runs[index + 1].vertices
+                result[result.count - 1].turn += runs[index + 1].turn - run.turn
                 index += 2
             } else {
-                result.append(runs[index])
+                result.append(run)
                 index += 1
             }
         }
@@ -117,10 +137,16 @@ enum BendFinder {
         let reach = 4 * tolerance / max(1e-9, sin(abs(turn) / 2))
         let before = min(along[index] - along[index - 1], reach) / 2
         let after = min(along[index + 1] - along[index], reach) / 2
-        return Vertex(index: index, turn: turn, from: along[index] - before, to: along[index] + after)
+        return Vertex(turn: turn, at: along[index], from: along[index] - before, to: along[index] + after)
     }
 
-    private static func bend(_ run: [Vertex], _ points: [CLLocationCoordinate2D], _ along: [Double]) -> Bend {
+    private static func bend(_ bend: Run, _ points: [CLLocationCoordinate2D], _ along: [Double]) -> Bend {
+        var run = bend.vertices
+        // One vertex alone has no inside, and a bend drawn with it is as long as it can reach.
+        if run.count > 1 {
+            run[0].from = run[0].at - run[0].reach
+            run[run.count - 1].to = run[run.count - 1].at + run[run.count - 1].reach
+        }
         let total = run.reduce(0) { $0 + abs($1.turn) }
         let wanted = min(total, sustained * .pi / 180)
         // The shortest stretch that turns `wanted` starts or ends where a vertex's part does.
@@ -151,9 +177,9 @@ enum BendFinder {
         }
         let sharpest = run.max { abs($0.turn) < abs($1.turn) } ?? run[0]
         return Bend(
-            turn: run[0].turn > 0 ? .left : .right, angle: total * 180 / .pi, radius: best.length / wanted,
+            turn: run[0].turn > 0 ? .left : .right, angle: bend.turn * 180 / .pi, radius: best.length / wanted,
             entry: run[0].from, tightest: best.middle, exit: run[run.count - 1].to, vertexCount: run.count,
-            peak: (along[sharpest.index], abs(sharpest.turn) / total),
+            peak: (sharpest.at, abs(sharpest.turn) / total),
             coordinate: at(best.middle, points, along))
     }
 

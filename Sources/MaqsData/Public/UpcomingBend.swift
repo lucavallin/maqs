@@ -21,14 +21,16 @@ public struct UpcomingBend: Sendable, Equatable {
 
     /// Which way the bend turns in the direction of travel.
     public let turn: Turn
-    /// Degrees from the start of the bend to its end. It can exceed 360, as on a ramp that winds round.
+    /// Degrees from the start of the bend to its end, less what small turns the other way within it take back. It can
+    /// exceed 360, as on a ramp that winds round.
     public let angle: Double
     /// The radius in metres over the tightest stretch that turns 45°, or over the whole bend when it turns less.
     public let radius: Double
     /// Metres ahead of the position to where the bend begins; negative while the user is in the bend.
     ///
-    /// The line does not say where a straight ends and a curve begins, so this can be up to 55 m early, and ``exit`` that
-    /// much late. ``tightest`` is the better guide to where the bend is.
+    /// The line does not say where a straight ends and a curve begins. This is a few metres early on a tight bend and up to
+    /// about 15 on a wide one drawn with few points, and ``exit`` is as much late; a bend that a single point draws with a
+    /// small turn can be longer still.
     public let entry: Double
     /// Metres ahead of the position to the middle of the tightest stretch; negative once the user is past it.
     public let tightest: Double

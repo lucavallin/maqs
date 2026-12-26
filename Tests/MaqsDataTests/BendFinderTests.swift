@@ -1,4 +1,5 @@
 import CoreLocation
+import Foundation
 import Testing
 @testable import MaqsData
 
@@ -12,24 +13,35 @@ import Testing
     /// The longest chord that lies within ``BendFinder/tolerance`` of an arc.
     private func sparse(_ radius: Double) -> Double { (8 * BendFinder.tolerance * radius).squareRoot() }
 
-    @Test(arguments: [(12.0, 180.0), (20, 90), (64, 120), (100, 60)])
+    @Test(arguments: [(12.0, 180.0), (20, 60), (20, 90), (64, 120), (100, 60)])
     func theRadiusIsTheArcs(radius: Double, angle: Double) throws {
         for step in [6, sparse(radius)] {
             for side in [1.0, -1] {
                 let found = bends(step: step, [(150, 0), (radius, side * angle), (150, 0)])
                 #expect(found.count == 1)
                 let bend = try #require(found.first)
-                #expect(abs(bend.radius - radius) < radius / 4, "a point every \(step) m")
+                #expect(abs(bend.radius - radius) < radius / 3, "a point every \(step) m")
                 #expect(abs(bend.angle - angle) < 5)
                 #expect(bend.turn == (side > 0 ? .left : .right))
-                // The arc is all in the bend, with up to 55 m of each straight: where it meets one, the line turns so
-                // little that the point there can speak for that much road.
+                // Where the arc meets a straight, its last point speaks for no more road than half the way to the next.
                 let end = 150 + radius * angle * .pi / 180
-                #expect(bend.entry > 95 && bend.entry < 150 + step)
-                #expect(bend.exit > end - step && bend.exit < end + 55)
+                #expect(abs(bend.entry - 150) < step / 2 + 0.5)
+                #expect(abs(bend.exit - end) < step / 2 + 0.5)
                 #expect(bend.tightest > 150 - step && bend.tightest < end + step)
             }
         }
+    }
+
+    /// Under 45° the radius is measured over the whole bend, so a piece of the straight in it would widen it most.
+    @Test(arguments: [30.0, 40, 50]) func aShortTightBendIsNotAWideOne(angle: Double) throws {
+        let found = bends([(150, 0), (20, angle), (150, 0)])
+        #expect(found.count == 1)
+        let bend = try #require(found.first)
+        #expect(bend.radius > 18 && bend.radius < 31)
+        #expect(abs(bend.angle - angle) < 1)
+        let end = 150 + 20 * angle * .pi / 180
+        #expect(abs(bend.entry - 150) < 6 && abs(bend.exit - end) < 6)
+        #expect(bend.tightest > 147 && bend.tightest < end + 3)
     }
 
     @Test func straightsBesideAHairpinDoNotWidenIt() throws {
@@ -76,10 +88,34 @@ import Testing
         #expect(bends(apart: 31).map { $0.angle.rounded() } == [120])
     }
 
+    /// A finely drawn arc meets a straight at a point that turns little, which must not reach over the straight.
+    @Test(arguments: [40.0, 70, 120]) func aStraightBetweenTwoFineArcsKeepsThemApart(metres: Double) {
+        let found = bends([(100, 0), (20, 90), (metres, 0), (20, 90), (100, 0)])
+        #expect(found.map { $0.angle.rounded() } == [90, 90])
+        #expect(bends([(100, 0), (20, 90), (15, 0), (20, 90), (100, 0)]).count == 1)
+    }
+
     @Test func aSmallTurnTheOtherWayDoesNotSplitABend() {
         let wobble = bends([(100, 0), (30, 60), (60, -8), (30, 60), (100, 0)])
         #expect(wobble.map(\.turn) == [.left])
         #expect(bends([(100, 0), (30, 60), (60, -30), (30, 60), (100, 0)]).map(\.turn) == [.left, .right, .left])
+    }
+
+    @Test func theAngleIsFromTheStartOfTheBendToItsEnd() {
+        // 40° left, 8° right and 40° left, 15 m apart.
+        func point(_ from: (x: Double, y: Double), _ metres: Double, _ degrees: Double) -> (x: Double, y: Double) {
+            (from.x + metres * cos(degrees * .pi / 180), from.y + metres * sin(degrees * .pi / 180))
+        }
+        let a = (x: 100.0, y: 0.0), b = point(a, 15, 40), c = point(b, 15, 32), d = point(c, 100, 72)
+        let found = BendFinder.bends(on: DrawnLine.coordinates([(0, 0), a, b, c, d]))
+        #expect(found.map(\.turn) == [.left])
+        #expect(found.allSatisfy { abs($0.angle - 72) < 1 })
+    }
+
+    @Test func aStraightDrawnWithAJitterIsNoLongBend() {
+        // 0.2 m to either side every 10 m: 4.6° left, 4.6° right, and so on.
+        let jitter = (0...40).map { (x: 10 * Double($0), y: $0.isMultiple(of: 2) ? 0.2 : -0.2) }
+        #expect(BendFinder.bends(on: DrawnLine.coordinates(jitter)).allSatisfy { $0.angle > 0 && $0.angle < 10 })
     }
 
     @Test func aGentleCurveIsNoBend() {

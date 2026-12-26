@@ -72,9 +72,7 @@ import Testing
         #expect(bend.angle >= 170 && bend.angle < 190)
         #expect((12...18).contains(bend.radius))
         #expect(bend.turn == .left && bend.setting == .road && !bend.afterFork)
-        // `entry` can be up to 55 m early and `exit` as much late.
-        #expect(bend.entry > 245 && bend.entry < 306)
-        #expect(bend.exit > 294 + Self.arc && bend.exit < 355 + Self.arc)
+        #expect(abs(bend.entry - 300) < 6 && abs(bend.exit - 300 - Self.arc) < 6)
         #expect(bend.tightest > 300 && bend.tightest < 300 + Self.arc)
         #expect([100, 200].contains(bend.segment))
     }
@@ -82,7 +80,7 @@ import Testing
     @Test func aBendTheUserIsInIsWhole() async throws {
         let url = try file([Way(100, Self.hairpin, from: 1, to: 2)])
         let before = try #require(try await ahead([url], on: 100, at: 100).bends.first)
-        #expect(before.entry > 145 && before.entry < 206)
+        #expect(abs(before.entry - 200) < 6)
         // From anywhere before the bend and in it: the vertex 80 m or more behind is always before the bend.
         for along in stride(from: 0.0, to: 100 + before.exit, by: 7) {
             let bends = try await ahead([url], on: 100, at: along).bends
@@ -97,6 +95,8 @@ import Testing
         let inside = try #require(try await ahead([url], on: 100, at: 310).bends.first)
         #expect(inside.entry < 0 && inside.exit > 0)
         #expect(try await ahead([url], on: 100, at: 100 + before.exit + 1).bends.isEmpty)
+        // The bend is over a few metres after the arc is.
+        #expect(try await ahead([url], on: 100, at: 300 + Self.arc + 6).bends.isEmpty)
     }
 
     @Test func theDistanceDoesNotCutABend() async throws {

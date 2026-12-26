@@ -49,9 +49,9 @@ B. If another reason brings a new format version, A can follow and save the devi
 On one line of coordinates, from 80 m behind the user to 150 m past the distance asked for:
 
 1. Vertices closer than 5 m are merged, as in the published formula.
-2. Each vertex speaks for the road near it: half the way to each neighbour, and no further than an arc drawn to within 1.5 m of the road can reach, which is `2 × 1.5 / sin(turn / 2)` metres on each side. This is what keeps the straights out of a hairpin.
-3. Vertices that turn the same way with a radius under 500 m, less than 20 m of straight road apart, are one bend. A turn of under 10° the other way does not end it: one misplaced vertex draws that.
-4. `angle` is the whole turn. `radius` is measured over the shortest stretch that turns 45°, or over the whole bend when it turns less. A single vertex is too little, since it is as good as its placing; the whole bend is too much, since a long bend that tightens at its end would hide the tight part.
+2. Each vertex speaks for the road near it: half the way to each neighbour, and no further than an arc drawn to within 1.5 m of the road can reach, which is `2 × 1.5 / sin(turn / 2)` metres on each side. This is what keeps the straights out of a hairpin. The first and the last vertex of a bend speak for no more road outside it than inside: where an arc meets a straight the line turns little, and by the first half of the rule alone that vertex would take up to 55 m of the straight into the bend.
+3. Vertices that turn the same way with a radius under 500 m, less than 20 m of straight road apart, are one bend. A turn of under 10° the other way does not end it, when it is smaller than the turn on either side of it: one misplaced vertex draws that.
+4. `angle` is the whole turn, less those small ones. `radius` is measured over the shortest stretch that turns 45°, or over the whole bend when it turns less. A single vertex is too little, since it is as good as its placing; the whole bend is too much, since a long bend that tightens at its end would hide the tight part.
 5. A vertex that turns 170° or more is a line that doubles back, not a bend.
 
 ## What a bend says
@@ -179,7 +179,8 @@ An app asks once a second and has to know a bend again. The place of the tightes
 ## Limits
 
 - **The truth is the map.** The trips run on the same lines the bends are read from. How far those lines are from the real road is not measured. On drawn arcs with 3 m of drawing error a 12 m hairpin reads 9 m (6–12) and a 150 m bend anywhere from 10 to 203 m: a badly drawn road gives a bend that isn't there.
-- **Where a bend begins is a careful guess.** A finely drawn arc meets the straight at a point that turns little, and by the rule such a point can speak for up to 55 m of the straight. So `entry` can be that much early and `exit` that much late, and two finely drawn bends the same way up to 70 m apart can be one. `radius` and `tightest` are not affected. The tables in *Measured* judge `entry` by the same rule and don't show this; the unit tests of `BendFinder` do.
+- **Where a bend begins is a guess of a few metres.** `entry` is 3 to 5 m early on a 20 m arc and about 13 m on a 100 m arc drawn with few points; `exit` is as much late.
+- **A short bend reads wide.** Under 45° the radius is that of the whole bend, with those metres of straight in it: 30 m for an arc of 20 m and 30° with a point every 6 m, and 46 m in the median when it is drawn to within 1.5 m, which leaves it two points.
 - **No recorded trip.** Receiver errors are made up, and errors of more than 10 m, as under trees and between houses, were not tried.
 - **No phone:** neither time nor battery.
 - **How users choose at a junction** is assumed.
