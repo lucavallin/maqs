@@ -336,6 +336,21 @@ import Testing
         try expectTheRestAsBefore(Fixtures.url("test/test-curvature.v1.sqlite"), [50, 300, 1_000])
     }
 
+    @Test func aLengthPastTheLineTravelsNoBendTwice() throws {
+        // A file that gives the road ten times its length: stretches out there are all at the line's last vertex.
+        let url = try file([Way(100, Self.hairpin, from: 1, to: 2)])
+        try LayerFileWriter.execute("UPDATE segments SET length_m = 10 * length_m", in: url)
+        let files = try LayerFile.openAll([url], as: .curvature)
+        let stored = try #require(try SegmentRows.lookUp(100, in: files))
+        let walk = LookaheadWalk(files: files, distance: 2_000)
+        let legs = [5_000.0, 4_000, 3_000].enumerated().map { index, along in
+            LookaheadWalk.Leg(
+                entry: .init(stored: stored, points: [], direction: .backward, along: along),
+                distance: 500 * Double(index))
+        }
+        #expect(walk.bends(along: legs, forks: [], to: 1_500).isEmpty)
+    }
+
     @Test func aDamagedRoadPastTheDistanceIsNotTheAnswers() async throws {
         let first = DrawnLine.points([(100, 0), (30, 90), (100, 0)])
         let node = try #require(first.last)

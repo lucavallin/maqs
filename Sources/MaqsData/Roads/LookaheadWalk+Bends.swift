@@ -48,7 +48,9 @@ extension LookaheadWalk {
             let ahead = (isLast ? end : legs[index + 1].distance) - leg.distance
             let isForward = leg.entry.direction == .forward
             var from = min(leg.entry.along, total)
-            var to = Self.clamped(from + (isForward ? ahead : -ahead), to: total)
+            // From where the walk was, not from `from`: in a file whose lengths run past its lines, stretches out there
+            // would all lead back over the same vertices.
+            var to = Self.clamped(leg.entry.along + (isForward ? ahead : -ahead), to: total)
             if isLast { to = Self.vertex(at: to, orAbove: isForward, in: along) }
             if index == 0 {
                 let here = from
