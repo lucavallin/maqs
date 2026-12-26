@@ -635,7 +635,9 @@ MaqsData/
 │   ├── Areas.swift                # the areas a position is in, by id, level or name; outlines, road lengths
 │   ├── Areas+Covered.swift        # how much of each area's road a set of stretches covers
 │   └── AreaRows.swift             # the boundaries SQL, row and outline decoding, and the order of areas
-├── Curvature/Curvature.swift      # the pipeline's corner formula, for a recorded track
+├── Curvature/
+│   ├── Curvature.swift            # the pipeline's corner formula, for a recorded track
+│   └── BendFinder.swift           # the bends of a line and how tight they are, by its turn per metre
 ├── Geometry/
 │   ├── Geodesy.swift              # great-circle geometry on the pipeline's sphere
 │   ├── PolygonContains.swift      # the point-in-outline test, exact on a border two areas share
@@ -793,16 +795,15 @@ Tests/
 │   └── Support/                    # SyntheticTerrain, GatedTerrain, Golden
 ├── MaqsDataTests/                  # trails and trail search, places in a cone, in an area and by name, place
 │   │                               #   kinds, roads, the lookahead and both matchers, areas, the
-│   │                               #   point-in-outline test, covered roads, curvature, polylines, geodesy, files
+│   │                               #   point-in-outline test, covered roads, curvature, bends, polylines, geodesy, files
 │   │                               #   removed under an open reader, the limits of a call on crafted files, on
 │   │                               #   files with long texts and in time, the order of rows, errors, the synthetic files'
 │   │                               #   schema against the fixtures; QueryMeasurement prints timings
 │   ├── BendsAhead/                 # the prototype behind docs/superpowers/specs/2026-12-26-bends-ahead-design.md,
-│   │                               #   off unless MAQS_BENDS is set: BendFinder (the bends of a line), RoadHorizon
-│   │                               #   (the lines ahead), RidePlanner and SimulatedRide (made-up trips), DrawnRoads
+│   │                               #   off unless MAQS_BENDS is set: RoadHorizon (the lines ahead), RidePlanner and SimulatedRide (made-up trips), DrawnRoads
 │   │                               #   (drawn ones), BendsAheadTrial (counts), BendsAheadMeasurement (prints them)
 │   └── Support/                    # LayerFileWriter (+Database, +RTree) and LayerFileRows, RoadNetwork,
-│                                   #   SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
+│                                   #   DrawnLine, SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, areas, lines,

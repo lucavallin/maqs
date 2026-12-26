@@ -53,8 +53,8 @@ struct RoadHorizon {
             let junction = try graph.road(corner.segment)?.segment.junction
             return Ahead(
                 bend: Bend(
-                    turn: corner.turn, angle: 180, radius: corner.minRadius, publishedRadius: corner.minRadius,
-                    entry: corner.entry, tightest: corner.apex, exit: corner.exit, vertices: 0, peak: (0, 0),
+                    turn: corner.turn, angle: 180, radius: corner.minRadius,
+                    entry: corner.entry, tightest: corner.apex, exit: corner.exit, vertexCount: 0, peak: (0, 0),
                     coordinate: corner.apexCoordinate),
                 entry: corner.entry, afterFork: corner.afterFork, setting: junction == nil ? .road : .roundabout)
         }

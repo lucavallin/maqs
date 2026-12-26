@@ -72,6 +72,16 @@ enum Geodesy {
         return best
     }
 
+    /// The point at `share` of the way from `a` to `b`, on the shorter side when ±180° of longitude lies between them.
+    static func point(
+        between a: CLLocationCoordinate2D, and b: CLLocationCoordinate2D, at share: Double
+    ) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(
+            latitude: a.latitude + share * (b.latitude - a.latitude),
+            longitude: (a.longitude + share * (b.longitude - a.longitude).remainder(dividingBy: 360))
+                .remainder(dividingBy: 360))
+    }
+
     /// The point `along` metres from the start of `line`, clamped to the line (its first vertex below 0, its last
     /// beyond its length). An empty line gives `kCLLocationCoordinate2DInvalid`.
     static func point(on line: [CLLocationCoordinate2D], at along: Double) -> CLLocationCoordinate2D {

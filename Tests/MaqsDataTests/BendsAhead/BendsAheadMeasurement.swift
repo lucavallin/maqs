@@ -181,7 +181,7 @@ struct BendsAheadMeasurement {
                 for _ in 0..<300 {
                     let line = Self.drawn(radius: radius, angle: angle, leg: 150, tolerance: tolerance, random: &random)
                     guard let bend = BendFinder.bends(on: line).max(by: { $0.angle < $1.angle }) else { none += 1; continue }
-                    published.append(bend.publishedRadius)
+                    published.append(Self.publishedRadius(of: bend, on: line))
                     measured.append(bend.radius)
                     whole.append((bend.exit - bend.entry) / (bend.angle * .pi / 180))
                     turned.append(bend.angle)
@@ -193,6 +193,40 @@ struct BendsAheadMeasurement {
                     + " | tightest 45° \(spread(measured)) | whole bend \(spread(whole)) | angle \(spread(turned)) | none \(none)")
             }
         }
+    }
+
+    /// The radius the published corner formula gives `bend`: the circle through the vertex before it, its tightest vertex
+    /// and the vertex after it.
+    private static func publishedRadius(of bend: Bend, on line: [CLLocationCoordinate2D]) -> Double {
+        var points: [CLLocationCoordinate2D] = [], along: [Double] = []
+        var length = 0.0
+        for (index, point) in line.enumerated() {
+            if index > 0 { length += Geodesy.distance(line[index - 1], point) }
+            if let last = along.last, length - last < BendFinder.merge {
+                guard index == line.count - 1, along.count > 1 else { continue }
+                (points, along) = (points.dropLast(), along.dropLast())
+            }
+            points.append(point)
+            along.append(length)
+        }
+        let run = along.indices.filter { along[$0] >= bend.entry && along[$0] <= bend.exit }
+        guard let first = run.first, let last = run.last, first > 0, last + 1 < points.count else { return .nan }
+        func circle(_ a: Int, _ b: Int, _ c: Int) -> Double {
+            let (one, two) = (offset(from: points[b], to: points[a]), offset(from: points[b], to: points[c]))
+            let cross = abs(one.x * two.y - one.y * two.x)
+            guard cross > 1e-9 else { return .infinity }
+            return hypot(one.x, one.y) * hypot(two.x, two.y) * hypot(two.x - one.x, two.y - one.y) / (2 * cross)
+        }
+        let apex = run.min { circle($0 - 1, $0, $0 + 1) < circle($1 - 1, $1, $1 + 1) } ?? first
+        let radius = circle(first - 1, apex, last + 1)
+        return radius.isInfinite ? circle(apex - 1, apex, apex + 1) : radius
+    }
+
+    private static func offset(
+        from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D
+    ) -> (x: Double, y: Double) {
+        let scale = Geodesy.metresPerDegreeLongitudeAtEquator * cos(a.latitude * .pi / 180)
+        return ((b.longitude - a.longitude) * scale, (b.latitude - a.latitude) * Geodesy.metresPerDegreeLatitude)
     }
 
     /// Two straights and an arc between them as somebody would draw them: points of the road up to 0.3 of `tolerance`
@@ -252,7 +286,7 @@ struct BendsAheadMeasurement {
                 let leg = ride.legs[ride.place(at: bend.tightest).leg]
                 guard roads[leg.road]?.junction == nil else { continue }
                 count += 1
-                if bend.vertices == 1 { single += 1 }
+                if bend.vertexCount == 1 { single += 1 }
                 if ride.starts.contains(where: { $0 > bend.entry && $0 < bend.exit }) { across += 1 }
                 let stored = roads[leg.road]?.corners.filter {
                     Geodesy.distance($0.apex, bend.coordinate) < 25

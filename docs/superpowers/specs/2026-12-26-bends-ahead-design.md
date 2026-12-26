@@ -1,6 +1,6 @@
 # The bends ahead of a moving user: design
 
-**Date:** 2026-12-26 · **Status:** draft, for the owner's review; measured with a prototype on made-up trips, never on a road or a phone
+**Date:** 2026-12-26 · **Status:** accepted (2026-12-26); measured with a prototype on made-up trips, never on a road or a phone
 **Builds on:** ADR 0008 (one corner definition), 0011 (curvature formulas), 0016 (`MaqsData` and the lookahead), 0037 (no size target for the curvature file), 0041 (`RoadMatcher`)
 **Plan:** `docs/superpowers/plans/2026-12-26-bends-ahead.md`
 
@@ -179,6 +179,7 @@ An app asks once a second and has to know a bend again. The place of the tightes
 ## Limits
 
 - **The truth is the map.** The trips run on the same lines the bends are read from. How far those lines are from the real road is not measured. On drawn arcs with 3 m of drawing error a 12 m hairpin reads 9 m (6–12) and a 150 m bend anywhere from 10 to 203 m: a badly drawn road gives a bend that isn't there.
+- **Where a bend begins is a careful guess.** A finely drawn arc meets the straight at a point that turns little, and by the rule such a point can speak for up to 55 m of the straight. So `entry` can be that much early and `exit` that much late, and two finely drawn bends the same way up to 70 m apart can be one. `radius` and `tightest` are not affected. The tables in *Measured* judge `entry` by the same rule and don't show this; the unit tests of `BendFinder` do.
 - **No recorded trip.** Receiver errors are made up, and errors of more than 10 m, as under trees and between houses, were not tried.
 - **No phone:** neither time nor battery.
 - **How users choose at a junction** is assumed.

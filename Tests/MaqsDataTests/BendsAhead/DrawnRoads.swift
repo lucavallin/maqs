@@ -19,65 +19,35 @@ extension BendsAheadMeasurement {
         var turnsRoundAt: Double?
     }
 
-    /// Points of a line of straights and arcs that starts at (`x`, `y`) heading east. A piece is metres straight on, or
-    /// a radius and degrees to turn, to the left when positive.
-    private static func line(x: Double = 0, y: Double = 0, heading: Double = 0, _ pieces: [(Double, Double)]) -> [(x: Double, y: Double)] {
-        var (x, y, heading) = (x, y, heading * .pi / 180)
-        var points = [(x: x, y: y)]
-        for (length, degrees) in pieces {
-            guard degrees != 0 else {
-                (x, y) = (x + length * cos(heading), y + length * sin(heading))
-                points.append((x, y))
-                continue
-            }
-            let steps = max(2, Int((abs(degrees) * .pi / 180 * length / 6).rounded(.up)))
-            let turn = degrees * .pi / 180 / Double(steps)
-            for _ in 0..<steps {
-                let chord = 2 * length * sin(abs(turn) / 2)
-                heading += turn / 2
-                (x, y) = (x + chord * cos(heading), y + chord * sin(heading))
-                heading += turn / 2
-                points.append((x, y))
-            }
-        }
-        return points
-    }
-
-    private static func way(_ id: Int64, _ points: [(x: Double, y: Double)], from: Int64, to: Int64, ref: String? = nil) -> RoadNetwork.Way {
-        RoadNetwork.Way(id, points.enumerated().map { index, point in
-            (index == 0 ? from : index == points.count - 1 ? to : id * 1_000 + Int64(index), point.x, point.y)
-        }, ref: ref)
-    }
-
     private static func scenes() -> [Scene] {
         var pass: [(Double, Double)] = [(500, 0)]
         for index in 0..<8 { pass += [(12, index.isMultiple(of: 2) ? 180 : -180), (150, 0)] }
         pass.append((300, 0))
-        let passLine = line(pass)
+        let passLine = DrawnLine.points(pass)
 
         // Two roads 20 m apart for a kilometre; the left one then turns back in a hairpin.
-        let straight = line([(500, 0), (3_000, 0)])
-        let left = line([(100, 25.84), (100, -25.84), (1_000, 0), (15, 150), (300, 0)])
-        let shared = line(x: -600, [(600, 0)])
+        let straight = DrawnLine.points([(500, 0), (3_000, 0)])
+        let left = DrawnLine.points([(100, 25.84), (100, -25.84), (1_000, 0), (15, 150), (300, 0)])
+        let shared = DrawnLine.points(x: -600, [(600, 0)])
         let beside = RoadNetwork([
-            way(1, shared, from: 1, to: 2, ref: "A"), way(2, straight, from: 2, to: 3, ref: "A"),
-            way(3, left, from: 2, to: 4),
+            RoadNetwork.Way(1, shared, from: 1, to: 2, ref: "A"), RoadNetwork.Way(2, straight, from: 2, to: 3, ref: "A"),
+            RoadNetwork.Way(3, left, from: 2, to: 4),
         ])
 
         // One hairpin 150 m after a stretch without fixes.
-        let tunnel = RoadNetwork([way(1, line([(2_000, 0), (15, 160), (500, 0)]), from: 1, to: 2)])
+        let tunnel = RoadNetwork([RoadNetwork.Way(1, DrawnLine.points([(2_000, 0), (15, 160), (500, 0)]), from: 1, to: 2)])
 
         // A hairpin that two ways share, cut at its middle.
-        let half = line([(800, 0), (15, 80)])
+        let half = DrawnLine.points([(800, 0), (15, 80)])
         let end = half[half.count - 1]
         let split = RoadNetwork([
-            way(1, half, from: 1, to: 2), way(2, line(x: end.x, y: end.y, heading: 80, [(15, 80), (500, 0)]), from: 2, to: 3),
+            RoadNetwork.Way(1, half, from: 1, to: 2), RoadNetwork.Way(2, DrawnLine.points(x: end.x, y: end.y, heading: 80, [(15, 80), (500, 0)]), from: 2, to: 3),
         ])
 
         // A hairpin behind the user after turning round.
-        let back = RoadNetwork([way(1, line([(400, 0), (15, 160), (1_500, 0)]), from: 1, to: 2)])
+        let back = RoadNetwork([RoadNetwork.Way(1, DrawnLine.points([(400, 0), (15, 160), (1_500, 0)]), from: 1, to: 2)])
         return [
-            Scene(name: "hairpins of 12 m, 150 m apart", network: RoadNetwork([way(1, passLine, from: 1, to: 2)]), way: [(1, true)]),
+            Scene(name: "hairpins of 12 m, 150 m apart", network: RoadNetwork([RoadNetwork.Way(1, passLine, from: 1, to: 2)]), way: [(1, true)]),
             Scene(name: "20 m beside it, on the straight road", network: beside, way: [(1, true), (2, true)]),
             Scene(name: "20 m beside it, on the bending road", network: beside, way: [(1, true), (3, true)]),
             Scene(name: "no fix for 400 m", network: tunnel, way: [(1, true)], silent: 1_450...1_850),
