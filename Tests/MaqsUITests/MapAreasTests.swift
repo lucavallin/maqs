@@ -76,6 +76,7 @@ extension SharedGatewaySuite {
             })
         }
 
+        /// Lets the map draw a change of the style. After new outlines the next idle can come too early (`MapHost.redraw`).
         private func waitForNextIdle(_ host: MapHost) async throws {
             let coordinator = host.coordinator
             let idles = coordinator.idlesSinceStyleLoad
@@ -137,18 +138,23 @@ extension SharedGatewaySuite {
             defer { host.close() }
             try #require(try filled(host) == ["area:a", "area:b"])
             let loads = host.coordinator.styleLoads
-            try source(host).shape = MLNShapeCollectionFeature(shapes: [])
-            try await waitForNextIdle(host)
+            let outlines = try source(host)
+            let empty = MLNShapeCollectionFeature(shapes: [])
+            try await host.redraw { outlines.shape = empty }
             try #require(try filled(host).isEmpty)
 
             map.areas[0] = MapArea(id: "a", polygons: map.areas[0].polygons, color: Color(uiColor: .green), opacity: 1)
             try await waitForNextIdle(host)
             let colors = try fillColor(host)
             #expect(colors.contains("0,255,0"), "\(colors)")
-            #expect(try filled(host).isEmpty, "the map set the outlines it already showed again")
+            #expect(outlines.shape === empty, "the map set the outlines it already showed again")
+            #expect(try filled(host).isEmpty)
 
-            map.areas[1] = MapArea(id: "b", polygons: [[ring(0.002, 0.01)]])
-            try await waitForNextIdle(host)
+            try await host.redraw {
+                map.areas[1] = MapArea(id: "b", polygons: [[ring(0.002, 0.01)]])
+            } until: {
+                (try? filled(host)) == ["area:a", "area:b"]
+            }
             #expect(try filled(host) == ["area:a", "area:b"])
             #expect(host.coordinator.styleLoads == loads)
         }
@@ -247,7 +253,7 @@ extension SharedGatewaySuite {
         }
 
         /// Of two areas on one spot the later one is on top. A hole is not part of its area, and an area that cannot be
-        /// seen answers all the same.
+        /// seen answers all the same. The map looks the area up in the outlines it was given last, drawn or not.
         @Test func aTapReportsTheAreaOnTop() async throws {
             let map = try makeMap()
             map.areas = [
@@ -262,7 +268,6 @@ extension SharedGatewaySuite {
             #expect(tap(host, at(0.008)) == [.area("under")])
 
             map.areas.reverse()
-            try await waitForNextIdle(host)
             #expect(tap(host, at(-0.004)) == [.area("under")])
         }
     }

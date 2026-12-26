@@ -1,6 +1,7 @@
 #if canImport(MapLibre)
 import CoreLocation
 import Foundation
+import MapLibre
 import MaqsTestSupport
 import SwiftUI
 import Testing
@@ -39,13 +40,17 @@ extension SharedGatewaySuite {
                 MapArea(id: String(index), polygons: [[outline(index % 55, index / 55)]], color: palette[index % 5])
             }
             func measure(_ what: String) async throws {
-                let coordinator = host.coordinator
-                let idles = coordinator.idlesSinceStyleLoad
                 let clock = ContinuousClock()
                 let start = clock.now
-                map.areas = areas
-                let set = clock.now - start
-                try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+                var set = Duration.zero
+                try await host.redraw {
+                    map.areas = areas
+                    set = clock.now - start
+                } until: {
+                    // One area in the middle of the view; the tiles get all of them at once.
+                    let source = host.mapView.style?.source(withIdentifier: "maqs-areas") as? MLNShapeSource
+                    return source?.features(matching: NSPredicate(format: "maqs_id == 'area:1127'")).isEmpty == false
+                }
                 print("\(what): \(set) on the main actor, drawn after \(clock.now - start)")
             }
             try await measure("2,130 areas")

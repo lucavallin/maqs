@@ -137,14 +137,16 @@ extension SharedGatewaySuite {
             try await host.waitUntilDrawn()
             let coordinator = host.coordinator
             let loads = coordinator.styleLoads
-            let idles = coordinator.idlesSinceStyleLoad
-
-            map.lines = [MapLine(id: "route", coordinates: [center, offset(center, lon: 0.01)])]
-            map.markers = [MapMarker(id: "a", coordinate: center), MapMarker(id: "b", coordinate: offset(center, lat: 0.01))]
-            map.selectedMarkerID = "b"
-
-            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
             let style = try #require(host.mapView.style)
+
+            try await host.redraw {
+                map.lines = [MapLine(id: "route", coordinates: [center, offset(center, lon: 0.01)])]
+                map.markers = [MapMarker(id: "a", coordinate: center), MapMarker(id: "b", coordinate: offset(center, lat: 0.01))]
+                map.selectedMarkerID = "b"
+            } until: {
+                !features(style, "maqs-lines").isEmpty && !features(style, "maqs-markers").isEmpty
+            }
+
             #expect(features(style, "maqs-lines").count == 1)
             let names = markerImageNames(style)
             #expect(names.count == 2 && Set(names).count == 2)
@@ -246,21 +248,17 @@ extension SharedGatewaySuite {
             defer { host.close() }
             host.mapView.setCenter(center, zoomLevel: 13, animated: false)
             try await host.waitUntilDrawn()
-            let coordinator = host.coordinator
             let style = try #require(host.mapView.style)
             try #require(features(style, "maqs-markers").count == 2)
             let source = try #require(style.source(withIdentifier: "maqs-markers") as? MLNShapeSource)
-            let drawnIdles = coordinator.idlesSinceStyleLoad
-            source.shape = MLNShapeCollectionFeature(shapes: [])
-            try await waitUntil { coordinator.idlesSinceStyleLoad > drawnIdles }
+            let empty = MLNShapeCollectionFeature(shapes: [])
+            try await host.redraw { source.shape = empty }
             try #require(features(style, "maqs-markers").isEmpty)
-            let emptiedIdles = coordinator.idlesSinceStyleLoad
 
-            map.markers = markers
-            host.mapView.triggerRepaint()
+            try await host.redraw { map.markers = markers }
 
-            try await waitUntil { coordinator.idlesSinceStyleLoad > emptiedIdles }
-            #expect(features(style, "maqs-markers").isEmpty, "the map set the markers it already showed again")
+            #expect(source.shape === empty, "the map set the markers it already showed again")
+            #expect(features(style, "maqs-markers").isEmpty)
         }
 
         /// A style load drops the markers' data even when their images keep their names, as with a new label language,
@@ -313,11 +311,9 @@ extension SharedGatewaySuite {
             }
             try #require(names.allSatisfy { style.image(forName: $0) != nil }, "the 50 marker images are not in the style")
             let loads = coordinator.styleLoads
-            let idles = coordinator.idlesSinceStyleLoad
 
-            map.markers = Array(map.markers.prefix(1))
+            try await host.redraw { map.markers = Array(map.markers.prefix(1)) }
 
-            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
             #expect(coordinator.styleLoads == loads)
             #expect(features(style, "maqs-markers").keys.sorted() == ["m1"])
             #expect(style.image(forName: names[0]) != nil)

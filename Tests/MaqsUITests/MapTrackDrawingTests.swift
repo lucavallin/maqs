@@ -71,12 +71,11 @@ extension SharedGatewaySuite {
             host.mapView.visibleFeatures(in: host.mapView.bounds, styleLayerIdentifiers: layers).count
         }
 
-        /// Lets the map draw what was just set.
-        private func waitForNextIdle(_ host: MapHost) async throws {
-            let coordinator = host.coordinator
-            let idles = coordinator.idlesSinceStyleLoad
-            host.mapView.triggerRepaint()
-            try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+        /// Whether a track's line is drawn at `coordinate`.
+        private func isTrack(_ host: MapHost, at coordinate: CLLocationCoordinate2D) -> Bool {
+            let lines = Set(trackIDs(host).filter { $0.hasSuffix("-line") })
+            let place = host.mapView.convert(coordinate, toPointTo: host.mapView)
+            return !host.mapView.visibleFeatures(at: place, styleLayerIdentifiers: lines).isEmpty
         }
 
         private func tap(_ host: MapHost, _ map: MaqsMap, at coordinate: CLLocationCoordinate2D) -> [MapHit] {
@@ -105,7 +104,9 @@ extension SharedGatewaySuite {
             #expect(source(host, "maqs-track-0-1")?.shape === second)
             #expect(source(host, "maqs-track-0-2")?.shape !== last)
             #expect(source(host, "maqs-track-0-3") == nil)
-            try await waitForNextIdle(host)
+            try await host.redraw {} until: {
+                drawnCount(host, ["maqs-track-0-0-line"]) > 0 && drawnCount(host, ["maqs-track-0-2-line"]) > 0
+            }
             #expect(drawnCount(host, ["maqs-track-0-0-line"]) > 0)
             #expect(drawnCount(host, ["maqs-track-0-2-line"]) > 0)
         }
@@ -173,9 +174,12 @@ extension SharedGatewaySuite {
                 await Task.yield()
             }
             let before = try #require(source(second, "maqs-track-0-0")?.shape)
-            track.append(points(200..<1_100))
+            try await second.redraw {
+                track.append(points(200..<1_100))
+            } until: {
+                drawnCount(second, ["maqs-track-0-1-line"]) > 0
+            }
             #expect(source(second, "maqs-track-0-0")?.shape !== before)
-            try await waitForNextIdle(second)
             #expect(drawnCount(second, ["maqs-track-0-1-line"]) > 0)
         }
 
@@ -194,9 +198,8 @@ extension SharedGatewaySuite {
             #expect(trackIDs(host) == ["maqs-track-1-0", "maqs-track-1-0-casing", "maqs-track-1-0-casing-edge",
                                        "maqs-track-1-0-line"])
 
-            map.tracks = [stays, goes]
+            try await host.redraw { map.tracks = [stays, goes] } until: { isTrack(host, at: points(0..<1)[0]) }
             #expect(source(host, "maqs-track-2-2")?.shape != nil, "back with the points it got meanwhile")
-            try await waitForNextIdle(host)
             #expect(tap(host, map, at: points(0..<1)[0]) == [.track("goes")])
         }
 
@@ -220,9 +223,12 @@ extension SharedGatewaySuite {
             let host = try await show(map)
             defer { host.close() }
 
-            track.startNewSegment()
-            track.append(points(800..<1_200))
-            try await waitForNextIdle(host)
+            try await host.redraw {
+                track.startNewSegment()
+                track.append(points(800..<1_200))
+            } until: {
+                isTrack(host, at: points(1_000..<1_001)[0])
+            }
 
             #expect(tap(host, map, at: points(-1_000..<(-999))[0]) == [.track("track")])
             #expect(tap(host, map, at: points(1_000..<1_001)[0]) == [.track("track")])
@@ -315,9 +321,12 @@ extension SharedGatewaySuite {
 
             for point in points(-10..<1_200) { track.append([point]) }
 
-            center.post(name: UIApplication.willEnterForegroundNotification, object: UIApplication.shared)
-            center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
-            try await waitForNextIdle(host)
+            try await host.redraw {
+                center.post(name: UIApplication.willEnterForegroundNotification, object: UIApplication.shared)
+                center.post(name: UIApplication.didBecomeActiveNotification, object: UIApplication.shared)
+            } until: {
+                isTrack(host, at: TestRegion.center)
+            }
             #expect(source(host, "maqs-track-0-1")?.shape != nil)
             #expect(tap(host, map, at: TestRegion.center) == [.track("track")])
         }

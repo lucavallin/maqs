@@ -1,6 +1,7 @@
 #if canImport(MapLibre)
 import CoreLocation
 import Foundation
+import MapLibre
 import MaqsTestSupport
 import Testing
 
@@ -30,24 +31,34 @@ extension SharedGatewaySuite {
                 return CLLocationCoordinate2D(latitude: TestRegion.center.latitude + sin(angle) * 0.02,
                                               longitude: TestRegion.center.longitude + cos(angle * 1.01) * 0.02)
             }
-            func waitForNextIdle() async throws {
-                let coordinator = host.coordinator
-                let idles = coordinator.idlesSinceStyleLoad
-                host.mapView.triggerRepaint()
-                try await waitUntil { coordinator.idlesSinceStyleLoad > idles }
+            /// Whether the tiles hold the track's point `index`, its last: a corner of the last chunk's line.
+            func isDrawn(_ index: Int) -> Bool {
+                let place = point(index)
+                func number(_ source: MLNSource) -> Int { Int(source.identifier.split(separator: "-").last ?? "") ?? -1 }
+                let chunks = (host.mapView.style?.sources ?? []).filter { $0.identifier.hasPrefix("maqs-track-") }
+                let last = chunks.max { number($0) < number($1) } as? MLNShapeSource
+                let lines = (last?.features(matching: nil) ?? []).flatMap { feature in
+                    (feature as? MLNMultiPolyline)?.polylines ?? [feature as? MLNPolyline].compactMap(\.self)
+                }
+                // A tile rounds to a hundred-thousandth of a degree here; the next point is ten times as far.
+                return lines.contains { line in
+                    UnsafeBufferPointer(start: line.coordinates, count: Int(line.pointCount)).contains {
+                        abs($0.latitude - place.latitude) < 4e-5 && abs($0.longitude - place.longitude) < 4e-5
+                    }
+                }
             }
             // Early in a track and late, each time with the last chunk far from full and then nearly full.
             for start in [100, 920, 30_000, 30_580] {
                 let track = MapTrack(id: "t", segments: [(0..<start).map(point)])
                 let clock = ContinuousClock()
                 let shown = clock.measure { map.tracks = [track] }
-                try await waitForNextIdle()
+                try await host.redraw {} until: { isDrawn(start - 1) }
                 var samples: [Duration] = []
                 for index in start..<start + 5 {
                     samples.append(clock.measure { track.append([point(index)]) })
                     // The map draws between two points, as it does between two fixes. Each wait takes about 0.3 s, so the
                     // samples are few; ADR 0038's numbers come from 100 of them.
-                    try await waitForNextIdle()
+                    try await host.redraw {} until: { isDrawn(index) }
                 }
                 samples.sort()
                 print("track append at \(start) points: median \(samples[2]), max \(samples[4]); "

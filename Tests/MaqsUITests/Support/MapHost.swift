@@ -99,10 +99,14 @@ import UIKit
     /// thread, and until the answer comes MapLibre takes the old ones for complete. If its last placement of symbols is
     /// then more than 300 ms old, that frame ends in an idle and shows the old data.
     ///
-    /// Only points can be looked for in the tiles, so a source given anything else fails the test. Data that `change`
-    /// does not set is looked for only while something keeps the source: an `MLNShapeSource` made anew does not know what
-    /// it holds.
-    func redraw(_ change: () -> Void) async throws {
+    /// Without `isDrawn` only points can be looked for in the tiles, so a source given anything else fails the test. Data
+    /// that `change` does not set is looked for only while something keeps the source: an `MLNShapeSource` made anew does
+    /// not know what it holds.
+    ///
+    /// For lines and areas `isDrawn` says what the tiles hold once the change is drawn, asked in the same place. Where
+    /// they are to stay as they are it is true from the start and proves nothing: such a test holds on to the source and
+    /// looks whether it still has the shape it had, which a map that sets it again replaces at once.
+    func redraw(_ change: () throws -> Void, until isDrawn: (@MainActor () -> Bool)? = nil) async throws {
         let mapView = mapView
         let own = try #require(mapView.delegate)
         let watcher = IdleWatcher(own)
@@ -114,10 +118,11 @@ import UIKit
         // Kept from before the change, so that they know what it gave them.
         let sources = mapView.style?.sources.compactMap { $0 as? MLNShapeSource } ?? []
 
-        change()
+        try change()
 
-        for source in sources { _ = try Self.points(of: source) }
-        watcher.onIdle = { if sources.allSatisfy({ Self.tilesHoldTheirData(of: $0, in: mapView) }) { drawn.isSet = true } }
+        if isDrawn == nil { for source in sources { _ = try Self.points(of: source) } }
+        let check = isDrawn ?? { sources.allSatisfy { Self.tilesHoldTheirData(of: $0, in: mapView) } }
+        watcher.onIdle = { if check() { drawn.isSet = true } }
         mapView.triggerRepaint()
         try await waitUntil { drawn.isSet }
     }

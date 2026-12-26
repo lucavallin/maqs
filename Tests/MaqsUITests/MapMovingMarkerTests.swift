@@ -138,7 +138,8 @@ extension SharedGatewaySuite {
             let name = try movingImageName(host)
             try #require(coordinator.markerOrder.isAtStake(for: coordinator.unrankedMarkers, zoom: 13), "one tile holds all markers")
             let source = try #require(style.source(withIdentifier: "maqs-markers") as? MLNShapeSource)
-            try await host.redraw { source.shape = MLNShapeCollectionFeature(shapes: []) }
+            let empty = MLNShapeCollectionFeature(shapes: [])
+            try await host.redraw { source.shape = empty }
             try #require(features(host, "maqs-markers").isEmpty)
             style.setImage(square(.green), forName: name)
             let (repairs, reads, frames) = (coordinator.markerOrderRepairs, watched.reads, pixels.frames)
@@ -151,7 +152,8 @@ extension SharedGatewaySuite {
 
             #expect(pixels.frames > frames)
             #expect(isMoving(host, at: place(right: 100)))
-            #expect(features(host, "maqs-markers").isEmpty, "a move set the other markers again")
+            #expect(source.shape === empty, "a move set the other markers again")
+            #expect(features(host, "maqs-markers").isEmpty)
             #expect(coordinator.markerOrderRepairs == repairs, "a move had the other markers put in order")
             #expect(watched.reads == reads, "a move looked at the image")
             #expect(try movingImageName(host) == name)
@@ -289,6 +291,8 @@ extension SharedGatewaySuite {
             }
 
             try await waitUntil { coordinator.loadedStyle == map.styles?.dark && coordinator.idlesSinceStyleLoad > 0 }
+            // The last move may have come after the style.
+            try await host.redraw {}
             #expect(isMoving(host, at: last))
             #expect(try color(host, pixels, last) == Self.blue)
             let end = place(right: 80)
