@@ -223,6 +223,29 @@ import MaqsTestSupport
         try expectNothingInstalled()
     }
 
+    @Test("a file the disk has no room for is a storage error that names it, and the installed pack stays")
+    func diskFull() async throws {
+        let installed = try plan([.trails])
+        try await run(installed)
+        let entry = try manifest.testEntry(.places)
+        server.route(entry.url) { _ in StubResponse(transportError: .cannotWriteToFile) }
+        await #expect(throws: StorageError.writeFailed(entry.file)) {
+            try await run(try plan([.trails, .places], existing: installed.record))
+        }
+        #expect(try store.record(for: id) == installed.record)
+        #expect(!exists(store.layout.layerDirectory(id, layer: .places)))
+    }
+
+    @Test("a finished download that cannot be moved into the downloads folder is a storage error, not a network one")
+    func downloadsFolderRefusesTheFile() async throws {
+        let main = try manifest.testEntry(.curvature)
+        let folder = store.layout.downloadsDirectory.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        await #expect(throws: StorageError.writeFailed(main.file)) { try await run(try plan([.curvature])) }
+        try expectNothingInstalled()
+    }
+
     // MARK: Leftovers
 
     @Test("a corrupt leftover download of the right size is replaced")

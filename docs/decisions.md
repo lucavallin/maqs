@@ -1502,7 +1502,7 @@ The plans for the rows that are not "keep ours" are in other records:
 
 ## 0028 — File protection for cached documents, resume data and downloads
 
-**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); implemented 2026-12-03
+**Date:** 2026-12-03 · **Status:** accepted 2026-12-03 (ADR 0034); implemented 2026-12-03; amended 2026-12-26: a download that cannot be written is a storage error (*Amendment*, below)
 
 **Context.** ADR 0016 gives Protected Until First User Authentication to `pack.json` and to installed files (`PackStore.write`, `PackStore.moveIntoPlace`), because an app may raise its default data-protection class to Complete, and a file under Complete cannot be read while the phone is locked. The other files `MaqsCore` writes get no class of their own: the cached `manifest.json` and `sources.json` and their `.meta.json` files (`CachedDocument.write` and `touch`, `.atomic` only), the resume data (`DownloadSession`, `.atomic` only), and a finished download, which is moved into `downloads/` with no class. `PackStore.init` creates its folders with no class. The installer reads a finished download or a leftover with `try? FileHash.sha256` (`Installer.verify`, `Installer.reuseLeftover`), so a read error looks like a wrong checksum and the file is deleted. Under an app whose default class is Complete, a background relaunch while the phone is locked then fails three ways: `Maqs.init` cannot read the cached manifest, so the `install` an app repeats after a relaunch throws `noCatalog`; resume data cannot be written, so a transfer starts again from zero; and a finished download cannot be read, counts as a mismatch, and is deleted and downloaded again, up to 1.9 GiB.
 
@@ -1519,6 +1519,12 @@ The plans for the rows that are not "keep ours" are in other records:
 **Rollback.** Revert. Files keep the class they were given, which every reader can read after the first unlock.
 
 **Not verified.** The class of URLSession's temporary download file on a device.
+
+**Amendment (2026-12-26): a download that cannot be written is a storage error.** A disk that filled up during a download failed the install with `DownloadError.network(statusCode: nil)`, whose text sends the user to check the connection. It is `StorageError.writeFailed` now, with the file's name and a text that says to free disk space. No case is new. An app that matched `network` for every failed download no longer sees these there; one that switches over the storage errors already has the case.
+- The system tells the two apart. A download whose folder was on a full volume ended with POSIX `ENOSPC`, not wrapped in a `URLError`, and moving a finished file to a full volume failed with Cocoa's `fileWriteOutOfSpace` over the same `ENOSPC` (a local server and a 12 MB disk image, macOS 27). `DownloadSession` takes `ENOSPC`, `EDQUOT` and the `URLError` codes for a download's file that cannot be created, opened, written, closed or moved, also as an underlying error.
+- A finished file that cannot be moved into `downloads/` is the same error, whatever the reason: the network had done its part.
+- A finished file that cannot be read stays `network(statusCode: nil)`: it is kept, and trying again is the right advice.
+- Not verified: the error of a background session on a phone whose storage is full. One that names no file error would still read as the network's.
 
 ---
 

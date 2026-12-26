@@ -48,4 +48,15 @@ extension MaqsTests {
         try await maqs.remove(test)
         #expect(installedBytes(maqs) == nil)
     }
+
+    @Test("an update the disk has no room for leaves the pack failed with a storage error, never a network one")
+    func updateOnAFullDisk() async throws {
+        let maqs = try maqs()
+        _ = try await maqs.refreshCatalog()
+        let entry = try manifest.testEntry(.trails)
+        server.route(entry.url) { _ in StubResponse(transportError: .cannotWriteToFile) }
+        let failure = MaqsError.storage(.writeFailed(entry.file))
+        await #expect(throws: failure) { try await maqs.install(test) }
+        #expect(maqs.state.packs[test] == .failed(failure))
+    }
 }

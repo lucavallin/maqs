@@ -209,7 +209,8 @@ public actor Maqs {
     ///   data protection while the phone is locked, which is kept for the next call (``remove(_:)`` deletes it, should
     ///   it never become readable); `cancelled` after
     ///   ``cancelInstall(_:)`` (the pack returns to installed if it was, else not installed).
-    ///   ``MaqsError/storage(_:)`` when the files cannot be moved into place, or ``StorageError/corruptRecord(_:)``
+    ///   ``MaqsError/storage(_:)`` when a download cannot be written, as on a full disk, or the files cannot
+    ///   be moved into place (the pack becomes ``PackState/failed(_:)``), or ``StorageError/corruptRecord(_:)``
     ///   when the pack's `pack.json` was written by a newer version of the package: nothing is downloaded, its files
     ///   stay, and ``remove(_:)`` deletes them. Whatever was installed before stays.
     public func install(_ pack: PackID, network: DownloadNetwork) async throws {

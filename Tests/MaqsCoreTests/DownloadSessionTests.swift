@@ -115,6 +115,34 @@ import MaqsTestSupport
         #expect(!downloadExists("t.bin"))
     }
 
+    @Test("a download that could not be written to the disk is a write failure, not a transport error")
+    func writeFailure() async throws {
+        server.route(request("w.bin").url) { _ in StubResponse(transportError: .cannotWriteToFile) }
+        await #expect(throws: TransferError.writeFailed) { try await session().download(request("w.bin")) { _ in } }
+        #expect(!downloadExists("w.bin"))
+    }
+
+    @Test("a full disk and the system's file errors are write failures; a lost connection is not", arguments: [
+        // What URLSession reports when its folder's volume is full (macOS 27, 2026-12-26).
+        (NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)), true),
+        (NSError(domain: NSPOSIXErrorDomain, code: Int(EDQUOT)), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotCreateFile), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotOpenFile), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotCloseFile), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotWriteToFile), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotMoveFile), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorUnknown, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))]), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), false),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNRESET))]), false),
+        // The same number in another domain.
+        (NSError(domain: NSCocoaErrorDomain, code: Int(ENOSPC)), false),
+    ])
+    func writeFailures(error: NSError, isWriteFailure: Bool) {
+        #expect(DownloadSession.isWriteFailure(error) == isWriteFailure)
+    }
+
     @Test("a download replaces a stale file at the destination")
     func replaces() async throws {
         try Data("old".utf8).write(to: layout.downloadURL(fileName: "c.bin"))

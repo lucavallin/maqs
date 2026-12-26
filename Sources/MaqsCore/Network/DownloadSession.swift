@@ -342,14 +342,14 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 outcome = .failure(.cancelled)
             } else {
                 logger.error("download of \(key, privacy: .private) failed: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
-                outcome = .failure(.transport)
+                outcome = .failure(Self.isWriteFailure(nsError) ? .writeFailed : .transport)
             }
         } else {
             let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
             if !Self.isSuccess(status: status, resumed: transfer.resumed) {
                 outcome = .failure(.http(status))
             } else if !moved {
-                outcome = .failure(.fileMove)
+                outcome = .failure(.writeFailed)
             } else {
                 outcome = .success(())
             }
@@ -462,6 +462,22 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
         } catch {
             let nsError = error as NSError
             logger.error("protection not set on the download \(destination.lastPathComponent, privacy: .private): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
+        }
+    }
+
+    /// Whether a transfer ended because its file could not be written on the device, as when the disk is full, and not
+    /// because of the network. A foreground session whose volume was full gave POSIX `ENOSPC` itself, with no `URLError`
+    /// round it (macOS 27, 2026-12-26); the `URLError` codes are those Apple documents for a download's file. An error
+    /// that names neither counts as the network's.
+    static func isWriteFailure(_ error: NSError) -> Bool {
+        switch error.domain {
+        case NSPOSIXErrorDomain where [ENOSPC, EDQUOT].contains(Int32(truncatingIfNeeded: error.code)):
+            true
+        case NSURLErrorDomain where [NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile, NSURLErrorCannotCloseFile,
+                                     NSURLErrorCannotWriteToFile, NSURLErrorCannotMoveFile].contains(error.code):
+            true
+        default:
+            error.underlyingErrors.contains { isWriteFailure($0 as NSError) }
         }
     }
 

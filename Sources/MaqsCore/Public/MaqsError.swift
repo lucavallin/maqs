@@ -70,8 +70,9 @@ public enum DownloadError: Error, LocalizedError, Sendable, Equatable {
     case checksumMismatch(file: String)
     /// The size of the file differs from the manifest; it was discarded.
     case sizeMismatch(file: String)
-    /// The transfer failed, or its file could not be kept or read; the status code when there was a response. A
-    /// finished file that cannot be read yet stays for the next attempt.
+    /// The transfer failed, or its finished file cannot be read yet and stays for the next attempt; the status code
+    /// when there was a response. A file that could not be written, as on a full disk, is
+    /// ``StorageError/writeFailed(_:)``.
     case network(statusCode: Int?)
     /// The caller cancelled the download.
     case cancelled
@@ -103,7 +104,7 @@ public enum DownloadError: Error, LocalizedError, Sendable, Equatable {
 public enum StorageError: Error, LocalizedError, Sendable, Equatable {
     /// The storage directory could not be created.
     case cannotCreateDirectory(String)
-    /// A file could not be written.
+    /// A file could not be written, a download on a full disk included; the payload is its name, never its path.
     case writeFailed(String)
     /// `pack.json` is unreadable, or was written by a newer version of the package; the pack reads as not installed
     /// until reinstalled. For a newer record, `install` refuses and keeps its files until `remove` deletes them.

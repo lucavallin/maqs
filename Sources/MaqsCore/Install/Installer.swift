@@ -64,8 +64,8 @@ struct Installer: Sendable {
     }
 
     /// Runs `plan`. Throws `DownloadError` for a transfer, size, checksum or cancellation failure or a download that
-    /// cannot be read, and `StorageError` when a file cannot be moved or the record written; in every case the
-    /// installed pack is the one before the call.
+    /// cannot be read, and `StorageError` when a download cannot be written, as on a full disk, a file cannot be moved
+    /// or the record cannot be written; in every case the installed pack is the one before the call.
     ///
     /// Every file is downloaded over a network `network` allows. `progress` gets the bytes received over every file,
     /// from several threads, and once more with the final count when every download has finished. `onVerifying` is
@@ -190,9 +190,8 @@ struct Installer: Sendable {
 
     /// The SHA-256 of a download. A file that cannot be read, as under Complete data protection while the phone is
     /// locked, may well be the right bytes, so it is kept for the next attempt rather than deleted and downloaded again
-    /// (up to 1.9 GiB; ADR 0028). The install fails with `network(statusCode: nil)`, the case already reported for a
-    /// download the session could not move into `downloads/`, because a new case would change the public
-    /// `DownloadError`.
+    /// (up to 1.9 GiB; ADR 0028). The install fails with `network(statusCode: nil)`, whose text says to try again,
+    /// because a new case would change the public `DownloadError`.
     private func digest(of url: URL, file: String) throws -> String {
         do {
             return try FileHash.sha256(of: url)
@@ -218,17 +217,21 @@ struct Installer: Sendable {
         return (attributes?[.size] as? NSNumber)?.int64Value
     }
 
-    /// The error the caller sees for a failed transfer. A status of 0 means no HTTP response, so no status.
-    private static func downloadError(_ error: TransferError, file: String) -> DownloadError {
+    /// The error the caller sees for a failed transfer: a `StorageError` when the device could not keep the file, else
+    /// a `DownloadError`. A status of 0 means no HTTP response, so no status.
+    private static func downloadError(_ error: TransferError, file: String) -> any Error {
         switch error {
         case .cancelled:
-            return .cancelled
+            return DownloadError.cancelled
         case .http(let status):
             logger.error("download of \(file, privacy: .private) failed: HTTP \(status, privacy: .public)")
-            return .network(statusCode: status == 0 ? nil : status)
-        case .transport, .fileMove:
+            return DownloadError.network(statusCode: status == 0 ? nil : status)
+        case .transport:
             logger.error("download of \(file, privacy: .private) failed")
-            return .network(statusCode: nil)
+            return DownloadError.network(statusCode: nil)
+        case .writeFailed:
+            logger.error("download of \(file, privacy: .private) could not be written")
+            return StorageError.writeFailed(file)
         }
     }
 }
