@@ -1,10 +1,11 @@
 import CoreLocation
 
-/// A corner ahead of a user, measured along the path of a ``Lookahead``.
+/// A corner ahead of a user as the files hold it, measured along the path of a ``Lookahead``. A corner ends where its OSM
+/// way ends; an ``UpcomingBend`` does not.
 public struct UpcomingCorner: Sendable, Equatable {
     /// Which way the corner turns in the direction of travel.
     public let turn: Turn
-    /// The corner's radius in metres, as ``Corner/minRadius``.
+    /// The corner's radius in metres, as ``Corner/minRadius``: not how tight the road gets. ``Lookahead/bends`` say that.
     public let minRadius: Double
     /// Metres ahead of the position to where the corner begins; negative while the user is in the corner.
     public let entry: Double

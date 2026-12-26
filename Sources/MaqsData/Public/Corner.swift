@@ -11,6 +11,9 @@ public struct Corner: Sendable, Equatable {
     public let apex: CLLocationCoordinate2D
     /// The radius in metres of the circle through the corner's entry, apex and exit vertices. It can exceed the
     /// apex vertex's own radius and 500 m. When those three are collinear it is the apex vertex's radius.
+    ///
+    /// It is not how tight the road gets: the entry and exit vertices are often far down the straights, so a hairpin of
+    /// 15 m can say 80 m or more. ``UpcomingBend/radius`` is.
     public let minRadius: Double
     /// Which way the corner turns.
     public let turn: Turn

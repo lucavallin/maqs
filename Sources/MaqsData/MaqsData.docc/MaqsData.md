@@ -1,7 +1,7 @@
 # ``MaqsData``
 
 Query the trails, places, roads and administrative areas of the installed regions offline: search by name, what lies in
-a cone or a box, the road a user is on, the corners ahead on it, the roads a recorded track covered, and the
+a cone or a box, the road a user is on, the bends ahead on it, the roads a recorded track covered, and the
 municipality a position is in.
 
 ## Overview
@@ -26,6 +26,9 @@ installed regions cannot be found. It builds for iOS and macOS alike and draws n
 ``RoadMatcher`` finds the road a user is on from one position after another, over the files of a ``Roads``.
 ``Roads/match(_:)`` finds the roads of a whole recorded track, and ``Areas/coveredRoads(by:)`` how much of each area's
 road such stretches cover.
+
+``Roads/cornersAhead(from:distance:)`` gives the bends ahead of a user, how far off they are and how tight. A bend is
+measured on the road's line as OpenStreetMap draws it: it says nothing about the surface, the width or the camber.
 
 ``Curvature`` measures a recorded track with the corner formula the pipeline applies to roads, so its score and corners
 compare with those stored in the curvature files; it reads no file.
@@ -56,7 +59,7 @@ compare with those stored in the curvature files; it reads no file.
 - ``PlaceInCone``
 - ``BearingCone``
 
-### Roads and corners
+### Roads, bends and corners
 
 - ``RoadSegment``
 - ``NearbySegment``
@@ -67,6 +70,7 @@ compare with those stored in the curvature files; it reads no file.
 - ``Lookahead``
 - ``PathStep``
 - ``Fork``
+- ``UpcomingBend``
 - ``UpcomingCorner``
 - ``Corner``
 - ``Turn``

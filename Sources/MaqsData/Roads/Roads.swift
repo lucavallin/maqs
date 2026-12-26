@@ -135,6 +135,10 @@ public actor Roads {
     /// another pass of the same way. It never travels the stretch between two junctions twice, so a loop
     /// ends the walk.
     ///
+    /// The ``Lookahead/bends`` are measured on the line of the road walked, from about 80 m behind the user on their own
+    /// segment to 150 m past `distance`. The extra metres show a bend whole that begins before `distance`, and change
+    /// nothing else in the answer: a stored value out there that cannot be read ends the line and is not thrown.
+    ///
     /// In a file without the `junctions` table (built before it) the walk knows segment ends only: it passes side
     /// roads that meet the segment mid-way without a fork, and where the road ends in the middle of another way it
     /// stops with ``Lookahead/End/noContinuation(at:)``.
@@ -143,8 +147,8 @@ public actor Roads {
     ///   - position: The matched position. Its segment is read again from the open files by its id; `along` is
     ///     clamped to 0...length, and at the very end it continues from the node, at distance 0.
     ///   - distance: Above 0 and at most 10,000 metres.
-    /// - Returns: The corners ahead, nearest first, with the path the walk took, the forks where it guessed and why
-    ///   it stopped.
+    /// - Returns: The bends and the corners ahead, nearest first, with the path the walk took, the forks where it
+    ///   guessed and why it stopped.
     /// - Throws: ``QueryError/invalidInput(_:)`` for a distance out of range or an `along` that is not finite, before
     ///   any file is read; ``QueryError/unknownSegment(_:)`` when no open file holds the segment;
     ///   ``QueryError/corruptData(file:detail:)`` for a stored value that cannot be decoded or is longer than 16 MiB, a

@@ -203,13 +203,13 @@ let looks = try await terrain.visibility(of: targets, from: Observer(coordinate:
 let around = try QueryArea(around: here, reaching: 5_000)
 let huts = try await places.places(in: around, kinds: [.alpineHut])
 
-// Which road the user is on, from every position the app receives, and the corners ahead on it. One matcher per trip.
+// Which road the user is on, from every position the app receives, and the bends ahead on it. One matcher per trip.
 let matcher = RoadMatcher(roads: roads)
 switch try await matcher.update(PositionFix(coordinate: here, accuracy: 5, time: .now, course: 40, speed: 14)) {
 case .road(let position):
     let ahead = try await roads.cornersAhead(from: position, distance: 1_000)
-    for corner in ahead.corners {
-        print(corner.turn, corner.minRadius, corner.entry, corner.afterFork)  // afterFork: past a guessed branch
+    for bend in ahead.bends {                                             // 12 m of radius is a hairpin
+        print(bend.turn, bend.radius, bend.angle, bend.entry, bend.afterFork)  // afterFork: past a guessed branch
     }
 case .offKnownRoads: print("on no road the files hold")                   // such as a residential street
 case .unsure: print("not clear yet")                                      // two roads that haven't parted, a first fix
@@ -618,11 +618,12 @@ MaqsData/
 │   └── TrailRows.swift            # the trails SQL and row decoding
 ├── Places/Places.swift            # places in a bearing cone, in an area, by name (FTS5), by id
 ├── Roads/
-│   ├── Roads.swift                # segments near a position, by way id, and the corners ahead
+│   ├── Roads.swift                # segments near a position, by way id, and the bends ahead
 │   ├── Roads+Track.swift          # the roads a recorded track followed, in pieces that let other calls in between
 │   ├── SegmentRows.swift          # the segments SQL and row decoding
 │   ├── LookaheadWalk.swift        # the walk behind cornersAhead: junction to junction, the likeliest branch
 │   ├── LookaheadWalk+Branches.swift # the junction points on a segment and the branches found at each
+│   ├── LookaheadWalk+Bends.swift  # the line of the road walked, and the bends on it
 │   ├── LookaheadWalk+ForkRule.swift # the likeliest branch: same ref, name or highway, then the smallest turn
 │   └── ForkTags.swift             # a segment's ref, name and highway as the fork rule compares them
 ├── Matching/
@@ -654,7 +655,8 @@ MaqsData/
     ├── Trail.swift · TrailSummary.swift · TrailID.swift · TrailDifficulty.swift · GeometryStatus.swift
     ├── Place.swift · PlaceID.swift · PlaceKind.swift · PlaceInCone.swift · BearingCone.swift · QueryArea.swift
     ├── RoadSegment.swift · NearbySegment.swift · RoadPosition.swift · RoadBranch.swift · OneWay.swift
-    ├── TravelDirection.swift · Lookahead.swift · PathStep.swift · Fork.swift · UpcomingCorner.swift
+    ├── TravelDirection.swift · Lookahead.swift · PathStep.swift · Fork.swift · UpcomingBend.swift
+    ├── UpcomingCorner.swift
     ├── RoadMatcher.swift · PositionFix.swift · RoadMatch.swift
     ├── MatchedTrack.swift · RoadStretch.swift · CoveredRoads.swift
     ├── Area.swift · AreaOutline.swift

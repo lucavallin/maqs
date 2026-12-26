@@ -37,7 +37,7 @@ struct RoadHorizon {
     /// The likeliest way on, by the walk `cornersAhead` uses.
     func likeliest(from road: RoadGraph.Road, _ direction: TravelDirection, at along: Double, distance: Double) throws -> Path {
         files.budget?.restart()
-        var walk = LookaheadWalk(files: files, distance: distance)
+        var walk = LookaheadWalk(files: files, distance: distance, findsBends: false)
         let ahead = try walk.run(from: road.stored, direction: direction, along: along)
         return Self.path(of: ahead, distance: distance)
     }
@@ -48,7 +48,7 @@ struct RoadHorizon {
         in graph: inout RoadGraph
     ) throws -> [Ahead] {
         files.budget?.restart()
-        var walk = LookaheadWalk(files: files, distance: distance)
+        var walk = LookaheadWalk(files: files, distance: distance, findsBends: false)
         return try walk.run(from: road.stored, direction: direction, along: along).corners.map { corner in
             let junction = try graph.road(corner.segment)?.segment.junction
             return Ahead(

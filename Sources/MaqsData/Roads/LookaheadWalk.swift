@@ -1,7 +1,8 @@
 import CoreLocation
 
 /// The walk behind ``Roads/cornersAhead(from:distance:)``: along the road from a position, from junction point to
-/// junction point, taking the likeliest branch where several lead on and collecting the corners on the way.
+/// junction point, taking the likeliest branch where several lead on and collecting the corners on the way. It goes on a
+/// little past the distance asked for, to see the bends whole that begin before it.
 ///
 /// A junction point is a place on a segment where other roads can meet it, with the OSM nodes there: the segment's
 /// two ends and, in a file with the `junctions` table, each place inside it where it passes a node another segment
@@ -92,8 +93,16 @@ struct LookaheadWalk {
         let row: Int64
     }
 
+    /// How much of the walk lies within the distance asked for, and how it ended there.
+    private struct Asked {
+        let path: Int
+        let forks: Int
+        let end: Lookahead.End
+    }
+
     let files: [LayerFile]
-    private let distance: Double
+    let distance: Double
+    private let findsBends: Bool
     /// The segments read for branches during this walk, with their junction points. The walk meets the segment it is
     /// on again at every junction it passes, and reading one decodes its geometry and queries its corners and its
     /// junction rows. The files are immutable and the walk lasts one call, so nothing here goes stale.
@@ -108,10 +117,19 @@ struct LookaheadWalk {
     private var corners: [UpcomingCorner] = []
     private var path: [PathStep] = []
     private var forks: [Fork] = []
+    /// The roads of ``path``, for the line the bends are found on.
+    private var legs: [Leg] = []
+    /// Set once the walk has come as far as asked.
+    private var asked: Asked?
+    /// Metres ahead of the position to where the walk is.
+    private var reached = 0.0
 
-    init(files: [LayerFile], distance: Double) {
+    /// - Parameter findsBends: Whether to walk on past the distance and find the bends. False is for tests, which compare
+    ///   the rest of the answer and the time.
+    init(files: [LayerFile], distance: Double, findsBends: Bool = true) {
         self.files = files
         self.distance = distance
+        self.findsBends = findsBends
     }
 
     /// Adds `stored` to ``segmentsRead``.
@@ -129,11 +147,31 @@ struct LookaheadWalk {
         return points
     }
 
+    /// What lies ahead of the place `along` metres on `start` for a user who travels in `direction`.
+    mutating func run(from start: SegmentRows.StoredSegment, direction: TravelDirection, along: Double)
+        throws(QueryError) -> Lookahead {
+        var end = Lookahead.End.reachedDistance
+        do throws(QueryError) {
+            end = try walk(from: start, direction: direction, along: along)
+        } catch {
+            // Past the distance asked for, the answer is complete but for the bends. A damaged road out there, or more
+            // roads than the budget has room for, ends the line they are found on and nothing else.
+            guard asked != nil else { throw error }
+        }
+        let within = self.asked ?? Asked(path: path.count, forks: forks.count, end: end)
+        return Lookahead(
+            corners: corners, bends: findsBends ? bends(along: legs, forks: forks.map(\.distance), to: reached) : [],
+            path: Array(path.prefix(within.path)), forks: Array(forks.prefix(within.forks)), end: within.end)
+    }
+
     /// Walks from `along` metres on `start` in `direction`, which may run against the segment's one-way: the walk
     /// keeps to it straight on, past junctions met mid-way and across a closed way's closing node, until it leaves
     /// the segment.
-    mutating func run(from start: SegmentRows.StoredSegment, direction: TravelDirection, along: Double)
-        throws(QueryError) -> Lookahead {
+    ///
+    /// - Returns: Why the walk stopped.
+    private mutating func walk(from start: SegmentRows.StoredSegment, direction: TravelDirection, along: Double)
+        throws(QueryError) -> Lookahead.End {
+        let limit = findsBends ? distance + Self.beyond : distance
         var entry = Entry(stored: start, points: try junctionPoints(of: start), direction: direction,
                           along: Self.clamped(along, to: start.segment.length))
         var entryDistance = 0.0
@@ -150,12 +188,17 @@ struct LookaheadWalk {
                 step = StepStart(along: entry.along, distance: entryDistance)
                 path.append(PathStep(
                     segment: entry.segment.id, direction: entry.direction, along: step.along, distance: step.distance))
+                legs.append(Leg(entry: entry, distance: step.distance))
             }
             let nodeDistance = step.ahead(point.along, entry.direction)
             covered[entry.segment.id, default: []].append(stretch)
             try carry(entry.stored)
-            collectCorners(on: entry, from: entryDistance, to: nodeDistance, measuredFrom: step)
-            if nodeDistance >= distance { return finish(.reachedDistance) }
+            if asked == nil { collectCorners(on: entry, from: entryDistance, to: nodeDistance, measuredFrom: step) }
+            reached = min(nodeDistance, limit)
+            if nodeDistance >= distance, asked == nil {
+                asked = Asked(path: path.count, forks: forks.count, end: .reachedDistance)
+            }
+            if nodeDistance >= limit { return .reachedDistance }
 
             let straightOn = BranchKey(entry.segment.id, entry.direction, point.along)
             let staying = Self.across(entry, at: point)
@@ -165,7 +208,7 @@ struct LookaheadWalk {
                 try branch.stored.file.spend(covered[branch.segment.id]?.count ?? 0)
                 if isOpen(branch, exempt: onStart && stays(branch.key)) { open.append(branch) }
             }
-            guard var chosen = open.first else { return finish(.noContinuation(at: nodeDistance)) }
+            guard var chosen = open.first else { return .noContinuation(at: nodeDistance) }
             if open.count > 1 {
                 // The turn onto each branch is measured along its line and this road's.
                 let vertices = open.reduce(entry.segment.geometry.count) { $0 + $1.segment.geometry.count }
@@ -194,10 +237,6 @@ struct LookaheadWalk {
         case .forward: return point.along == segment.length ? BranchKey(segment.id, .forward, 0) : nil
         case .backward: return point.along == 0 ? BranchKey(segment.id, .backward, segment.length) : nil
         }
-    }
-
-    private func finish(_ end: Lookahead.End) -> Lookahead {
-        Lookahead(corners: corners, path: path, forks: forks, end: end)
     }
 
     // MARK: Corners

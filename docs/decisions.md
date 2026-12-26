@@ -257,7 +257,7 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 
 ## 0008 — Requirements from the consuming apps' corner alert, elevation, and privacy needs
 
-**Date:** 2026-10-08 · **Status:** accepted (owner decision); the opt-out of decision 3 is the `onlineTiles` setting of 0014, not an empty `sources.json`; decision 4's 30 MB curvature target is withdrawn by 0037; decision 5's "~27 m per pixel" at z12 is about 13.3 m with 512 px tiles (0009, 0015)
+**Date:** 2026-10-08 · **Status:** accepted (owner decision); the opt-out of decision 3 is the `onlineTiles` setting of 0014, not an empty `sources.json`; decision 4's 30 MB curvature target is withdrawn by 0037; decision 5's "~27 m per pixel" at z12 is about 13.3 m with 512 px tiles (0009, 0015); how tight a bend ahead is comes from its line and not from `min_radius_m` (0046)
 
 **Context.** A survey of the consuming apps' plans (kept outside this repo) shows what they need from maqs: not rendering or routing, but **offline data** for a free-drive tight-corner alert (map-match position and heading to the road, look ahead over precomputed corners, sensitivity bands, cards like "tight left · R 64 m · 400 m"), offline elevation for ride profiles and spot elevations, and mountain passes for crossing events. One app has a strict "no coordinates leave the device" privacy stance; another already defines corners and a twist score on recorded GPS tracks. The owner decided that maqs's requirements supersede the apps' existing internal rules where they conflict.
 
@@ -345,7 +345,7 @@ OSM tagging in South Tyrol (live Overpass, IT-BZ): 4,239 `route=hiking` relation
 
 ## 0011 — Data-layer formulas, thresholds and the first measurements
 
-**Date:** 2026-10-15 · **Status:** accepted (formulas and thresholds); open for the owner: the ascent rule for partly covered trails (the curvature size against ADR 0008 was settled by 0037)
+**Date:** 2026-10-15 · **Status:** accepted (formulas and thresholds); open for the owner: the ascent rule for partly covered trails (the curvature size against ADR 0008 was settled by 0037); the corner formula stays, and the bends ahead follow another (0046)
 
 **Context.** The data layers need numbers the brief leaves open: how finely to sample a trail for ascent, how much terrain noise to ignore, how to rank places, when two road vertices count as one, what a corner is. ADR 0008 sets a 30 MB target for the bundled curvature file. The first builds of the real regions were also the first check of the cuts and counts against Phase 0.
 
@@ -889,7 +889,7 @@ The target of about 2 s for a full look on local data is met on macOS and missed
 
 ## 0016 — `MaqsData`: trails, places and roads from the installed files
 
-**Date:** 2026-10-27 · **Status:** accepted (owner decisions 2026-10-26); amends ADR 0014 on file protection; amended 2026-12-03: build vs adopt for the SQLite wrapper and FTS5 quoting (*Amendment*, below); amended 2026-12-26: the box about a circle is public (*Amendment*, below); decision 8 superseded by ADR 0041
+**Date:** 2026-10-27 · **Status:** accepted (owner decisions 2026-10-26); amends ADR 0014 on file protection; amended 2026-12-03: build vs adopt for the SQLite wrapper and FTS5 quoting (*Amendment*, below); amended 2026-12-26: the box about a circle is public (*Amendment*, below); decision 8 superseded by ADR 0041; the lookahead also gives bends that cross way ends (0046)
 
 **Context.** `MaqsData` is the third of the four sub-projects of Phase 4 (ADR 0014). It reads the three SQLite layers of installed regions, on the device and with no network. Three uses set the requirements: the corners coming up while a ride is recorded, the places that lie along a sight line (their `ele` feeds `MaqsTerrain`'s visibility query, ADR 0015), and finding a hiking trail by its number or name. Map-matching stays with the app (ADR 0008). The design is in `docs/superpowers/specs/2026-10-26-maqs-data-design.md`.
 
@@ -2214,3 +2214,27 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **A look per line:** more properties in every line's data and more expressions in every layer, for lines that are meant to look alike. Colour, width, casing and glow are a line's own already.
 - **Leaving it to the app's own style:** the lines' layers are the package's, added to whatever style the app brings, and a style cannot reach them.
 - **Names over the lines as the default:** it would change what every app shows.
+
+## 0046 — The bends ahead are measured on the line of the road walked
+
+**Date:** 2026-12-26 · **Status:** accepted; measured on made-up trips over published regions, not yet on a road or a phone; amends 0008, 0011 and 0016
+
+**Context.** The lookahead reports the corners the files hold, with `min_radius_m`. That is the radius of the circle through the vertex before a corner, its apex and the vertex after it (ADR 0011). Before and after a hairpin those vertices are often far down the straights, so a hairpin of 12 m is stored with a median of 81 m on drawn arcs. A corner is also found on one OSM way at a time: of the tight bends on made-up trips in two regions, 16.9 % lie across a way end and 4.4 % have no corner at all. So the files cannot say how tight the next bend is. The design, with every measurement, is `docs/superpowers/specs/2026-12-26-bends-ahead-design.md`.
+
+**Decision.**
+- **`Lookahead.bends`, found on the device.** The walk reads the geometry of every road it follows anyway. It joins those lines into one and `BendFinder` finds the bends on that, by turn per metre: a vertex speaks for half the way to its neighbours and no further than an arc drawn to within 1.5 m of the road can reach. `radius` is measured over the tightest 45°. Every file published so far is enough.
+- **The line is longer than the question.** It starts about 80 m behind the user, on the user's own road, and goes on 150 m past the distance, so that a bend the user is in and one that begins just before the distance are whole. `corners`, `path`, `forks` and `end` are what they were without the extra metres, and a damaged value found only there ends the line instead of the answer.
+- **`corners` and `min_radius_m` keep their meaning.** `docs/data-format.md` is normative and installed files hold those numbers. The documentation now says what they are not.
+- **What the data can't tell is not guessed.** `vertexCount`, `setting` and `afterFork` say how good the evidence is; there is no percentage. The package reports bends and leaves to the app whether, when and how it says something about one.
+
+**Consequences.**
+- A bend is as good as the line OpenStreetMap draws. The files know nothing of the surface, the width, the camber or the sight.
+- `entry` can be up to 55 m early and `exit` as much late, where a finely drawn arc meets a straight; `tightest` and `radius` are not affected.
+- Bends and corners follow two rules and don't pair up. A recorded track's score and corners (`Curvature`) still compare with the files' corners.
+- The bends of the next answer are new values: an app matches them to the last answer's by turn and overlap, as `Lookahead.bends` says.
+
+**Rejected.**
+- **Better corners in the files now:** every region would need a rebuild under a new format version, an installed one would say nothing until its update, and a bend would still end where its way ends. If a version 2 is due for another reason, `min_radius_m` can follow this method there.
+- **The stored corners with a rule on top:** a hairpin and an easy bend of 80 m carry the same number, and no rule tells them apart. At 30 km/h that missed two thirds of the tight bends.
+- **Following every way on at a fork:** 77 false bends in 100 km instead of 12 for a user who keeps to the road, and nothing gained.
+- **Nothing past the first fork:** 4 points fewer of the bends in time. `afterFork` lets an app choose that.

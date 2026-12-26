@@ -77,7 +77,7 @@ struct RidePlanner {
             graph.startStep()
             files.budget?.restart()
             let left = length - plan.length
-            var walk = LookaheadWalk(files: files, distance: left)
+            var walk = LookaheadWalk(files: files, distance: left, findsBends: false)
             let ahead = try walk.run(from: road.stored, direction: direction, along: along)
             let turning = ahead.forks.first { fork in
                 switch choice {
