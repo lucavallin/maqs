@@ -14,6 +14,9 @@ public struct UpcomingBend: Sendable, Equatable {
         /// The road itself.
         case road
         /// A junction with more than one way on, where half the turn or more is made at one point.
+        ///
+        /// Mostly that is a turn onto another road. It is also a road that itself turns there and is drawn with a single
+        /// point, such as a main road where a side road leaves, so leaving these out can leave out a real bend.
         case junction
         /// A roundabout, on which the tightest part lies.
         case roundabout
@@ -44,7 +47,8 @@ public struct UpcomingBend: Sendable, Equatable {
     public let vertexCount: Int
     /// Whether the road bends, or the path turns at a junction or on a roundabout.
     public let setting: Setting
-    /// Whether the middle of the tightest stretch lies past a fork, on the branch the walk guessed.
+    /// Whether the bend depends on a branch the walk guessed: the middle of its tightest stretch lies past a fork, or it is
+    /// the turn made at one.
     public let afterFork: Bool
 
     /// Two bends are equal when every field is equal, the coordinate by latitude and longitude.

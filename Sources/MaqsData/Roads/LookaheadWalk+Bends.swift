@@ -79,15 +79,18 @@ extension LookaheadWalk {
             let segment = legs[max(0, starts.firstIndex(notBelow: bend.tightest) - 1)].entry.segment
             let nearest = forks.firstIndex(notBelow: bend.peak.at - Self.atFork)
             let isAtFork = nearest < forks.count && forks[nearest] <= bend.peak.at + Self.atFork
+            let isTurning = bend.peak.share >= 0.5 && isAtFork
             let setting: UpcomingBend.Setting = switch segment.junction {
             case "roundabout", "circular": .roundabout
-            default: bend.peak.share >= 0.5 && isAtFork ? .junction : .road
+            default: isTurning ? .junction : .road
             }
             return UpcomingBend(
                 turn: bend.turn, angle: bend.angle, radius: bend.radius,
                 entry: bend.entry - user, tightest: bend.tightest - user, exit: bend.exit - user,
                 coordinate: bend.coordinate, segment: segment.id, vertexCount: bend.vertexCount,
-                setting: setting, afterFork: forks.first.map { $0 < bend.tightest } ?? false)
+                setting: setting,
+                // The turn made at the fork is on the guessed branch too, though its tightest part can lie before it.
+                afterFork: isTurning || (forks.first.map { $0 < bend.tightest } ?? false))
         }
     }
 

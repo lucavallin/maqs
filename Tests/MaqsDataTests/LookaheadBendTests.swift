@@ -151,6 +151,19 @@ import Testing
         #expect(result.forks.count == 1)
         #expect(result.bends.map(\.setting) == [.junction])
         #expect(result.bends.map(\.vertexCount) == [1])
+        // It is only there because the walk guessed the branch.
+        #expect(result.bends.map(\.afterFork) == [true])
+    }
+
+    @Test func aMainRoadThatTurnsAtASideRoadIsAJunction() async throws {
+        // One point turns the road by 84° where a side road leaves it straight on.
+        let url = try file([
+            Way(100, [(1, 0, 0), (2, 200, 0), (3, 221, 199)], ref: "A"), Way(200, [(2, 200, 0), (4, 300, 5)]),
+        ])
+        let result = try await ahead([url], on: 100)
+        #expect(result.forks.map(\.reason) == [.sameRef])
+        #expect(result.bends.map(\.setting) == [.junction])
+        #expect(result.bends.map(\.afterFork) == [true])
     }
 
     @Test func aBendWithASideRoadInItIsOne() async throws {
