@@ -17,7 +17,7 @@ extension MaqsMapView.Coordinator {
     /// handles no tap or the map takes no touches.
     ///
     /// A marker keeps its element for as long as the map has it, drawn or not, so VoiceOver does not lose its place: the
-    /// list is made again whenever the map becomes idle, many times a second while something on it moves.
+    /// list is made again after every frame the map draws, many times a second while something on it moves.
     func markerAccessibilityElements() -> [Any] {
         guard let style = mapView.style else { return [] }
         let layers = Set(["maqs-markers-ranked", "maqs-markers", "maqs-markers-selected"].filter {

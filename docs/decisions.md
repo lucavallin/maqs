@@ -2070,7 +2070,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 
 ## 0042 — What an app draws itself on the map
 
-**Date:** 2026-12-25 · **Status:** accepted; checked on the simulator, not yet on a phone
+**Date:** 2026-12-25 · **Status:** accepted; checked on the simulator, not yet on a phone; amended 2026-12-26: VoiceOver's list follows every frame (*Amendment*, below)
 
 **Context.** Until now an app chose what a marker shows, and the package drew the rest: the circle, the ring, the shadow and the halo. An app with markers of its own design could not have them. It could not say which of two overlapping markers is on top either: MapLibre drew the one farther down the screen last, so the order changed when the map turned.
 
@@ -2110,6 +2110,8 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **`symbol-z-order: source`:** it keeps the order of the data inside a tile only.
 - **The location as a marker in the style:** it would jump from fix to fix, where MapLibre's view glides and stands still in the middle while the map follows.
 - **The moving marker as one of `markers`:** every step would write out and lay out all of them again, and have MapLibre put them in order.
+
+**Amendment (2026-12-26): VoiceOver's list follows every frame, not the idle map.** The consequences above have the list of markers made again when the map becomes idle, and by the moving marker's steps. In between, only a camera move or a change of the markers did it, and right after those the list still showed what the last frame had drawn. MapLibre is idle only once every tile has loaded (`Map::Impl::onDidFinishRenderingFrame`, `map_impl.cpp`, at `ios-v7.1.0`). While a tile is slow or keeps failing, the frames go on, a ranked marker gives way in one of them, and VoiceOver kept it as a button that nobody saw. The list is forgotten after every frame now (`mapViewDidFinishRenderingFrame(_:fullyRendered:)`) and made again when an accessibility call asks. So a frame costs nothing more, and an idle and the moving marker's steps have nothing left to do for it. Elements stay the same objects, as above. Test: `aMarkerThatGaveWayLeavesTheListOfAMapThatIsNotIdle`. Not checked with VoiceOver on a phone.
 
 ## 0043 — Downloads that stay off metered networks
 

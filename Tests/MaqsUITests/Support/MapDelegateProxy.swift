@@ -19,14 +19,17 @@ class MapDelegateProxy: NSObject, MLNMapViewDelegate {
 }
 
 /// Has a test look at the map at the start and the end of every frame, the end before the map's own delegate hears whether
-/// it is idle.
+/// it is done or idle.
 final class FrameWatcher: MapDelegateProxy {
     var onFrame: () -> Void = {}
 
     @objc(mapViewWillStartRenderingFrame:) func mapViewWillStartRenderingFrame(_ mapView: MLNMapView) { onFrame() }
 
     @objc(mapViewDidFinishRenderingFrame:fullyRendered:)
-    func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) { onFrame() }
+    func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) {
+        onFrame()
+        delegate.mapViewDidFinishRenderingFrame?(mapView, fullyRendered: fullyRendered)
+    }
 }
 
 /// Has a test look at the map at the end of every frame that leaves it idle, once the map's own delegate has heard of it.

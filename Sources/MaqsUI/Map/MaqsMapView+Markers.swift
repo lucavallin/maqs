@@ -46,7 +46,6 @@ extension MaqsMapView.Coordinator {
         // move, and for fewer than two unranked markers none is noted.
         noteTilesCovered(moved: false)
         markerOrder.tilesWillCome(at: .now)
-        markersChanged = .now
         // Removed once the data that named them is replaced, as a new image went in before the data naming it.
         for name in markerImages.subtracting(used) {
             style.removeImage(forName: name)

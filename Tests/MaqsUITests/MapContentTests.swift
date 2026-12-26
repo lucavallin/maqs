@@ -27,9 +27,9 @@ extension SharedGatewaySuite {
             NetworkTripwire.reset()
         }
 
-        private func seams() -> MapSeams {
+        private func seams(_ connectivity: Connectivity = .online) -> MapSeams {
             MapSeams(
-                gatewaySession: server.configuration, connectivity: { AsyncStream { $0.yield(.online) } },
+                gatewaySession: server.configuration, connectivity: { AsyncStream { $0.yield(connectivity) } },
                 gatewayReadInterval: .milliseconds(20))
         }
 
@@ -346,6 +346,34 @@ extension SharedGatewaySuite {
             #expect(marker.accessibilityTraits.contains(.button))
             #expect(marker.accessibilityActivate())
             #expect(taps.first?.hits.contains(.marker("peak")) == true)
+        }
+
+        /// With no network and nothing installed every tile fails, and MapLibre is never idle. A list VoiceOver asked for
+        /// before the first marker was drawn must not stay empty, though the camera and the markers stay as they are.
+        @Test func markersDrawnAfterVoiceOverLookedAreListedOffline() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams(.offline))
+            map.markers = [MapMarker(id: "peak", coordinate: TestRegion.center, label: "Monte Pizzoc")]
+            map.show(TestRegion.center, zoom: 13)
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            let coordinator = host.coordinator
+            func listed() -> [String] {
+                (0..<host.mapView.accessibilityElementCount()).compactMap {
+                    (host.mapView.accessibilityElement(at: $0) as? MarkerAccessibilityElement)?.accessibilityLabel
+                }
+            }
+            try await host.waitForStyle { _ in true }
+            try #require(listed().isEmpty, "the marker was drawn already")
+
+            // Asks what is drawn without the view's list, which the look above has made.
+            while coordinator.markerAccessibilityElements().isEmpty {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+
+            #expect(listed() == ["Monte Pizzoc"])
+            #expect(coordinator.idlesSinceStyleLoad == 0, "the map was idle, which proves nothing about one that is not")
         }
 
         /// A drawn marker with no label is read by the plate it shows, which its data carries to VoiceOver's button,

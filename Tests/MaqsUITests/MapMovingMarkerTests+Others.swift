@@ -151,7 +151,26 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         #expect(spoken(host) == ["left", "right"])
     }
 
-    /// Every idle has the list made again, and the moving marker makes the map idle many times a second. VoiceOver stands
+    /// Zoomed out, two ranked markers no longer fit side by side, and one gives way in a later frame. A map that still
+    /// waits for a tile, or whose tiles keep failing, draws that frame and is not idle: VoiceOver's list, asked for right
+    /// after the move, must not keep the marker that is no longer drawn.
+    @Test func aMarkerThatGaveWayLeavesTheListOfAMapThatIsNotIdle() async throws {
+        let (host, _, pixels) = try await show { $0.markers = pairAcrossTheBorder(ranked: true) }
+        defer { host.close() }
+        try await host.redraw { host.mapView.setCenter(beside(0), zoomLevel: 13, animated: false) }
+        let coordinator = host.coordinator
+        let neverIdle = IdleKeeper(coordinator)
+        host.mapView.delegate = neverIdle
+        defer { host.mapView.delegate = coordinator }
+
+        host.mapView.setCenter(beside(0), zoomLevel: 11, animated: false)
+        try #require(spoken(host) == ["left", "right"], "the map had already drawn the move")
+        while coordinator.markerAccessibilityElements().count > 1 { try await nextFrame(host, pixels) }
+
+        #expect(elements(host).count == 1)
+    }
+
+    /// Every frame has the list made again, and the moving marker draws many a second. VoiceOver stands
     /// on an element, and goes on from there only while the list still holds that one.
     @Test func voiceOverKeepsItsPlaceWhileItMoves() async throws {
         let (host, map, pixels) = try await show { $0.markers = pairAcrossTheBorder(ranked: true) }

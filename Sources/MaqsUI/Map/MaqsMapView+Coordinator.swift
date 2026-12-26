@@ -52,9 +52,6 @@ extension MaqsMapView {
         @ObservationIgnored var markerIDs: Set<String> = []
         /// When the markers' order may be off, since the style loaded.
         @ObservationIgnored var markerOrder = MarkerOrder()
-        /// When the drawn markers last changed, by new ones or a move of the camera, unless the map has been idle since:
-        /// VoiceOver's elements may be older than what is drawn.
-        @ObservationIgnored var markersChanged: ContinuousClock.Instant?
         /// VoiceOver's elements for the markers listed so far that the map still has, by marker id.
         @ObservationIgnored var markerElements: [String: MarkerAccessibilityElement] = [:]
         /// Where the unranked markers in `maqs-markers` are.
@@ -460,8 +457,12 @@ extension MaqsMapView {
             noteTilesCovered(moved: false)
             // The frame this asks for ends in the next idle, which finds nothing to do.
             if markerOrder.becameIdle() { restoreMarkerOrder() }
-            // Markers are placed, or given way, once a frame is drawn: VoiceOver's buttons follow.
-            markersChanged = nil
+        }
+
+        /// Any frame can place a marker or have it give way, so VoiceOver's list is no older than the last one. An idle is
+        /// too late to wait for: there is none while a tile is still to come or keeps failing, or while something moves.
+        /// This only forgets the list, and the next accessibility call makes it again.
+        func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) {
             self.mapView.invalidateMarkerElements()
         }
 
@@ -481,7 +482,7 @@ extension MaqsMapView {
             cameraMove = nil
             noteTilesCovered(moved: true)
             if markerOrder.moveEnded(at: .now) { restoreMarkerOrder() }
-            markersChanged = .now
+            // The markers are elsewhere from now on, before the next frame draws them there.
             self.mapView.invalidateMarkerElements()
             reportCamera()
         }

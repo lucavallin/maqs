@@ -91,8 +91,8 @@ final class OrnamentlessMapView: MLNMapView {
     private var cachedMarkerElements: [Any]?
     private var locationElement: LocationElement?
 
-    /// Forgets the marker elements, after the camera or the markers changed; the next accessibility call makes them
-    /// again.
+    /// Forgets the marker elements, after a frame was drawn or the camera or the markers changed; the next accessibility
+    /// call makes them again.
     func invalidateMarkerElements() {
         cachedMarkerElements = nil
     }
