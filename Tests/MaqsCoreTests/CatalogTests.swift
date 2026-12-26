@@ -161,6 +161,31 @@ import MaqsTestSupport
                 == .updateAvailable(release: "data-ci", bytes: trailsBytes + placesBytes))
     }
 
+    @Test("the installed bytes are those of the files on disk, whatever the release or the app's layers say")
+    func installedBytes() throws {
+        let id = PackID.region("test")
+        func bytes(layers: Set<Layer>, installed: InstalledPack?) -> Int64? {
+            build(layers: layers, installed: installed.map { [id: $0] } ?? [:]).pack(id)?.installedBytes
+        }
+        #expect(bytes(layers: [.trails], installed: nil) == nil)
+
+        let current = try installedFromManifest(id, layers: [.trails, .places])
+        #expect(current.bytes > 0)
+        #expect(bytes(layers: [.trails, .places], installed: current) == current.bytes)
+        // A layer the app does not ask for any more still takes its space.
+        #expect(bytes(layers: [.trails], installed: current) == current.bytes)
+        // Partly installed: what is there, not what the release lists.
+        #expect(bytes(layers: [.trails, .places, .curvature], installed: current) == current.bytes)
+
+        let old = InstalledPack(id: id, release: "data-old", files: [.trails: [
+            InstalledFile(url: URL(filePath: "/x/old.sqlite"), role: nil, schemaVersion: 1,
+                          sha256: String(repeating: "0", count: 64), bytes: 7, dataDate: nil)]], bundled: false)
+        let trailsBytes = try manifest.testEntries(.trails).reduce(0) { $0 + $1.bytes }
+        let summary = try #require(build(layers: [.trails], installed: [id: old]).pack(id))
+        #expect(summary.status == .updateAvailable(release: "data-ci", bytes: trailsBytes))
+        #expect(summary.installedBytes == 7)
+    }
+
     @Test("a bundled pack is installed and never updatable")
     func bundled() throws {
         let id = PackID.base("triveneto")
@@ -168,6 +193,7 @@ import MaqsTestSupport
             InstalledFile(url: URL(filePath: "/app/base.pmtiles"), role: nil, schemaVersion: 1, sha256: nil, bytes: 1, dataDate: nil)]], bundled: true)
         let catalog = build(layers: [.basemap], installed: [id: bundled])
         #expect(catalog.pack(id)?.status == .installed(release: "bundled"))
+        #expect(catalog.pack(id)?.installedBytes == 1)
     }
 
     @Test("base packs are listed without names or bbox, and omitted when basemap is not configured")

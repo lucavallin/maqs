@@ -116,7 +116,7 @@ if let pack = await maqs.installedPack(.region("veneto")) {
 }
 ```
 
-`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing.
+`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed.
 
 A region can be hundreds of megabytes. `install(_:)` downloads it over any network, `install(_:network: .unmetered)` only over networks the system does not call expensive, so neither over mobile data nor over a personal hotspot. With a background session the download waits for such a network, and the pack shows `downloading` meanwhile; with a foreground session it fails. An install that is already running keeps its choice: to change it, call `cancelInstall` and install again.
 
@@ -542,7 +542,8 @@ MaqsCore/
 │   ├── TileSource.swift           # one provider entry of sources.json, verbatim
 │   ├── Catalog.swift              # what the latest release offers, filtered to the app's layers, against what
 │   │                              #   is installed
-│   ├── PackSummary.swift          # one region or base pack as the catalog shows it
+│   ├── PackSummary.swift          # one region or base pack as the catalog shows it, and how much of
+│   │                              #   it is installed
 │   ├── PackStatus.swift           # an installed pack against the latest release: not installed, installed,
 │   │                              #   update available, partially installed
 │   ├── LayerAvailability.swift    # what the latest release offers for one layer of one pack

@@ -54,7 +54,8 @@ enum CatalogBuilder {
             }
         }
         let status = status(selections: selections, release: manifest.release, installed: installed[id])
-        return PackSummary(id: id, names: names, bbox: bbox, layers: availability, totalBytes: total, status: status)
+        return PackSummary(id: id, names: names, bbox: bbox, layers: availability, totalBytes: total,
+                           installedBytes: installed[id]?.bytes, status: status)
     }
 
     /// `installed` when every readable configured layer matches by SHA-256; `updateAvailable` when any differs
