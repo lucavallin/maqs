@@ -2152,3 +2152,25 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 **Rejected.**
 - **An image of a line sample:** fixed in length and size, so it would not follow a legend's layout or Dynamic Type.
 - **The colours and widths as public constants:** they are not enough without the rules that combine them (which lines glow, where the edge goes, what a line's own width changes), and every app would write those rules again.
+
+## 0045 — An app sets how its lines look, once for the map
+
+**Date:** 2026-12-26 · **Status:** accepted; checked on the simulator, not yet on a phone
+
+**Context.** What lies under an app's line and what a hidden line looks like were constants. Over a busy base map they can be too faint: the edge under the light casing is half a point at 25 %, a hidden line is hard to tell from the roads of the dark style, and a line drawn along a road covers the road's name.
+
+**Decision.**
+- **One value for the map, `MapConfiguration.lineLook`.** A `MapLineLook` holds the margins of the casing, its edge and the glow, the opacities of the edge and the glow, the glow's blur, and a hidden line's width and opacity. The defaults are the constants from before, and with them the assembled style is the same text. A test holds it against that text, written out.
+- **Part of the style, as the accent is.** The assembler writes the values into the lines' layers, and `TrackLayers` reads them when a style has loaded. A change loads another style, and what the app draws comes back as it does after any load.
+- **`liesUnderLabels` moves the lines' layers right below the first label**, above the overlays' trail lines, and the tracks follow, because `TrackLayers` takes its place from the layer above the lines in the loaded style. Markers and the user's location stay on top. A tap still finds the lines: MapLibre looks for a line in the layers it is asked about, whatever is drawn over them.
+- **Values are kept in range** when they are set, as a line's width is, and one that is not finite counts as its default, so no app can hand MapLibre a number it cannot draw.
+
+**Consequences.**
+- A change of the look costs a style load, so it is a setting and not something to animate.
+- Where two chunks of a track meet, the glow and the edge overlap (ADR 0038). A stronger glow shows that more than the default one; an edge at full opacity not at all.
+- The overlays' trails keep their own look: the look is for what the app draws.
+
+**Rejected.**
+- **A look per line:** more properties in every line's data and more expressions in every layer, for lines that are meant to look alike. Colour, width, casing and glow are a line's own already.
+- **Leaving it to the app's own style:** the lines' layers are the package's, added to whatever style the app brings, and a style cannot reach them.
+- **Names over the lines as the default:** it would change what every app shows.

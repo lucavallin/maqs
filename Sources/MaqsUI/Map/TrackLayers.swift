@@ -7,8 +7,9 @@ import UIKit
 /// named after it. A style load drops them all, so each load makes a new `TrackLayers`, which draws every track whole;
 /// from then on a new point sets only the data of the chunk it is in.
 ///
-/// The tracks lie above the app's lines and below its markers, all their casings below all their lines, so a chunk's
-/// casing never covers the line of another where they meet or cross.
+/// The tracks lie right above the app's lines, wherever the style has those: below the markers, or below the labels too
+/// (``MapLineLook/liesUnderLabels``). All their casings lie below all their lines, so a chunk's casing never covers the
+/// line of another where they meet or cross.
 @MainActor final class TrackLayers: MapTrackObserver {
     private struct Chunk {
         let source: MLNShapeSource
@@ -27,22 +28,27 @@ import UIKit
     private let dark: Bool
     /// The colour of a track without one of its own.
     private let accent: UInt32
-    /// What each group of layers goes right below: two layers that draw nothing, added here, and the lowest marker
-    /// layer. Without them the place of a new casing would depend on which tracks are there.
+    private let look: MapLineLook
+    /// What each group of layers goes right below: two layers that draw nothing, added here, and the layer the style has
+    /// right above the app's lines. Without them the place of a new casing would depend on which tracks are there.
     private let edgesTop: MLNStyleLayer
     private let casingsTop: MLNStyleLayer
     private let linesTop: MLNStyleLayer
     private var drawn: [DrawnTrack] = []
     private var nextNumber = 0
 
-    /// Prepares `style`, which `mapView` just loaded. Nil when it has no marker layers, which every assembled style has.
-    init?(style: MLNStyle, of mapView: MLNMapView, accent: Color, dark: Bool) {
-        guard let markers = style.layer(withIdentifier: "maqs-markers-ranked") else { return nil }
+    /// Prepares `style`, which `mapView` just loaded. Nil when it lacks the layers of the app's lines or has none above
+    /// them, which every assembled style has.
+    init?(style: MLNStyle, of mapView: MLNMapView, accent: Color, look: MapLineLook, dark: Bool) {
+        let layers = style.layers
+        guard let lines = layers.firstIndex(where: { $0.identifier == "maqs-lines-active" }), lines + 1 < layers.count
+        else { return nil }
         self.mapView = mapView
         self.style = style
         self.dark = dark
         self.accent = accent.resolved(dark: dark).sRGBValue ?? 0
-        linesTop = markers
+        self.look = look
+        linesTop = layers[lines + 1]
         casingsTop = MLNBackgroundStyleLayer(identifier: "maqs-tracks-casings-top")
         edgesTop = MLNBackgroundStyleLayer(identifier: "maqs-tracks-edges-top")
         for (top, above) in [(casingsTop, linesTop), (edgesTop, casingsTop)] {
@@ -121,14 +127,14 @@ import UIKit
             return layer
         }
         if !dark {
-            let edge = add("casing-edge", color: UIColor(hex: palette.text), width: base + 5, below: edgesTop)
-            edge.lineOpacity = NSExpression(forConstantValue: 0.25)
+            let edge = add("casing-edge", color: UIColor(hex: palette.text), width: base + look.edgeMargin, below: edgesTop)
+            edge.lineOpacity = NSExpression(forConstantValue: look.edgeOpacity)
         } else if track.glows {
-            let glow = add("glow", color: color, width: base + 8, below: edgesTop)
-            glow.lineOpacity = NSExpression(forConstantValue: 0.6)
-            glow.lineBlur = NSExpression(forConstantValue: 6)
+            let glow = add("glow", color: color, width: base + look.glowMargin, below: edgesTop)
+            glow.lineOpacity = NSExpression(forConstantValue: look.glowOpacity)
+            glow.lineBlur = NSExpression(forConstantValue: look.glowBlur)
         }
-        _ = add("casing", color: UIColor(hex: palette.casing), width: base + 4, below: casingsTop)
+        _ = add("casing", color: UIColor(hex: palette.casing), width: base + look.casingMargin, below: casingsTop)
         _ = add("line", color: color, width: track.width ?? 5, below: linesTop)
         return Chunk(source: source, layers: layers)
     }
@@ -147,7 +153,8 @@ extension MaqsMapView.Coordinator {
     /// Starts over in a style that just loaded, which holds none of the tracks yet.
     func loadTracks(into style: MLNStyle, dark: Bool) {
         guard let map else { return }
-        trackLayers = TrackLayers(style: style, of: mapView, accent: map.configuration.accent, dark: dark)
+        trackLayers = TrackLayers(style: style, of: mapView, accent: map.configuration.accent,
+                                  look: map.configuration.lineLook, dark: dark)
         showTracks()
     }
 }

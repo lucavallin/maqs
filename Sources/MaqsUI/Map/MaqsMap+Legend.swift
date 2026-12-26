@@ -20,7 +20,7 @@ extension MaqsMap {
 
     /// The strokes this map draws for `line` in the light or dark style, bottom first, for an app that draws the line
     /// outside the map, in a legend say. They are the values the map's style is built from, with the configuration's
-    /// accent, so a legend that draws each of them along a path draws the line as the map does.
+    /// accent and ``MapConfiguration/lineLook``, so a legend that draws each of them along a path draws the line as the map does.
     ///
     /// - Parameters:
     ///   - line: The line, as the app gives it to the map or would; its points do not matter.
@@ -28,7 +28,8 @@ extension MaqsMap {
     ///     its own.
     ///   - dark: Whether to draw it for the dark style.
     public func strokes(of line: MapLine, active: Bool, dark: Bool) -> [MapLine.Stroke] {
-        LinePaint.strokes(of: line, active: active, dark: dark, accent: configuration.accent)
+        LinePaint.strokes(of: line, active: active, dark: dark, accent: configuration.accent,
+                          look: configuration.lineLook)
     }
 }
 #endif

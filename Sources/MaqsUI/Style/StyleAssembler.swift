@@ -42,12 +42,14 @@ enum StyleAssembler {
         sources.merge(content.sources) { _, new in new }
         // Every overlay layer goes under the base map's labels: place and road names stay readable over the trails,
         // and the base map's labels, towns among them, always win label placement over the overlays' plates and places.
-        // Of the app's own content the lines and markers draw above them, and the areas below the roads.
+        // Of the app's own content the lines and markers draw above them, and the areas below the roads. An app can have
+        // the lines go under the labels as well, right above the overlays' trails.
         let firstSymbol = layers.firstIndex { $0["type"] as? String == "symbol" } ?? layers.endIndex
         let firstRoad = layers.firstIndex { roadLayers.contains($0["source-layer"] as? String ?? "") } ?? layers.endIndex
-        layers.insert(contentsOf: overlay.layers, at: firstSymbol)
+        let underLabels = overlay.lines + (inputs.content.lineLook.liesUnderLabels ? content.lines : [])
+        layers.insert(contentsOf: underLabels + overlay.symbols, at: firstSymbol)
         layers.insert(areasLayer, at: min(firstRoad, firstSymbol))
-        layers += content.layers
+        layers += (inputs.content.lineLook.liesUnderLabels ? [] : content.lines) + content.markers
         style["sources"] = sources
         style["layers"] = layers
 
@@ -151,7 +153,7 @@ enum StyleAssembler {
             let colors = MapPalette.scheme(dark: content.dark)
             accent = content.accentHex
             casing = MapPalette.hex(colors.casing)
-            hiddenLine = MapPalette.rgba(colors.text, alpha: LinePaint.hiddenOpacity)
+            hiddenLine = MapPalette.rgba(colors.text, alpha: content.lineLook.hiddenOpacity)
             solidLine = MapPalette.hex(colors.grey)
             text = MapPalette.hex(colors.text)
         }
@@ -166,7 +168,7 @@ enum StyleAssembler {
     private static func ownWidth(else width: Int) -> [Any] { ["coalesce", ["get", "maqs_width"], width] }
     /// `points` more than the line's width, for what lies under it. A line without a width of its own counts
     /// `LinePaint.width`, the active one too, so both lie on the same casing.
-    private static func wider(by points: Int) -> [Any] { ["+", ownWidth(else: LinePaint.width), points] }
+    private static func wider(by points: Double) -> [Any] { ["+", ownWidth(else: LinePaint.width), points] }
 
     private static func line(
         _ id: String, source: String, sourceLayer: String? = nil, filter: Any? = nil, paint: JSON
@@ -179,10 +181,10 @@ enum StyleAssembler {
 
     // MARK: Overlays
 
-    /// The overlays' sources and their layers, as the one block that goes below the base map's labels: trail lines,
-    /// settlement names, trail plates, place markers, each group in region order. Higher layers are placed first, so
-    /// a place marker wins over a plate and a plate over a settlement name.
-    private static func overlayStyle(_ inputs: StyleInputs) -> (sources: JSON, layers: [JSON]) {
+    /// The overlays' sources and their layers, which go below the base map's labels: the trail lines, then the symbols,
+    /// which are settlement names, trail plates and place markers, each group in region order. Higher layers are placed
+    /// first, so a place marker wins over a plate and a plate over a settlement name.
+    private static func overlayStyle(_ inputs: StyleInputs) -> (sources: JSON, lines: [JSON], symbols: [JSON]) {
         let palette = Palette(inputs.content)
         var sources: JSON = [:]
         var lines: [JSON] = []
@@ -202,7 +204,7 @@ enum StyleAssembler {
                 placeMarkers.append(placesLayer(id, inputs, palette, settlements: false))
             }
         }
-        return (sources, lines + placeNames + plates + placeMarkers)
+        return (sources, lines, placeNames + plates + placeMarkers)
     }
 
     /// The zoom from which the grey trails and their plates draw: below it a region's network is a solid mass. The
@@ -284,8 +286,11 @@ enum StyleAssembler {
         ["id": "maqs-areas", "type": "fill", "source": "maqs-areas", "paint": ["fill-color": transparent]]
     }
 
-    private static func contentStyle(_ inputs: StyleInputs) -> (sources: JSON, layers: [JSON]) {
+    /// The content's sources and their layers but for the areas': the app's lines, and the markers, which always end the
+    /// style.
+    private static func contentStyle(_ inputs: StyleInputs) -> (sources: JSON, lines: [JSON], markers: [JSON]) {
         let palette = Palette(inputs.content)
+        let look = inputs.content.lineLook
         let empty: JSON = ["type": "FeatureCollection", "features": [Any]()]
         let sources: JSON = [
             "maqs-areas": ["type": "geojson", "data": empty] as JSON,
@@ -296,24 +301,24 @@ enum StyleAssembler {
         let active: [Any] = ["==", ["get", "maqs_active"], true]
         let cased: [Any] = ["all", isSolid(), ["==", ["get", "maqs_casing"], true]]
         let unselected: [Any] = ["!=", ["get", "maqs_selected"], true]
-        var layers: [JSON] = [
+        var lines: [JSON] = [
             line("maqs-lines-hidden", source: "maqs-lines", filter: ["==", ["get", "maqs_style"], "hidden"] as [Any], paint: [
-                "line-color": palette.hiddenLine, "line-width": LinePaint.hiddenWidth, "line-dasharray": LinePaint.hiddenDash,
+                "line-color": palette.hiddenLine, "line-width": look.hiddenWidth, "line-dasharray": LinePaint.hiddenDash,
             ]),
         ]
         if inputs.content.dark {
-            layers.append(line("maqs-lines-glow", source: "maqs-lines", filter: ["all", isSolid(), ["==", ["get", "maqs_glow"], true]] as [Any], paint: [
-                "line-color": ownColor(else: palette.accent), "line-opacity": LinePaint.glowOpacity,
-                "line-width": wider(by: LinePaint.glowMargin), "line-blur": LinePaint.glowBlur,
+            lines.append(line("maqs-lines-glow", source: "maqs-lines", filter: ["all", isSolid(), ["==", ["get", "maqs_glow"], true]] as [Any], paint: [
+                "line-color": ownColor(else: palette.accent), "line-opacity": look.glowOpacity,
+                "line-width": wider(by: look.glowMargin), "line-blur": look.glowBlur,
             ]))
         } else {
-            layers.append(line("maqs-lines-casing-edge", source: "maqs-lines", filter: cased, paint: [
-                "line-color": palette.text, "line-opacity": LinePaint.edgeOpacity, "line-width": wider(by: LinePaint.edgeMargin),
+            lines.append(line("maqs-lines-casing-edge", source: "maqs-lines", filter: cased, paint: [
+                "line-color": palette.text, "line-opacity": look.edgeOpacity, "line-width": wider(by: look.edgeMargin),
             ]))
         }
-        layers += [
+        lines += [
             line("maqs-lines-casing", source: "maqs-lines", filter: cased, paint: [
-                "line-color": palette.casing, "line-width": wider(by: LinePaint.casingMargin),
+                "line-color": palette.casing, "line-width": wider(by: look.casingMargin),
             ]),
             line("maqs-lines-solid", source: "maqs-lines", filter: ["all", isSolid(), ["!=", ["get", "maqs_active"], true]] as [Any], paint: [
                 "line-color": ownColor(else: palette.solidLine), "line-width": ownWidth(else: LinePaint.width),
@@ -321,12 +326,14 @@ enum StyleAssembler {
             line("maqs-lines-active", source: "maqs-lines", filter: ["all", isSolid(), active] as [Any], paint: [
                 "line-color": ownColor(else: palette.accent), "line-width": ownWidth(else: LinePaint.activeWidth),
             ]),
+        ]
+        let markers = [
             markerLayer("maqs-markers-ranked", filter: ["all", ["has", "maqs_rank"], unselected] as [Any], palette, ranked: true),
             markerLayer("maqs-markers", filter: ["all", ["!", ["has", "maqs_rank"]], unselected] as [Any], palette),
             markerLayer("maqs-markers-selected", filter: ["==", ["get", "maqs_selected"], true], palette),
             movingMarkerLayer,
         ]
-        return (sources, layers)
+        return (sources, lines, markers)
     }
 
     /// The one marker that moves. It is always drawn, and neither pushes a label aside nor makes one come and go where it

@@ -13,7 +13,8 @@ public struct MapLine: Identifiable, Sendable, Equatable {
         /// A solid line, on a casing unless ``MapLine/hasCasing`` says otherwise.
         case solid
         /// A thin dashed grey line, for a line that is not part of the current choice. It has no casing, and a colour
-        /// and width of the line's own do not change it.
+        /// and width of the line's own do not change it; how wide and how strong it is, the map says for all of them
+        /// (``MapLineLook``).
         case hidden
     }
 
@@ -23,7 +24,8 @@ public struct MapLine: Identifiable, Sendable, Equatable {
     public let segments: [[CLLocationCoordinate2D]]
     /// How the line is drawn.
     public let style: Style
-    /// Whether a solid line gets a glow on the dark style, in the line's colour and wider than the line.
+    /// Whether a solid line gets a glow on the dark style, in the line's colour and wider than the line, by
+    /// ``MapLineLook/glowMargin``.
     public let glows: Bool
     /// The colour of a solid line, whether or not it is the active one; nil for the map's own, the accent when the line
     /// is ``MaqsMap/activeLineID`` and grey otherwise. A colour with a light and a dark variant follows the style. It is
@@ -32,8 +34,9 @@ public struct MapLine: Identifiable, Sendable, Equatable {
     /// The width of a solid line in points, kept within 1…20; nil for the map's own, 5 for the active line and 4 for the
     /// others. A width that is not finite counts as nil.
     public let width: Double?
-    /// Whether a solid line lies on a casing, which sets it off from the map. The casing is 4 points wider than a line with
-    /// a ``width`` of its own, and 8 points wide under any other.
+    /// Whether a solid line lies on a casing, which sets it off from the map. The casing is wider than the
+    /// line by ``MapLineLook/casingMargin``, 4 points unless the app says otherwise; a line without a ``width`` of its own
+    /// counts 4 points for it, the active one too.
     public let hasCasing: Bool
 
     /// Creates a line.

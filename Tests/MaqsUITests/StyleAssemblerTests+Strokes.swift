@@ -52,13 +52,39 @@ extension StyleAssemblerTests {
 
     @Test(arguments: [false, true], [false, true])
     func aLegendsStrokesAreThePaintOfTheLayersThatDrawTheLine(dark: Bool, active: Bool) throws {
+        try expectStrokesAsDrawn(MapLineLook(), dark: dark, active: active)
+    }
+
+    /// The look with one value unlike its default, for every value, and the look with all of them.
+    @Test(arguments: [false, true])
+    func aLegendsStrokesFollowEveryValueOfTheLook(dark: Bool) throws {
+        // The light style has no glow and the dark one no edge, so there those values change nothing.
+        let both: [WritableKeyPath<MapLineLook, Double>] = [\.casingMargin, \.hiddenWidth, \.hiddenOpacity]
+        let light: [WritableKeyPath<MapLineLook, Double>] = [\.edgeMargin, \.edgeOpacity]
+        let glow: [WritableKeyPath<MapLineLook, Double>] = [\.glowMargin, \.glowOpacity, \.glowBlur]
+        let drawn = both + (dark ? glow : light)
+        func strokes(_ look: MapLineLook) -> [[MapLine.Stroke]] {
+            Self.lines.map { LinePaint.strokes(of: $0, active: true, dark: dark, accent: LinePaintTests.accent, look: look) }
+        }
+        for value in both + light + glow {
+            var look = MapLineLook()
+            look[keyPath: value] = Self.otherLook[keyPath: value]
+            try expectStrokesAsDrawn(look, dark: dark, active: true)
+            #expect((strokes(look) != strokes(MapLineLook())) == drawn.contains(value), "\(value)")
+        }
+        try expectStrokesAsDrawn(Self.otherLook, dark: dark, active: true)
+        #expect(strokes(MapLineLook(liesUnderLabels: true)) == strokes(MapLineLook()))
+    }
+
+    private func expectStrokesAsDrawn(_ look: MapLineLook, dark: Bool, active: Bool) throws {
         // The inputs' accent is #FF5500, the strokes' too.
-        let style = try bundled(dark: dark, Self.inputs(dark: dark))
+        let style = try bundled(dark: dark, Self.inputs(dark: dark, look: look))
         for line in Self.lines {
             var properties: JSON = [:]
             properties["maqs_color"] = LineFeatures.colors(of: [line], dark: dark)[line.id]
             properties["maqs_width"] = line.width
-            let strokes = LinePaint.strokes(of: line, active: active, dark: dark, accent: LinePaintTests.accent)
+            let strokes = LinePaint.strokes(of: line, active: active, dark: dark, accent: LinePaintTests.accent,
+                                             look: look)
             let ids = layerIDs(of: line, active: active, dark: dark)
             try #require(strokes.count == ids.count)
             for (stroke, id) in zip(strokes, ids) {

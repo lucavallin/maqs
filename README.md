@@ -311,6 +311,8 @@ The app draws its own controls: the map hides MapLibre's compass, logo and attri
 
 A line can be several runs drawn as one, `MapLine(id:segments:)`, so the active line can be every stretch of a sight line that is in view. A solid line can have a `color`, a `width` from 1 to 20 points and no casing; without them it takes the map's own look, the accent for the active line and grey for the others. A line's own colour stays when the line is active, and a colour with a light and a dark variant follows the scheme.
 
+What lies under a line, and how a hidden line looks, is the same for all lines and tracks of a map: `MapConfiguration`'s `lineLook`. A `MapLineLook` says how much wider than the line its casing, the thin edge under the casing (light) and the glow (dark) are, how opaque the edge and the glow are, how wide and opaque a hidden line is, and with `liesUnderLabels` whether the names on the map are drawn over the lines. Without one the map keeps its own look. `map.configuration.lineLook = MapLineLook(edgeMargin: 5.5, edgeOpacity: 1, hiddenWidth: 5, liesUnderLabels: true)` gives a line an edge of 0.75 points a side, a wider hidden line and readable road names. It can change while the map shows, still pictures follow their own configuration's, and a legend's strokes have it too.
+
 A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it by its id, as `.track`. `segments` gives the points back, to fit the camera to them for example.
 
 A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then spares the main actor the outlines, which the map keeps, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
@@ -718,8 +720,8 @@ MaqsUI/
 │   ├── StyleAssembler.swift       # the one style JSON the map loads: base style, sources, overlays, content
 │   ├── StyleAssembler+Snapshot.swift # that style for a still picture: the content in it, its URLs marked
 │   ├── MapPalette.swift           # the package's own colours, light and dark, for the style and the markers
-│   ├── LinePaint.swift            # how the app's lines are drawn: the widths and opacities the style writes, and a
-│   │                              #   legend's strokes from the same values
+│   ├── LinePaint.swift            # how the app's lines are drawn besides the look the app sets: the widths, the
+│   │                              #   dashes, and a legend's strokes from the values the style writes
 │   ├── StyleInputs.swift          # what the assembler takes besides the base style: tile templates, overlay
 │   │                              #   files, the content style
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
@@ -741,8 +743,8 @@ MaqsUI/
 │   ├── CreditsLabel.swift         # the credits written on a still picture
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
-├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine and its Stroke, MapTrack, MapMarker,
-│                                  #   MarkerContent, MarkerArtwork, MapOverlays, OverlayFeature, MapTap, MapHit,
+├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine and its Stroke, MapLineLook, MapTrack,
+│                                  #   MapMarker, MarkerContent, MarkerArtwork, MapOverlays, OverlayFeature, MapTap, MapHit,
 │                                  #   MapGestures, MapCamera, FollowMode, UserLocationMode, Connectivity, MapCredit,
 │                                  #   MapError, PointOfInterest, MapSnapshotRequest and MapSnapshot
 ├── Logging.swift
@@ -791,7 +793,7 @@ Tests/
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, areas, lines,
     │                               #   growing tracks and markers, marker images and accessibility, the gateway, router and
     │                               #   templates, the pause, region offers, style loads, tap runs, pans, the camera,
-    │                               #   a legend's marker images and line strokes against the map's,
+    │                               #   the look of the lines, a legend's marker images and line strokes against the map's,
     │                               #   tiles and queue of still pictures; on the
     │                               #   simulator, real MapLibre views (loading, content, camera, attribution),
     │                               #   the tiles MapLibre cuts for the markers

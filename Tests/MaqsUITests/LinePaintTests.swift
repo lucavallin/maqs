@@ -20,7 +20,7 @@ import UIKit
     }
 
     private func strokes(_ line: MapLine, active: Bool = true, dark: Bool) -> [MapLine.Stroke] {
-        LinePaint.strokes(of: line, active: active, dark: dark, accent: Self.accent)
+        LinePaint.strokes(of: line, active: active, dark: dark, accent: Self.accent, look: MapLineLook())
     }
 
     @Test(arguments: [false, true])

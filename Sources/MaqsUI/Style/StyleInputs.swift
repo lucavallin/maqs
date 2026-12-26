@@ -27,6 +27,8 @@ struct ContentStyle: Sendable, Equatable {
     var dark: Bool
     /// The app's accent colour as `#RRGGBB`.
     var accentHex: String
+    /// How the app's lines are drawn, and where among the layers.
+    var lineLook: MapLineLook
 }
 
 /// Everything the assembler needs besides the base style.

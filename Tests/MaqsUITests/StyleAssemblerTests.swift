@@ -17,13 +17,14 @@ import Testing
     static func inputs(
         dark: Bool = false, terrain: TileTemplate? = StyleAssemblerTests.terrain,
         landcover: TileTemplate? = StyleAssemblerTests.landcover, language: String? = nil,
-        pois: Set<PointOfInterest> = [], overlays: [OverlaySource] = [], kinds: Set<String>? = nil, trails: Bool = true
+        pois: Set<PointOfInterest> = [], overlays: [OverlaySource] = [], kinds: Set<String>? = nil, trails: Bool = true,
+        look: MapLineLook = MapLineLook()
     ) -> StyleInputs {
         StyleInputs(
             basemap: basemap, terrain: terrain, landcover: landcover, glyphs: "glyphs://{fontstack}/{range}",
             sprite: "sprite://base",
             labelLanguage: language, pointsOfInterest: pois, overlays: overlays, visiblePlaceKinds: kinds,
-            showsTrails: trails, content: ContentStyle(dark: dark, accentHex: "#FF5500"))
+            showsTrails: trails, content: ContentStyle(dark: dark, accentHex: "#FF5500", lineLook: look))
     }
 
     static func overlays(_ regions: [String]) -> [OverlaySource] {
