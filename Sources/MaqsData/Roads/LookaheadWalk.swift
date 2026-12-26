@@ -155,8 +155,9 @@ struct LookaheadWalk {
             end = try walk(from: start, direction: direction, along: along)
         } catch {
             // Past the distance asked for, the answer is complete but for the bends. A damaged road out there, or more
-            // roads than the budget has room for, ends the line they are found on and nothing else.
-            guard asked != nil else { throw error }
+            // roads than the budget has room for, ends the line they are found on and nothing else. A file that can't be
+            // read at the moment is worth another try, so that is thrown.
+            guard asked != nil, case .corruptData = error else { throw error }
         }
         let within = self.asked ?? Asked(path: path.count, forks: forks.count, end: end)
         return Lookahead(

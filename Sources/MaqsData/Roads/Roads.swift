@@ -137,7 +137,7 @@ public actor Roads {
     ///
     /// The ``Lookahead/bends`` are measured on the line of the road walked, from about 80 m behind the user on their own
     /// segment to 150 m past `distance`. The extra metres show a bend whole that begins before `distance`, and change
-    /// nothing else in the answer: a stored value out there that cannot be read ends the line and is not thrown.
+    /// nothing else in the answer: a damaged value out there ends the line and is not thrown.
     ///
     /// In a file without the `junctions` table (built before it) the walk knows segment ends only: it passes side
     /// roads that meet the segment mid-way without a fork, and where the road ends in the middle of another way it

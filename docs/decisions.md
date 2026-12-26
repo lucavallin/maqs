@@ -2223,7 +2223,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 
 **Decision.**
 - **`Lookahead.bends`, found on the device.** The walk reads the geometry of every road it follows anyway. It joins those lines into one and `BendFinder` finds the bends on that, by turn per metre: a vertex speaks for half the way to its neighbours and no further than an arc drawn to within 1.5 m of the road can reach; the first and the last vertex of a bend speak for no more road outside it than inside, or the straights would widen a short bend. `radius` is measured over the tightest 45°. Every file published so far is enough.
-- **The line is longer than the question.** It starts about 80 m behind the user, on the user's own road, and goes on 150 m past the distance, so that a bend the user is in and one that begins just before the distance are whole. `corners`, `path`, `forks` and `end` are what they were without the extra metres, and a damaged value found only there ends the line instead of the answer.
+- **The line is longer than the question.** It starts about 80 m behind the user, on the user's own road, and goes on 150 m past the distance, so that a bend the user is in and one that begins just before the distance are whole. `corners`, `path`, `forks` and `end` are what they were without the extra metres, and a damaged value found only there ends the line instead of the answer. A file that can't be read at the moment still fails it.
 - **`corners` and `min_radius_m` keep their meaning.** `docs/data-format.md` is normative and installed files hold those numbers. The documentation now says what they are not.
 - **What the data can't tell is not guessed.** `vertexCount`, `setting` and `afterFork` say how good the evidence is; there is no percentage. The package reports bends and leaves to the app whether, when and how it says something about one.
 
@@ -2231,7 +2231,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - A bend is as good as the line OpenStreetMap draws. The files know nothing of the surface, the width, the camber or the sight.
 - `entry` is a few metres early and `exit` as much late, up to about 15 m on a wide bend drawn with few points. Under 45° the radius is that of the whole bend with those metres in it, so a 20 m bend of 30° reads 30 m.
 - Bends and corners follow two rules and don't pair up. A recorded track's score and corners (`Curvature`) still compare with the files' corners.
-- The bends of the next answer are new values: an app matches them to the last answer's by turn and overlap, as `Lookahead.bends` says.
+- The bends of the next answer are new values: an app matches them to the last answer's by turn and overlap, as `Lookahead.bends` says. At the end of a way the bend the user is in changes at once, because behind the user only their own segment is looked at.
 
 **Rejected.**
 - **Better corners in the files now:** every region would need a rebuild under a new format version, an installed one would say nothing until its update, and a bend would still end where its way ends. If a version 2 is due for another reason, `min_radius_m` can follow this method there.

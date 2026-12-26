@@ -99,6 +99,34 @@ import Testing
         #expect(try await ahead([url], on: 100, at: 300 + Self.arc + 6).bends.isEmpty)
     }
 
+    /// Whether `next` is `last` again, `metres` further on, by the rule in the documentation of ``Lookahead/bends``.
+    private func isSame(_ next: UpcomingBend, as last: UpcomingBend, after metres: Double) -> Bool {
+        let (from, to) = (last.entry - metres, last.exit - metres)
+        return next.turn == last.turn
+            && min(next.exit, to) - max(next.entry, from) > min(next.exit - next.entry, to - from) / 2
+    }
+
+    @Test func aBendIsKnownAgainOverTheEndOfAWay() async throws {
+        let first = DrawnLine.points([(300, 0), (15, 90)])
+        let node = try #require(first.last)
+        let second = DrawnLine.points(x: node.x, y: node.y, heading: 90, [(15, 90), (100, 0), (15, -90), (300, 0)])
+        let url = try file([Way(100, first, from: 1, to: 2), Way(200, second, from: 2, to: 3)])
+        let length = try #require(try await Roads(files: [url]).segment(100)).length
+        var last = try await ahead([url], on: 100, at: 250).bends
+        #expect(last.count == 2)
+        for along in stride(from: 253, to: length + 15 * .pi / 2 - 3, by: 3) {
+            let bends = along <= length
+                ? try await ahead([url], on: 100, at: along).bends
+                : try await ahead([url], on: 200, at: along - length).bends
+            // Behind the user only their own way is looked at, so past the node the bend is what is left of it.
+            #expect(bends.count == 2)
+            let hairpin = try #require(bends.first)
+            #expect(along <= length ? hairpin.angle > 170 : hairpin.angle < 100)
+            for bend in bends { #expect(last.filter { isSame(bend, as: $0, after: 3) }.count == 1, "at \(along) m") }
+            last = bends
+        }
+    }
+
     @Test func theDistanceDoesNotCutABend() async throws {
         let url = try file([Way(100, Self.hairpin, from: 1, to: 2)])
         let whole = try await ahead([url], on: 100, distance: 520)
@@ -315,9 +343,22 @@ import Testing
             Way(100, first, from: 1, to: 2), Way(200, [(2, node.x, node.y), (3, node.x, node.y + 300)]),
         ])
         let sound = try await ahead([url], on: 100, distance: 200)
-        #expect(sound.bends.count == 1)
+        #expect(sound.bends.count == 1 && sound.end == .reachedDistance)
         try LayerFileWriter.execute("UPDATE segments SET geometry = '!' WHERE osm_way_id = 200", in: url)
         #expect(try await ahead([url], on: 100, distance: 200) == sound)
         await #expect(throws: QueryError.self) { try await ahead([url], on: 100, distance: 300) }
+    }
+
+    @Test func aDamagedRoadPastTheDistanceCutsTheLastBend() async throws {
+        let first = DrawnLine.points([(300, 0), (15, 90)])
+        let node = try #require(first.last)
+        let second = DrawnLine.points(x: node.x, y: node.y, heading: 90, [(15, 90), (300, 0)])
+        let url = try file([Way(100, first, from: 1, to: 2), Way(200, second, from: 2, to: 3)])
+        let sound = try await ahead([url], on: 100, distance: 310)
+        #expect(sound.bends.map { $0.angle > 170 } == [true])
+        try LayerFileWriter.execute("UPDATE segments SET geometry = '!' WHERE osm_way_id = 200", in: url)
+        let cut = try await ahead([url], on: 100, distance: 310)
+        #expect(cut.end == .reachedDistance && cut.path == sound.path && cut.corners == sound.corners)
+        #expect(cut.bends.map { $0.angle < 100 } == [true])
     }
 }

@@ -166,7 +166,7 @@ The rest of "right road" is `unsure` or `offKnownRoads`. There were 1,126 bends 
 
 A false bend costs trust, a missed one costs more, so where the two pull apart the default leans to reporting: the likeliest way past a fork, marked. The prototype also carries the last answer on for 3 s when the matcher becomes unsure, as an app can. That gains little: 93.5 % in time instead of 92.9 %, for 0.8 more false ones in 100 km (one region, 60 km/h, 10 m). The lever against most of the rest is the receiver's error, which an app has with every fix: at 10 m there are twice as many false bends as at 5 m. An app can hold back when `accuracy` is poor, and by `afterFork`, `setting`, `angle`, `radius` and `vertexCount`.
 
-An app asks once a second and has to know a bend again. The place of the tightest part can move when more of the road comes into view, so two answers mean the same bend when the turn is the same and the spans from `entry` to `exit`, less the road travelled in between, overlap by more than half.
+An app asks once a second and has to know a bend again. The place of the tightest part can move when more of the road comes into view, so two answers mean the same bend when the turn is the same and the spans from `entry` to `exit`, less the road travelled in between, overlap by more than half of the shorter of the two. The shorter counts because behind the user only their own way is looked at: a bend across the end of a way is cut to what is left of it when the user crosses.
 
 ## The data
 

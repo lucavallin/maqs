@@ -209,7 +209,7 @@ switch try await matcher.update(PositionFix(coordinate: here, accuracy: 5, time:
 case .road(let position):
     let ahead = try await roads.cornersAhead(from: position, distance: 1_000)
     for bend in ahead.bends {                                             // 12 m of radius is a hairpin
-        print(bend.turn, bend.radius, bend.angle, bend.entry, bend.afterFork)  // afterFork: past a guessed branch
+        print(bend.turn, bend.radius, bend.angle, bend.entry, bend.afterFork)  // afterFork: on a guessed branch
     }
 case .offKnownRoads: print("on no road the files hold")                   // such as a residential street
 case .unsure: print("not clear yet")                                      // two roads that haven't parted, a first fix
