@@ -146,6 +146,9 @@ final class GatewayState: Sendable {
         /// The archives whose read error has been logged, so each is logged once.
         var reported: Set<URL> = []
         var now: @Sendable () -> ContinuousClock.Instant
+        /// The `TileGateway`s whose load has begun and not ended, and how many loads have begun.
+        var loads: Set<ObjectIdentifier> = []
+        var loadsBegun = 0
         /// Tests only: told of every line logged. Called with the lock held, so it must not call back into the gateway.
         var logSink: (@Sendable (GatewayLogEvent) -> Void)?
 
@@ -268,6 +271,26 @@ final class GatewayState: Sendable {
             return old
         }
         replaced?.invalidateAndCancel()
+    }
+
+    // MARK: Loads under way
+
+    /// MapLibre has handed `gateway` a request. It is under way until ``loadEnded(_:)``.
+    func loadBegan(_ gateway: TileGateway) {
+        state.withLock { state in
+            state.loadsBegun += 1
+            state.loads.insert(ObjectIdentifier(gateway))
+        }
+    }
+
+    /// `gateway` has its answer, or MapLibre has stopped it. Saying so again changes nothing.
+    func loadEnded(_ gateway: TileGateway) {
+        state.withLock { _ = $0.loads.remove(ObjectIdentifier(gateway)) }
+    }
+
+    /// How many loads are under way, and how many have begun in this process.
+    var loads: (underWay: Int, begun: Int) {
+        state.withLock { ($0.loads.count, $0.loadsBegun) }
     }
 
     // MARK: Read by TileGateway

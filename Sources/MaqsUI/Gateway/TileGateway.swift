@@ -44,7 +44,11 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
         request
     }
 
+    /// A load that was neither answered nor stopped must not count as under way for good.
+    deinit { GatewayState.shared.loadEnded(self) }
+
     override func startLoading() {
+        GatewayState.shared.loadBegan(self)
         let picture = SnapshotTiles.shared.asked(request)
         loading.withLock { $0.picture = picture }
         if let glyphs = SnapshotGlyphs.answer(to: request) {
@@ -87,6 +91,7 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
             return loading.task
         }
         task?.cancel()
+        GatewayState.shared.loadEnded(self)
     }
 
     /// Queues an online answer on the loading thread's run loop, unless the load was stopped: then the answer is
@@ -130,6 +135,7 @@ final class TileGateway: URLProtocol, @unchecked Sendable {
         case .failure(let error):
             client?.urlProtocol(self, didFailWithError: error)
         }
+        GatewayState.shared.loadEnded(self)
     }
 
     /// What a still picture is told instead of `answer`; nil when a map asks. A request that was cancelled while its

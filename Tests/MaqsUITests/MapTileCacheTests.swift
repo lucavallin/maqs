@@ -1,4 +1,5 @@
 #if canImport(MapLibre)
+import CoreLocation
 import Foundation
 import MapLibre
 import MaqsTestSupport
@@ -65,6 +66,24 @@ extension SharedGatewaySuite {
             return Int(sqlite3_column_int64(statement, 0))
         }
 
+        /// How many tiles MapLibre's cache database holds.
+        private func cachedTiles() throws -> Int {
+            var handle: OpaquePointer?
+            defer { sqlite3_close(handle) }
+            try #require(sqlite3_open_v2(MLNOfflineStorage.shared.databasePath, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+            sqlite3_busy_timeout(handle, 5_000)
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            try #require(sqlite3_prepare_v2(handle, "SELECT count(*) FROM tiles", -1, &statement, nil) == SQLITE_OK)
+            try #require(sqlite3_step(statement) == SQLITE_ROW)
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+
+        /// Waits for what URLSession's and MapLibre's threads do and nothing observable tells, asleep between looks.
+        private func waitAsleep(until condition: () throws -> Bool) async throws {
+            while try !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        }
+
         /// Changes MapLibre's cache database behind its back.
         private func execute(_ sql: String) throws {
             var handle: OpaquePointer?
@@ -114,6 +133,37 @@ extension SharedGatewaySuite {
                 try await map.clearTileCache()
                 #expect(try urls.allSatisfy { try cachedRows(for: $0) == 0 })
             }
+        }
+
+        /// The view is large enough for more tiles than the 20 MapLibre asks for at a time. So when the cache is cleared
+        /// some requests are out, held by the server, and others still wait in MapLibre's queue.
+        @Test func tilesOnTheirWayWhenTheCacheIsClearedAreDrawnAndNotKept() async throws {
+            let gate = StubGate()
+            defer { gate.release() }
+            let provider = AnyTileServer.configuration(gate: gate) { _, _, _, _ in (200, [:], vectorTile(from: "provider")) }
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: MapSeams(
+                gatewaySession: provider, connectivity: { AsyncStream { $0.yield(.online) } }))
+            let host = try await MapHost.show(map, size: CGSize(width: 1_600, height: 2_600))
+            defer { host.close() }
+            host.mapView.setCenter(TestRegion.center, zoomLevel: 13, animated: false)
+            try await waitAsleep { GatewayState.shared.loads.underWay == 20 }
+            let asked = AnyTileServer.asked
+
+            try await map.clearTileCache()
+
+            #expect(try cachedTiles() == 0)
+            #expect(GatewayState.shared.loads.underWay == 20, "the call does not wait for them")
+            gate.release()
+            try await host.waitUntilDrawn()
+            #expect(AnyTileServer.asked > asked, "no tile was waiting for its turn")
+            #expect(!host.mapView.visibleFeatures(in: host.mapView.bounds).isEmpty)
+            await MapNetwork.reopening?.value
+            #expect(try cachedTiles() == 0)
+
+            // Later ones are kept.
+            host.mapView.setCenter(CLLocationCoordinate2D(latitude: 47, longitude: 14), zoomLevel: 13, animated: false)
+            try await waitAsleep { try cachedTiles() > 0 }
         }
 
         @Test func aFailureMapLibreReportsIsTileCacheNotCleared() async throws {

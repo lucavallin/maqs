@@ -305,7 +305,7 @@ struct MapScreen: View {
 }
 ```
 
-Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so. What the map cached shows the areas it showed; `clearTileCache()` erases it through MapLibre, for every map of the process, and leaves the installed packs and the tiles a map is drawing.
+Inside an installed region the map draws everything from the downloaded files and sends no tile request, even with signal; elsewhere it streams the `sources.json` provider's tiles, and with no network it shows what it cached earlier. Installing or removing a pack changes what it draws without a new view. The map draws only the layers the `Maqs` configuration names: the basemap always, land cover under it with `.landcover`, hillshade with `.terrain`, the overlays with `.trails` and `.places`. A 429 from the provider pauses online tiles for at least a minute, and `onlineTilesPaused` says so. What the map cached shows the areas it showed; `clearTileCache()` erases it through MapLibre, for every map of the process, and leaves the installed packs and the tiles a map is drawing. Tiles that are on their way at that moment are drawn and not kept.
 
 The app draws its own controls: the map hides MapLibre's compass, logo and attribution button, and `follow(_:)`, `resetNorth()`, `setPitch(_:)`, `zoom(by:)`, `pan(by:)` and `show(_:)` are there for the app's buttons, hardware keys and screens without touch. Zooms and pans add up when they come faster than the map moves. Under Reduce Motion these calls and a change of `contentInsets` jump instead of gliding; only `follow(_:)` still glides, because MapLibre cannot be told otherwise. Keep the `MaqsMap` for as long as its screen lives, and show it in one view at a time: a view that goes away and comes back, as in a scrolling list, starts where the last one looked, or where it was going. `connectivity` and `uninstalledRegion` tell the app when to offer a download, and `credits` lists the sources the map draws, which `MapAttributionView` shows. Set `contentInsets` to the room your chrome takes, and count the status bar and the home indicator in when the map runs under them.
 
@@ -701,7 +701,8 @@ MaqsUI/
 │   ├── OrnamentlessMapView.swift  # MapLibre's view without its ornaments in the accessibility tree, with the
 │   │                              #   markers in it; the switch that lets touches pass it by
 │   ├── MapNetwork.swift           # MapLibre's network set-up, once per process, before the first map view; the
-│   │                              #   call that clears MapLibre's tile cache, only after it
+│   │                              #   call that clears MapLibre's tile cache, only after it, and keeps it shut until
+│   │                              #   the tiles on their way have come
 │   ├── MapInputs.swift            # the online sources and installed packs turned into the style's templates, the
 │   │                              #   gateway's routing table, the overlay sources and the credit inputs; each
 │   │                              #   archive's zoom range and bounds
@@ -711,7 +712,8 @@ MaqsUI/
 ├── Gateway/
 │   ├── TileGateway.swift          # answers MapLibre's tile requests: an installed archive, the network, or,
 │   │                              #   when that cannot answer, a region's border or a base pack
-│   ├── GatewayState.swift         # the decisions: templates, whether online is allowed, the pause
+│   ├── GatewayState.swift         # the decisions: templates, whether online is allowed, the pause; the
+│   │                              #   count of loads under way
 │   ├── TileTag.swift              # the ETag of the gateway's own answers, so MapLibre keeps a tile it has
 │   ├── SnapshotTiles.swift        # what a still picture is told for a tile or a glyph file that cannot be had, and
 │   │                              #   how many tiles it is missing

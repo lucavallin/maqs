@@ -1,4 +1,5 @@
 import Foundation
+import MaqsTestSupport
 import Synchronization
 
 /// Stands in for the online provider when a test cannot name every tile URL a picture will ask for. One test at a time
@@ -10,6 +11,7 @@ final class AnyTileServer: URLProtocol {
 
     private struct State {
         var handler: Handler?
+        var gate: StubGate?
         var asked = 0
         let cancellations = AsyncStream<URL>.makeStream()
     }
@@ -17,9 +19,10 @@ final class AnyTileServer: URLProtocol {
     private static let state = Mutex(State())
     private let isAnswered = Mutex(false)
 
-    /// A session configuration whose every request gets `handler`'s answer; the counts start again.
-    static func configuration(_ handler: @escaping Handler) -> URLSessionConfiguration {
-        state.withLock { $0 = State(handler: handler) }
+    /// A session configuration whose every request gets `handler`'s answer, once `gate` is released when there is one;
+    /// the counts start again.
+    static func configuration(gate: StubGate? = nil, _ handler: @escaping Handler) -> URLSessionConfiguration {
+        state.withLock { $0 = State(handler: handler, gate: gate) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AnyTileServer.self]
         return configuration
@@ -35,9 +38,16 @@ final class AnyTileServer: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let handler = Self.state.withLock { state in
-            state.asked += 1
-            return state.handler
+        Self.state.withLock { $0.asked += 1 }
+        answer()
+    }
+
+    /// Answers now, or looks again in a moment while the gate holds the answer: on this run loop, as `StubServer` does.
+    @objc private func answer() {
+        let (handler, gate) = Self.state.withLock { ($0.handler, $0.gate) }
+        if let gate, !gate.isReleased {
+            perform(#selector(answer), with: nil, afterDelay: 0.005, inModes: [RunLoop.current.currentMode ?? .default])
+            return
         }
         let numbers = request.url?.pathComponents.suffix(3).compactMap { Int($0) } ?? []
         guard let url = request.url, numbers.count == 3,
@@ -52,6 +62,7 @@ final class AnyTileServer: URLProtocol {
     }
 
     override func stopLoading() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self)
         guard !isAnswered.withLock({ $0 }), let url = request.url else { return }
         _ = Self.state.withLock { $0.cancellations.continuation.yield(url) }
     }
