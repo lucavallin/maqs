@@ -19,7 +19,7 @@ maqs = "maqs.cli:main"
 [dependency-groups]
 # The gate tools are pinned exactly, so `uv lock --upgrade` cannot move them: raise one in its own
 # commit, which also fixes what the new version reports (ruff's minor releases promote rules).
-dev = ["pytest==9.1.1", "ruff==0.17.8"]
+dev = ["pytest==9.2.0", "ruff==0.17.8"]
 
 [tool.uv]
 # CI's setup-uv steps install exactly this uv (their version-file), and uv refuses to run under any
