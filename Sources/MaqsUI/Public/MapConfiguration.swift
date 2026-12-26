@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// How the map looks: the style, the accent, the look of the app's lines, hillshade, the label language and the points of interest.
+/// How the map looks: the style, the accent, the look of the app's lines, hillshade, the label language and the
+/// points of interest.
 ///
 /// Changing any of these rebuilds the style; the camera and the downloaded files stay.
 public struct MapConfiguration: Sendable, Equatable {

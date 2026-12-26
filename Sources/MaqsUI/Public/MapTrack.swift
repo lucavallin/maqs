@@ -16,9 +16,9 @@ import os
 /// ```
 ///
 /// A track draws as the active line does, on a casing: in its own ``color`` or the map's accent, 5 points wide unless it
-/// has a ``width``, with the map's ``MapLineLook``. Points can be appended at any time, before a map shows the track, while a style loads or while the app
-/// is in the background; the map catches up when it draws again. Coordinates are WGS 84. A point with a value that is not
-/// finite or off the earth is dropped, and a run of one point draws nothing.
+/// has a ``width``, with the map's ``MapLineLook``. Points can be appended at any time, before a map shows the track,
+/// while a style loads or while the app is in the background; the map catches up when it draws again. Coordinates are
+/// WGS 84. A point with a value that is not finite or off the earth is dropped, and a run of one point draws nothing.
 @MainActor @Observable public final class MapTrack: Identifiable {
     /// The app's own identifier for the track, which a tap on it reports as ``MapHit/track(_:)``.
     public nonisolated let id: String

@@ -51,9 +51,9 @@ struct MapStyles: Sendable, Equatable {
 /// left: the same centre, zoom, heading and pitch, still following if the map followed. Show one map in one view at a
 /// time. With two, only the last one gets the app's changes and calls.
 @MainActor @Observable public final class MaqsMap {
-    /// The style, accent, line look, hillshade, label language and points of interest. A change rebuilds the style off the main
-    /// actor, so the drawn style and ``lastError`` follow a moment later; a later change supersedes a rebuild still
-    /// running.
+    /// The style, accent, line look, hillshade, label language and points of interest. A change rebuilds the style off
+    /// the main actor, so the drawn style and ``lastError`` follow a moment later; a later change supersedes a rebuild
+    /// still running.
     public var configuration: MapConfiguration {
         didSet { if configuration != oldValue { rebuildStyles() } }
     }

@@ -2133,7 +2133,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 
 ## 0044 — A legend's marks, drawn as the map draws them
 
-**Date:** 2026-12-25 · **Status:** accepted; checked on the simulator, not yet on a phone
+**Date:** 2026-12-25 · **Status:** accepted; checked on the simulator, not yet on a phone; amended 2026-12-26: where the numbers live, and `TrackLayers`' copy of them (*Amendment*, below)
 
 **Context.** An app that explains its map in a legend has to show the marks the map draws: a muted marker beside a plain one, the active line beside a hidden one. Until now it could only copy them, from the README's numbers or a screenshot, and a copy says nothing once the package draws them differently. A legend that disagrees with the map is worse than none, because it is what the user trusts.
 
@@ -2153,6 +2153,8 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **An image of a line sample:** fixed in length and size, so it would not follow a legend's layout or Dynamic Type.
 - **The colours and widths as public constants:** they are not enough without the rules that combine them (which lines glow, where the edge goes, what a line's own width changes), and every app would write those rules again.
 
+**Amendment (2026-12-26): the numbers an app can set moved to `MapLineLook`.** With ADR 0045 the margins and opacities of the casing, its edge and the glow, the glow's blur and a hidden line's width and opacity are values of `MapConfiguration.lineLook`; `LinePaint` keeps the line widths and the dashes. There is still one source for the map and the legend: the strokes and the assembler's layers read both. `TrackLayers` reads the same look and has no copy of those numbers any more. A track still has no strokes for a legend.
+
 ## 0045 — An app sets how its lines look, once for the map
 
 **Date:** 2026-12-26 · **Status:** accepted; checked on the simulator, not yet on a phone
@@ -2168,6 +2170,8 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 **Consequences.**
 - A change of the look costs a style load, so it is a setting and not something to animate.
 - Where two chunks of a track meet, the glow and the edge overlap (ADR 0038). A stronger glow shows that more than the default one; an edge at full opacity not at all.
+- A strong glow shows small spikes at sharp bends, where MapLibre blurs the round joins. The default glow has them too, too faint to notice.
+- In a still picture a hidden line is drawn twice near a tile edge, and where the second line's dashes fall into the gaps of the first it can lose its dashes. That was so before this decision and is a known limit. A legend's strokes are not affected.
 - The overlays' trails keep their own look: the look is for what the app draws.
 
 **Rejected.**

@@ -8,7 +8,8 @@ import UIKit
 /// labels and the marker images both take them from here, so the two agree; `docs/architecture.md` lists them with
 /// what each is for.
 struct MapPalette: Sendable, Equatable {
-    /// Labels; at half opacity, hidden lines; in light, the edge under the casing.
+    /// Labels; hidden lines, at half opacity unless the app's ``MapLineLook`` says otherwise; in light, the edge under the
+    /// casing.
     let text: UInt32
     /// Under solid lines and grey trails, and the halo of labels.
     let casing: UInt32
