@@ -195,7 +195,7 @@ extension LookaheadWalk {
             cursor += 1
             // The box's margin beyond the slack (`QueryArea.rtreeMargin`) covers the polyline's 1e-6° rounding and
             // the R*Tree's float32 rounding.
-            let box = QueryArea(around: probe.coordinate, reaching: probe.slack)
+            let box = QueryArea(circleAround: probe.coordinate, radius: probe.slack)
             for (index, file) in files.enumerated() {
                 let ends = try file.connection.prepare("SELECT \(SegmentRows.Ends.columns) FROM segments s "
                     + "JOIN segments_rtree r ON r.id = s.id WHERE \(QueryArea.rtreeCondition) "

@@ -163,7 +163,7 @@ print(ridges.columns.first?.ridges.map { $0?.angle } as Any)       // radians ab
 await terrain.clearTileCaches()
 ```
 
-Inside an installed region the elevations come from the pack, and a look fetches online only the ground beyond the pack's border. Elsewhere the package fetches VersaTiles' tiles through the HTTP cache, at most four at a time and 128 per call, and pauses after a 429. A missing value carries its reason, so an app can tell "no data here" from "try again later". Create one `Terrain` and share it: the pause after a 429, the limit of four requests and the HTTP cache directory belong to one instance, so a second instance would double the requests and ignore the first one's pause. The tiles of one online look give away roughly where the user stands, to about 500 m; an app that must not reveal that sets `onlineTiles` to `false`, and `onlineSources` is then nil. `terrain.clearTileCaches()` erases the tiles the terrain kept, including those an earlier launch fetched online; it cannot fail, and the archives stay. A terrain call that is running then still answers and stores nothing more. After an install, an update or a removal, pass the new file URLs to `terrain.setArchives(_:)`. [`docs/architecture.md`](docs/architecture.md#terrain) describes the sources, the results and the online path, and ADR 0015 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
+Inside an installed region the elevations come from the pack, and a look fetches online only the ground beyond the pack's border. Elsewhere the package fetches VersaTiles' tiles through the HTTP cache, at most four at a time and 128 per call, and pauses after a 429. The cache is in the app's Caches directory; `TerrainConfiguration.cacheDirectory` names another, such as one for each test that makes a `Terrain`. A missing value carries its reason, so an app can tell "no data here" from "try again later". Create one `Terrain` and share it: the pause after a 429, the limit of four requests and the HTTP cache directory belong to one instance, so a second instance would double the requests and ignore the first one's pause. The tiles of one online look give away roughly where the user stands, to about 500 m; an app that must not reveal that sets `onlineTiles` to `false`, and `onlineSources` is then nil. `terrain.clearTileCaches()` erases the tiles the terrain kept, including those an earlier launch fetched online; it cannot fail, and the archives stay. A terrain call that is running then still answers and stores nothing more. After an install, an update or a removal, pass the new file URLs to `terrain.setArchives(_:)`. [`docs/architecture.md`](docs/architecture.md#terrain) describes the sources, the results and the online path, and ADR 0015 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
 
 `MaqsData` imports no other product either: it takes the SQLite files of the installed packs and works offline. Continuing the example (`MaqsCore` is imported only for `Layer` and the installed `pack`; `terrain`, `here` and `Observer` come from the `MaqsTerrain` block):
 
@@ -198,6 +198,10 @@ let cone = try BearingCone(origin: here, bearing: 40, halfAngle: 5, maxDistance:
 let targets = try await places.places(in: cone, kinds: [.peak], limit: 20)
     .map { SightTarget(coordinate: $0.place.coordinate, elevation: $0.place.elevation) }
 let looks = try await terrain.visibility(of: targets, from: Observer(coordinate: here))
+
+// Everything around a position: the box about a circle, right at the poles and at ±180° too. Its corners lie further away.
+let around = try QueryArea(around: here, reaching: 5_000)
+let huts = try await places.places(in: around, kinds: [.alpineHut])
 
 // Which road the user is on, from every position the app receives, and the corners ahead on it. One matcher per trip.
 let matcher = RoadMatcher(roads: roads)
@@ -579,7 +583,8 @@ MaqsTerrain/
 │   ├── AsyncLimiter.swift         # at most N bodies at once, in arrival order, cancellable while waiting
 │   └── CoolDown.swift             # the pause after a 429: 60 s, doubling to 900 s
 ├── Public/
-│   ├── TerrainConfiguration.swift # archives, the online source, the user agent, the cache sizes
+│   ├── TerrainConfiguration.swift # archives, the online source, the user agent, the cache sizes, the
+│   │                              #   directory of the online tiles
 │   ├── OnlineTerrainSource.swift  # an online source, checked once: HTTPS, the right host, sane zooms
 │   ├── Observer.swift             # where the eye is, and how high above the ground or sea
 │   ├── SightTarget.swift          # something to look at, with its elevation when known
@@ -1227,6 +1232,7 @@ is installed.
 
 The tiles fetched online stay on the device, in two caches that show roughly
 where the user looked: `MaqsTerrain`'s HTTP cache under `Caches/Maqs/terrain-tiles`
+(or `TerrainConfiguration.cacheDirectory`)
 and MapLibre's tile cache of the areas the map showed. An app that lets the
 user erase its data calls `Terrain.clearTileCaches()` and
 `MaqsMap.clearTileCache()`, and `Maqs.removeAll()`, which deletes every

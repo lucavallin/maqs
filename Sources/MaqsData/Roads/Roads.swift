@@ -71,7 +71,7 @@ public actor Roads {
         guard (1...100).contains(limit) else { throw .invalidInput("limit must be within 1...100") }
 
         files.budget?.restart()
-        let box = QueryArea(around: position, reaching: within)
+        let box = QueryArea(circleAround: position, radius: within)
 
         var found: [Candidate] = []
         var seen: Set<Int64> = []

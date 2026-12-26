@@ -32,6 +32,21 @@ public struct QueryArea: Sendable, Equatable {
         self.maxLatitude = maxLatitude
     }
 
+    /// The smallest box around the circle of `radius` metres about `centre`, on the sphere the module measures with, and
+    /// about a metre more on each side.
+    ///
+    /// Latitudes stop at the poles. The box has every longitude when the circle holds a pole or comes within about half a
+    /// degree of one, and when it crosses ±180°, because a box cannot. So the box can hold far more than the circle: to
+    /// find what lies within `radius`, measure the distance to each result.
+    ///
+    /// - Throws: ``QueryError/invalidInput(_:)`` when the centre is not a real position, or the radius is negative or not
+    ///   finite.
+    public init(around centre: CLLocationCoordinate2D, reaching radius: Double) throws(QueryError) {
+        guard Geodesy.isValid(centre) else { throw .invalidInput("centre must be a real coordinate") }
+        guard radius.isFinite, radius >= 0 else { throw .invalidInput("radius must be finite and at least 0") }
+        self.init(circleAround: centre, radius: radius)
+    }
+
     /// A box as a file stores it, where a one-point trail has equal minimum and maximum.
     init(stored minLongitude: Double, _ minLatitude: Double, _ maxLongitude: Double, _ maxLatitude: Double) {
         self.minLongitude = minLongitude
@@ -50,19 +65,19 @@ extension QueryArea {
     /// The condition that the R*Tree row `r` meets the box that ``bind(to:)`` binds to parameters 1...4.
     static let rtreeCondition = "r.min_lon <= ?1 AND r.max_lon >= ?2 AND r.min_lat <= ?3 AND r.max_lat >= ?4"
 
-    /// The bounding box of the circle of `radius` metres around `centre`, on the sphere the module measures with,
-    /// widened by ``rtreeMargin``.
+    /// ``init(around:reaching:)`` for a centre and a radius already checked: the bounding box of the circle, widened by
+    /// ``rtreeMargin``.
     ///
     /// Latitude is clamped to ±90. The whole longitude range is used when the box would cross ±180, when the circle
-    /// holds a pole, or when `cos(latitude)` is under 0.01, where longitude degrees are too short to bound with
-    /// any precision.
-    init(around centre: CLLocationCoordinate2D, reaching radius: Double) {
+    /// holds a pole, as every circle of a quarter of the way around the Earth does, or when `cos(latitude)` is under
+    /// 0.01, where longitude degrees are too short to bound with any precision.
+    init(circleAround centre: CLLocationCoordinate2D, radius: Double) {
         let angular = radius / Geodesy.radius
         let degrees = angular * 180 / .pi + Self.rtreeMargin
         let minLatitude = max(-90, centre.latitude - degrees)
         let maxLatitude = min(90, centre.latitude + degrees)
         let cosine = cos(centre.latitude * .pi / 180)
-        guard cosine >= 0.01, sin(angular) < cosine else {
+        guard cosine >= 0.01, angular < .pi / 2, sin(angular) < cosine else {
             self.init(stored: -180, minLatitude, 180, maxLatitude)
             return
         }

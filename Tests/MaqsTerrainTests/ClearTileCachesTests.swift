@@ -275,6 +275,35 @@ import Testing
         #expect(!isStored(over), "nothing would end the wait for it")
     }
 
+    /// Two terrains of an app's configuration, each with a directory of its own: a tile goes where its terrain says, and
+    /// clearing one leaves the other's.
+    @Test func eachTerrainKeepsItsTilesInTheDirectoryItIsGiven() async throws {
+        let directories = [try TemporaryDirectory(), try TemporaryDirectory()]
+        let body = try Self.fixtureTile()
+        server.route(Self.tileURL) { _ in
+            var response = StubResponse(headers: ["Cache-Control": "max-age=21600"], body: body)
+            response.isCacheable = true
+            return response
+        }
+        let source = try OnlineTerrainSource(tiles: Self.template, format: "webp", tileSize: 512, minZoom: 0, maxZoom: 12)
+        let terrains = try directories.map { directory in
+            var configuration = TerrainConfiguration(archives: [], online: source, userAgent: "Test/1")
+            configuration.cacheDirectory = directory.url
+            configuration.urlSessionConfiguration = server.configuration
+            return try Terrain(configuration: configuration)
+        }
+        for (terrain, directory) in zip(terrains, directories) {
+            _ = try await terrain.elevation(at: Self.centre)
+            try await Self.waitUntil(listing: directory.url) { Self.file(under: directory.url, holding: Self.tilePath) != nil }
+        }
+        #expect(server.requests.count == 2)
+
+        await terrains[0].clearTileCaches()
+
+        #expect(Self.file(under: directories[0].url, holding: Self.tilePath) == nil)
+        #expect(Self.file(under: directories[1].url, holding: Self.tilePath) != nil)
+    }
+
     @Test func whereNoCacheExistsClearingCreatesNone() async throws {
         let directory = try TemporaryDirectory()
         let cacheDirectory = directory.url.appending(path: "terrain-tiles", directoryHint: .isDirectory)

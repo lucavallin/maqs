@@ -63,7 +63,7 @@ public actor Terrain {
     private let memoryPressure: MemoryPressureWatch
     /// The configuration's directory and size of the online tiles' disk cache, which `clearTileCaches` opens itself
     /// when no online provider holds it: a terrain made without an online source still clears what an earlier launch
-    /// fetched. Nil when the configuration names no directory.
+    /// fetched. Nil only for a terrain a test makes from its own providers.
     private let diskCache: (directory: URL, bytes: Int)?
 
     /// Local providers come first, the one with the highest zoom first; online providers last.
@@ -105,7 +105,7 @@ public actor Terrain {
                 logSink: logSink))
         }
         self.init(providers: providers, memoryCacheBytes: configuration.memoryCacheBytes,
-                  diskCache: configuration.cacheDirectory.map { ($0, configuration.diskCacheBytes) }, logSink: logSink)
+                  diskCache: (configuration.cacheDirectory, configuration.diskCacheBytes), logSink: logSink)
     }
 
     /// Opens every archive. One that fails is logged with its file name and the error case, reported to `logSink`, and

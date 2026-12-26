@@ -25,11 +25,17 @@ public struct TerrainConfiguration: Sendable {
     /// records it), so the default keeps tiles of up to about 3 MB. Keep this value well above 20 times the largest
     /// tile the source serves.
     public var diskCacheBytes: Int = 64 << 20
+    /// The directory of the on-disk HTTP cache for online tiles, `Maqs/terrain-tiles` in the user's Caches directory
+    /// unless you say otherwise.
+    ///
+    /// Give each ``Terrain`` that lives at the same time a directory of its own, such as each test of an app. An app
+    /// keeps it in Caches: elsewhere the tiles, which show roughly where online calls looked, would go into the device's
+    /// backups. ``Terrain/clearTileCaches()`` empties the directory it is given here and no other, so an app that changes
+    /// it deletes the old one itself.
+    public var cacheDirectory = URL.cachesDirectory.appending(path: "Maqs/terrain-tiles", directoryHint: .isDirectory)
 
     /// Test seam: a stub `URLProtocol` is injected through `protocolClasses`. The configuration is copied, never mutated.
     var urlSessionConfiguration: URLSessionConfiguration = .default
-    /// Test seam: where the online tile cache lives. `nil` keeps the session configuration's own cache.
-    var cacheDirectory: URL? = URL.cachesDirectory.appending(path: "Maqs/terrain-tiles", directoryHint: .isDirectory)
     /// Test seam: the clock used for the 429 cool-down.
     var now: @Sendable () -> ContinuousClock.Instant = { .now }
 

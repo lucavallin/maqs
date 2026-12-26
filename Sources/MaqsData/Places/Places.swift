@@ -57,7 +57,7 @@ public actor Places {
     public func places(in cone: BearingCone, kinds: Set<PlaceKind>? = nil, limit: Int? = nil) throws(QueryError) -> [PlaceInCone] {
         if let limit, limit < 1 { throw .invalidInput("limit must be at least 1") }
         if kinds?.isEmpty == true { return [] }
-        let box = QueryArea(around: cone.origin, reaching: cone.maxDistance)
+        let box = QueryArea(circleAround: cone.origin, radius: cone.maxDistance)
         var found: [(result: PlaceInCone, fileIndex: Int)] = []
         var seen: Set<PlaceID> = []
         var rows = 0

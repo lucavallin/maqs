@@ -96,7 +96,7 @@ struct RoadGraph {
     ) throws(QueryError) -> [MatchPlace] {
         let reach = MatchModel.reach(accuracy: fix.accuracy)
         let heldReach = held.isEmpty ? reach : MatchModel.heldReach(accuracy: fix.accuracy)
-        let box = QueryArea(around: fix.coordinate, reaching: heldReach)
+        let box = QueryArea(circleAround: fix.coordinate, radius: heldReach)
         // The nearest so far, never more than are wanted.
         var found: [(road: Road, spot: Spot)] = []
         var seen: Set<RoadSegment.ID> = []
