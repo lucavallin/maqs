@@ -13,6 +13,7 @@ public enum PackState: Sendable, Equatable {
     case verifying
     /// The pack's files are installed and ready to open.
     case installed(InstalledPack)
-    /// The last install attempt failed; the previous files, if any, are still installed.
+    /// The last install attempt failed; the previous files, if any, are still installed, and
+    /// ``Maqs/installedPack(_:)`` returns them.
     case failed(MaqsError)
 }

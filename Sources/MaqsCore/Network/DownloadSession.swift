@@ -296,7 +296,8 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
                 state.movedTaskIDs.insert(downloadTask.taskIdentifier)
             }
         } catch {
-            logger.error("could not keep the download of \(key, privacy: .private)")
+            let nsError = error as NSError
+            logger.error("could not keep the download of \(key, privacy: .private): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)")
         }
     }
 
@@ -467,14 +468,17 @@ final class DownloadSession: NSObject, URLSessionDownloadDelegate, Sendable {
 
     /// Whether a transfer ended because its file could not be written on the device, as when the disk is full, and not
     /// because of the network. A foreground session whose volume was full gave POSIX `ENOSPC` itself, with no `URLError`
-    /// round it (macOS 27, 2026-12-26); the `URLError` codes are those Apple documents for a download's file. An error
-    /// that names neither counts as the network's.
+    /// round it, and `FileManager` gives Cocoa's `fileWriteOutOfSpace` for the same disk (macOS 27, 2026-12-26); the
+    /// `URLError` codes are those Apple documents for a download's file. Any other error counts as the network's.
     static func isWriteFailure(_ error: NSError) -> Bool {
         switch error.domain {
         case NSPOSIXErrorDomain where [ENOSPC, EDQUOT].contains(Int32(truncatingIfNeeded: error.code)):
             true
         case NSURLErrorDomain where [NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile, NSURLErrorCannotCloseFile,
-                                     NSURLErrorCannotWriteToFile, NSURLErrorCannotMoveFile].contains(error.code):
+                                     NSURLErrorCannotWriteToFile, NSURLErrorCannotRemoveFile,
+                                     NSURLErrorCannotMoveFile].contains(error.code):
+            true
+        case NSCocoaErrorDomain where error.code == NSFileWriteOutOfSpaceError:
             true
         default:
             error.underlyingErrors.contains { isWriteFailure($0 as NSError) }

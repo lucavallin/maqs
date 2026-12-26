@@ -131,6 +131,9 @@ import MaqsTestSupport
         (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotCloseFile), true),
         (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotWriteToFile), true),
         (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotMoveFile), true),
+        (NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotRemoveFile), true),
+        // FileManager's error for a full disk, with nothing under it.
+        (NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError), true),
         (NSError(domain: NSURLErrorDomain, code: NSURLErrorUnknown, userInfo: [
             NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))]), true),
         (NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost), false),
