@@ -21,7 +21,10 @@ GOOGLE_ENCODED = "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
 
 def test_polyline_matches_the_reference_vector_at_precision_5():
     assert encode_polyline(GOOGLE_POINTS, precision=5) == GOOGLE_ENCODED
-    assert decode_polyline(GOOGLE_ENCODED, precision=5) == pytest.approx(GOOGLE_POINTS)
+    decoded = decode_polyline(GOOGLE_ENCODED, precision=5)
+    assert len(decoded) == len(GOOGLE_POINTS)
+    for got, want in zip(decoded, GOOGLE_POINTS, strict=True):
+        assert got == pytest.approx(want)
 
 
 def test_polyline_precision_6_round_trips_to_a_tenth_of_a_metre():

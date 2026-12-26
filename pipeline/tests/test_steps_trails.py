@@ -273,7 +273,10 @@ def test_only_covered_legs_contribute_to_ascent(ctx, stubs, monkeypatch, tmp_pat
     stored = conn.execute("SELECT geometry FROM trails").fetchone()[0].split(";")
     assert len(stored) == 2
     for encoded, leg in zip(stored, legs, strict=True):
-        assert decode_polyline(encoded) == pytest.approx([tuple(c) for c in leg], abs=1e-6)
+        decoded = decode_polyline(encoded)
+        assert len(decoded) == len(leg)
+        for got, want in zip(decoded, leg, strict=True):
+            assert got == pytest.approx(tuple(want), abs=1e-6)
     assert [a.kind for a in result.anomalies if a.kind.startswith("terrain")] == ["terrain_gap"]
 
 
