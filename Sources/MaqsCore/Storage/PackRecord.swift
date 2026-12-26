@@ -28,6 +28,10 @@ struct RecordFile: Codable, Sendable, Equatable {
 /// - 0, before `format_version` existed: the id in the shape Swift synthesizes, `{"region":{"_0":"veneto"}}`.
 /// - 1: `"format_version": 1`, and the id as ``PackID`` codes it, `{"kind":"region","id":"veneto"}`.
 ///
+/// Version 1 also holds a region's `names` and `bbox` since 2026-12-26, when it has them. They are for display and name
+/// no file, so a missing or wrong one reads as `nil` and never makes the record unreadable. A build from before ignores
+/// the two keys, which a higher version number would have made it refuse.
+///
 /// A version this package does not read, one a newer package wrote, throws `UnsupportedFormatVersion`.
 struct PackRecord: Codable, Sendable, Equatable {
     /// The format version this package writes.
@@ -36,6 +40,10 @@ struct PackRecord: Codable, Sendable, Equatable {
     let id: PackID
     var release: String
     var files: [Layer: [RecordFile]]
+    /// The region's display names by language code, as its release gave them; `nil` when the record has none to show.
+    var names: [String: String]?
+    /// The region's box, as its release gave it; `nil` when the record has no valid one.
+    var bbox: BoundingBox?
 
     /// The keys on disk, spelled out so that renaming a property cannot change the file.
     enum CodingKeys: String, CodingKey {
@@ -43,6 +51,8 @@ struct PackRecord: Codable, Sendable, Equatable {
         case id = "id"
         case release = "release"
         case files = "files"
+        case names = "names"
+        case bbox = "bbox"
     }
 }
 
@@ -58,6 +68,15 @@ extension PackRecord {
         }
         release = try container.decode(String.self, forKey: .release)
         files = try container.decode([Layer: [RecordFile]].self, forKey: .files)
+        names = Self.usable((try? container.decodeIfPresent([String: String].self, forKey: .names)) ?? [:])
+        let box = (try? container.decodeIfPresent([Double].self, forKey: .bbox)) ?? []
+        bbox = Manifest.isValidBBox(box) ? BoundingBox(box) : nil
+    }
+
+    /// `names` without the empty ones; `nil` when none is left to show.
+    static func usable(_ names: [String: String]) -> [String: String]? {
+        let named = names.filter { !$0.value.isEmpty }
+        return named.isEmpty ? nil : named
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -66,5 +85,8 @@ extension PackRecord {
         try container.encode(id, forKey: .id)
         try container.encode(release, forKey: .release)
         try container.encode(files, forKey: .files)
+        try container.encodeIfPresent(names, forKey: .names)
+        // As the manifest writes it.
+        try container.encodeIfPresent(bbox.map { [$0.minLon, $0.minLat, $0.maxLon, $0.maxLat] }, forKey: .bbox)
     }
 }

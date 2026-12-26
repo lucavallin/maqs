@@ -29,7 +29,8 @@ import MaqsTestSupport
     func plan(_ layers: Set<Layer>, manifest: Manifest? = nil, existing: PackRecord? = nil) throws -> Installer.Plan {
         let manifest = manifest ?? self.manifest
         let selections = try #require(CatalogBuilder.selections(manifest: manifest, pack: id, layers: layers))
-        return try Installer.plan(id: id, release: manifest.release, selections: selections, existing: existing)
+        return try Installer.plan(id: id, release: manifest.release, region: manifest.regions.first { PackID.region($0.id) == id },
+                                  selections: selections, existing: existing)
     }
 
     @discardableResult

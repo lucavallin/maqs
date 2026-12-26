@@ -299,7 +299,8 @@ public actor Maqs {
               values.isRegularFile == true, let size = values.fileSize
         else { throw MaqsError.storage(.fileNotFound(url.lastPathComponent)) }
         let file = InstalledFile(url: url, role: nil, schemaVersion: 1, sha256: nil, bytes: Int64(size), dataDate: nil)
-        let installed = InstalledPack(id: pack, release: "bundled", files: [.basemap: [file]], bundled: true)
+        let installed = InstalledPack(id: pack, names: nil, bbox: nil, release: "bundled", files: [.basemap: [file]],
+                                      bundled: true)
         bundled[pack] = installed
         let catalog = buildCatalog()
         await publish {
@@ -547,7 +548,9 @@ public actor Maqs {
             existing = nil
         }
         do {
-            return try Installer.plan(id: pack, release: manifest.manifest.release, selections: selections, existing: existing)
+            return try Installer.plan(id: pack, release: manifest.manifest.release,
+                                      region: manifest.manifest.regions.first { PackID.region($0.id) == pack },
+                                      selections: selections, existing: existing)
         } catch {
             throw Self.typed(error, fallback: .download(.notInCatalog(pack)))
         }

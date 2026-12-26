@@ -137,7 +137,9 @@ struct Manifest: Decodable, Sendable, Equatable {
         }
     }
 
-    private static func isValidBBox(_ box: [Double]) -> Bool {
+    /// The one implementation of the box rule: four finite numbers in the world, neither side empty nor inverted;
+    /// `PackRecord` checks the box in `pack.json` with it too.
+    static func isValidBBox(_ box: [Double]) -> Bool {
         guard box.count == 4, box.allSatisfy(\.isFinite) else { return false }
         return box[0] < box[2] && box[1] < box[3]
             && (-180...180).contains(box[0]) && (-180...180).contains(box[2])

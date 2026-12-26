@@ -29,7 +29,7 @@ import MaqsTestSupport
                               sha256: shaOverride[layer] ?? $0.sha256, bytes: $0.bytes, dataDate: $0.dataDate)
             }
         }
-        return InstalledPack(id: id, release: release, files: files, bundled: false)
+        return InstalledPack(id: id, names: nil, bbox: nil, release: release, files: files, bundled: false)
     }
 
     @Test("only configured layers appear, with bytes, version and dates")
@@ -177,7 +177,7 @@ import MaqsTestSupport
         // Partly installed: what is there, not what the release lists.
         #expect(bytes(layers: [.trails, .places, .curvature], installed: current) == current.bytes)
 
-        let old = InstalledPack(id: id, release: "data-old", files: [.trails: [
+        let old = InstalledPack(id: id, names: nil, bbox: nil, release: "data-old", files: [.trails: [
             InstalledFile(url: URL(filePath: "/x/old.sqlite"), role: nil, schemaVersion: 1,
                           sha256: String(repeating: "0", count: 64), bytes: 7, dataDate: nil)]], bundled: false)
         let trailsBytes = try manifest.testEntries(.trails).reduce(0) { $0 + $1.bytes }
@@ -189,7 +189,7 @@ import MaqsTestSupport
     @Test("a bundled pack is installed and never updatable")
     func bundled() throws {
         let id = PackID.base("triveneto")
-        let bundled = InstalledPack(id: id, release: "bundled", files: [.basemap: [
+        let bundled = InstalledPack(id: id, names: nil, bbox: nil, release: "bundled", files: [.basemap: [
             InstalledFile(url: URL(filePath: "/app/base.pmtiles"), role: nil, schemaVersion: 1, sha256: nil, bytes: 1, dataDate: nil)]], bundled: true)
         let catalog = build(layers: [.basemap], installed: [id: bundled])
         #expect(catalog.pack(id)?.status == .installed(release: "bundled"))

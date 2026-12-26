@@ -36,7 +36,7 @@ import Testing
     }
 
     private var region: InstalledPack {
-        InstalledPack(id: .region("test"), release: "data-ci", files: [
+        InstalledPack(id: .region("test"), names: nil, bbox: nil, release: "data-ci", files: [
             .basemap: [file("test-basemap.v1.pmtiles")],
             .terrain: [file("test-terrain.v1.pmtiles")],
             .landcover: [file("test-landcover.v1.pmtiles")],
@@ -47,7 +47,8 @@ import Testing
     }
 
     private var base: InstalledPack {
-        InstalledPack(id: .base("triveneto"), release: "bundled", files: [.basemap: [file("base.pmtiles")]], bundled: true)
+        InstalledPack(id: .base("triveneto"), names: nil, bbox: nil, release: "bundled",
+                      files: [.basemap: [file("base.pmtiles")]], bundled: true)
     }
 
     private func info(_ name: String, minZoom: Int = 0, maxZoom: Int = 14) -> (URL, ArchiveInfo) {

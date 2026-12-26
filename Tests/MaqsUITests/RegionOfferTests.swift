@@ -56,7 +56,7 @@ import Testing
                 url: URL(filePath: "/x/\($0.file)"), role: $0.role, schemaVersion: 1, sha256: $0.sha256, bytes: $0.bytes,
                 dataDate: $0.dataDate)
         }
-        return InstalledPack(id: .region(id), release: "data-ci", files: [.trails: files], bundled: false)
+        return InstalledPack(id: .region(id), names: nil, bbox: nil, release: "data-ci", files: [.trails: files], bundled: false)
     }
 
     private func status(_ catalog: Catalog, _ id: String,
@@ -90,7 +90,7 @@ import Testing
         let base = try catalog()
         var pack = try installedPack("veneto", in: base)
         pack = InstalledPack(
-            id: pack.id, release: "data-old",
+            id: pack.id, names: pack.names, bbox: pack.bbox, release: "data-old",
             files: pack.files.mapValues { $0.map { InstalledFile(url: $0.url, role: $0.role, schemaVersion: 1, sha256: "00", bytes: $0.bytes, dataDate: $0.dataDate) } },
             bundled: false)
         let outdated = try catalog(installed: [.region("veneto"): pack])

@@ -116,7 +116,7 @@ if let pack = await maqs.installedPack(.region("veneto")) {
 }
 ```
 
-`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed.
+`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed. A region that a later release drops is no longer in the catalog, but stays installed and in `maqs.state.packs`, with the `names` and `bbox` it was installed with, so your app can still list and remove it.
 
 A region can be hundreds of megabytes. `install(_:)` downloads it over any network, `install(_:network: .unmetered)` only over networks the system does not call expensive, so neither over mobile data nor over a personal hotspot. With a background session the download waits for such a network, and the pack shows `downloading` meanwhile; with a foreground session it fails. An install that is already running keeps its choice: to change it, call `cancelInstall` and install again.
 
@@ -522,7 +522,8 @@ MaqsCore/
 │   ├── StorageLayout.swift        # every path under the storage root; nothing else builds a path
 │   ├── PackStore.swift            # the storage root: out of backups, pack.json, atomic moves
 │   ├── FileProtection.swift       # marks a file readable while the phone is locked
-│   ├── PackRecord.swift           # one installed file as pack.json records it, by relative path
+│   ├── PackRecord.swift           # pack.json: one pack's installed files by relative path, a region's
+│   │                              #   names and box
 │   ├── UnsupportedFormatVersion.swift # a pack.json or .meta.json in a format a newer package wrote
 │   └── CachedDocument.swift       # a fetched document and its metadata, written atomically
 ├── Public/                        # the types the API takes and returns
@@ -536,7 +537,8 @@ MaqsCore/
 │   ├── DownloadNetwork.swift      # which networks an install may download over: any, or no metered one
 │   ├── DownloadProgress.swift     # bytes received and expected, over every file of a pack
 │   ├── DiskUsage.swift            # bytes the package keeps on disk
-│   ├── InstalledPack.swift        # an installed pack's files per layer, downloaded or bundled by the app
+│   ├── InstalledPack.swift        # an installed pack's files per layer, downloaded or bundled by the app,
+│   │                              #   and a region's names and box
 │   ├── InstalledFile.swift        # one file of an installed pack, for MaqsTerrain and MaqsData to open
 │   ├── OnlineSources.swift        # the online tile providers from sources.json, per layer, in priority order
 │   ├── TileSource.swift           # one provider entry of sources.json, verbatim

@@ -183,7 +183,8 @@ struct PackStore: Sendable {
                               schemaVersion: $0.schemaVersion, sha256: $0.sha256, bytes: $0.bytes, dataDate: $0.dataDate)
             }
         }
-        return InstalledPack(id: record.id, release: record.release, files: files, bundled: false)
+        return InstalledPack(id: record.id, names: record.names, bbox: record.bbox, release: record.release, files: files,
+                             bundled: false)
     }
 
     /// Cleans every pack directory. Call it at launch only: it must not race an install.

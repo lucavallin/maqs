@@ -39,9 +39,10 @@ struct Installer: Sendable {
     let session: DownloadSession
 
     /// Decides what to download. Throws `layerUnreadable` before any request when a configured layer offers no
-    /// version this package reads.
-    static func plan(id: PackID, release: String, selections: [Layer: ReadableVersions.Selection],
-                     existing: PackRecord?) throws -> Plan {
+    /// version this package reads. `region` is the pack's entry in the manifest, `nil` for a base pack: the record takes
+    /// its names and box from there, never from `existing`.
+    static func plan(id: PackID, release: String, region: ManifestRegion?,
+                     selections: [Layer: ReadableVersions.Selection], existing: PackRecord?) throws -> Plan {
         var jobs: [FileJob] = []
         // Starts from every installed layer: a layer left out here would be deleted by the sweep after the install.
         var files = existing?.files ?? [:]
@@ -60,7 +61,9 @@ struct Installer: Sendable {
                 }
             }
         }
-        return Plan(id: id, release: release, jobs: jobs, record: PackRecord(id: id, release: release, files: files))
+        let record = PackRecord(id: id, release: release, files: files, names: PackRecord.usable(region?.name ?? [:]),
+                                bbox: region.flatMap { BoundingBox($0.bbox) })
+        return Plan(id: id, release: release, jobs: jobs, record: record)
     }
 
     /// Runs `plan`. Throws `DownloadError` for a transfer, size, checksum or cancellation failure or a download that
