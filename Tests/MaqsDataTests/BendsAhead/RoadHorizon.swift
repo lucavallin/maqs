@@ -1,7 +1,7 @@
 import CoreLocation
 @testable import MaqsData
 
-/// The road ahead of a place as lines, for the bends-ahead prototype: the likeliest way on, or every way on.
+/// The road ahead of a place, for the bends-ahead prototype: the package's own answer, and every way on beside it.
 struct RoadHorizon {
     typealias Leg = SimulatedRide.Leg
 
@@ -13,33 +13,34 @@ struct RoadHorizon {
         var length: Double { legs.reduce(0) { $0 + $1.length } }
     }
 
-    /// What a bend belongs to, as far as the data tells.
-    enum Setting { case road, junction, roundabout }
-
     struct Ahead {
         let bend: Bend
         /// Metres ahead of the user; `entry` is negative inside the bend.
         let entry: Double
         /// Whether a fork lies between the user and the tightest part.
         let afterFork: Bool
-        let setting: Setting
+        let setting: UpcomingBend.Setting
     }
 
-    /// Metres of road behind the user that are looked at too, for a bend the user is already in.
-    static let behind = 80.0
-    /// Metres past the distance asked for, so that a bend that starts before it is seen whole.
-    static let margin = 150.0
     /// The most ways on that are followed at once.
     static let mostPaths = 64
 
     let files: [LayerFile]
 
-    /// The likeliest way on, by the walk `cornersAhead` uses.
-    func likeliest(from road: RoadGraph.Road, _ direction: TravelDirection, at along: Double, distance: Double) throws -> Path {
+    /// The bends of the likeliest way on, as `cornersAhead` gives them.
+    func likeliest(
+        from road: RoadGraph.Road, _ direction: TravelDirection, at along: Double, distance: Double
+    ) throws -> [Ahead] {
         files.budget?.restart()
-        var walk = LookaheadWalk(files: files, distance: distance, findsBends: false)
-        let ahead = try walk.run(from: road.stored, direction: direction, along: along)
-        return Self.path(of: ahead, distance: distance)
+        var walk = LookaheadWalk(files: files, distance: distance)
+        return try walk.run(from: road.stored, direction: direction, along: along).bends.map { bend in
+            Ahead(
+                bend: Bend(
+                    turn: bend.turn, angle: bend.angle, radius: bend.radius,
+                    entry: bend.entry, tightest: bend.tightest, exit: bend.exit,
+                    vertexCount: bend.vertexCount, peak: (0, 0), coordinate: bend.coordinate),
+                entry: bend.entry, afterFork: bend.afterFork, setting: bend.setting)
+        }
     }
 
     /// The corners `cornersAhead` gives today, with the radius the files hold. They carry no angle.
@@ -60,6 +61,7 @@ struct RoadHorizon {
         }
     }
 
+    /// The legs and forks of a walk's answer, for the trips.
     static func path(of ahead: Lookahead, distance: Double) -> Path {
         let end = if case .noContinuation(let at) = ahead.end { at } else { distance }
         var path = Path(forks: ahead.forks.map(\.distance).filter { $0 < end })
@@ -112,7 +114,7 @@ struct RoadHorizon {
     func bends(on path: Path, in graph: inout RoadGraph) throws -> [Ahead] {
         guard let first = path.legs.first, let start = try graph.road(first.road) else { return [] }
         let back = first.direction == .forward
-            ? max(0, first.from - Self.behind) : min(start.segment.length, first.from + Self.behind)
+            ? max(0, first.from - LookaheadWalk.behind) : min(start.segment.length, first.from + LookaheadWalk.behind)
         let behind = abs(first.from - back)
         var line = behind > 0.05 ? SimulatedRide.piece(of: start.segment.geometry, from: back, to: first.from) : []
         var ends: [(distance: Double, isRoundabout: Bool)] = []

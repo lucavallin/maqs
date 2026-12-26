@@ -135,14 +135,15 @@ struct BendsAheadTrial {
 
             // What an app might do with the answer: speak of a bend the driver can't take at the pace they like, early
             // enough to brake to a stop.
-            let distance = Self.reach(speed: lastSpeed, bend: 0) + RoadHorizon.margin + moved
+            let asked = Self.reach(speed: lastSpeed, bend: 0) + moved
+            // The package walks on past the distance by itself; the other two sources don't.
+            let distance = asked + LookaheadWalk.beyond
             graph.startStep()
             guard let road = try graph.road(position.segment.id) else { continue }
             var likeliest: [RoadHorizon.Ahead] = []
             aheadTimes.append(milliseconds(try clock.measure {
-                let path = try horizon.likeliest(
-                    from: road, position.direction, at: position.along, distance: distance)
-                likeliest = try horizon.bends(on: path, in: &graph)
+                likeliest = try horizon.likeliest(
+                    from: road, position.direction, at: position.along, distance: asked)
             }))
             let published = try horizon.published(
                 from: road, position.direction, at: position.along, distance: distance, in: &graph)

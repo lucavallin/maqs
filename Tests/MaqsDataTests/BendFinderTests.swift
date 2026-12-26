@@ -13,14 +13,15 @@ import Testing
     /// The longest chord that lies within ``BendFinder/tolerance`` of an arc.
     private func sparse(_ radius: Double) -> Double { (8 * BendFinder.tolerance * radius).squareRoot() }
 
-    @Test(arguments: [(12.0, 180.0), (20, 60), (20, 90), (64, 120), (100, 60)])
-    func theRadiusIsTheArcs(radius: Double, angle: Double) throws {
+    /// To a quarter, and to a third for the shortest: hardly more than the 45° the radius is measured over.
+    @Test(arguments: [(12.0, 180.0, 4.0), (20, 60, 3), (20, 90, 4), (64, 120, 4), (100, 60, 4)])
+    func theRadiusIsTheArcs(radius: Double, angle: Double, part: Double) throws {
         for step in [6, sparse(radius)] {
             for side in [1.0, -1] {
                 let found = bends(step: step, [(150, 0), (radius, side * angle), (150, 0)])
                 #expect(found.count == 1)
                 let bend = try #require(found.first)
-                #expect(abs(bend.radius - radius) < radius / 3, "a point every \(step) m")
+                #expect(abs(bend.radius - radius) < radius / part, "a point every \(step) m")
                 #expect(abs(bend.angle - angle) < 5)
                 #expect(bend.turn == (side > 0 ? .left : .right))
                 // Where the arc meets a straight, its last point speaks for no more road than half the way to the next.
@@ -115,7 +116,10 @@ import Testing
     @Test func aStraightDrawnWithAJitterIsNoLongBend() {
         // 0.2 m to either side every 10 m: 4.6° left, 4.6° right, and so on.
         let jitter = (0...40).map { (x: 10 * Double($0), y: $0.isMultiple(of: 2) ? 0.2 : -0.2) }
-        #expect(BendFinder.bends(on: DrawnLine.coordinates(jitter)).allSatisfy { $0.angle > 0 && $0.angle < 10 })
+        let found = BendFinder.bends(on: DrawnLine.coordinates(jitter))
+        #expect(found.allSatisfy { $0.angle > 0 && $0.angle < 10 })
+        // Where rounding makes one turn a hair smaller than its neighbours, two or three of them become one: 30 or 50 m.
+        #expect(found.allSatisfy { $0.exit - $0.entry < 60 })
     }
 
     @Test func aGentleCurveIsNoBend() {

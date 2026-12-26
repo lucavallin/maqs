@@ -802,10 +802,12 @@ Tests/
 │   │                               #   files with long texts and in time, the order of rows, errors, the synthetic files'
 │   │                               #   schema against the fixtures; QueryMeasurement prints timings
 │   ├── BendsAhead/                 # the prototype behind docs/superpowers/specs/2026-12-26-bends-ahead-design.md,
-│   │                               #   off unless MAQS_BENDS is set: RoadHorizon (the lines ahead), RidePlanner and SimulatedRide (made-up trips), DrawnRoads
+│   │                               #   off unless MAQS_BENDS is set: RoadHorizon (the package's bends ahead, and those
+│   │                               #   of every way on), RidePlanner and SimulatedRide (made-up trips), DrawnRoads
 │   │                               #   (drawn ones), BendsAheadTrial (counts), BendsAheadMeasurement (prints them)
 │   └── Support/                    # LayerFileWriter (+Database, +RTree) and LayerFileRows, RoadNetwork,
-│                                   #   DrawnLine, SyntheticTrace, the lookahead networks and expectWalk, Polyline6Encoder, DataGolden
+│                                   #   DrawnLine, SyntheticTrace, the lookahead networks and expectWalk,
+│                                   #   Polyline6Encoder, DataGolden
 ├── MaqsPMTilesTests/               # the archive, directories, tile ids, gzip, against the pipeline's goldens;
 │                                   #   the test writer's tile check
 └── MaqsUITests/                    # the style assembler, the palette, bundled assets, credits, areas, lines,

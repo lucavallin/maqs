@@ -49,12 +49,18 @@ struct BendsAheadMeasurement {
         var held = 3.0
     }
 
-    static func trial(_ row: Row, seed: UInt64, matching: [URL]? = nil, hidden: Set<RoadSegment.ID> = []) async throws -> BendsAheadTrial {
-        let planner = try RidePlanner(urls: files)
+    /// - Parameters:
+    ///   - urls: The files the trips are planned on, all of them by default.
+    ///   - matching: The files the matcher reads, `urls` by default.
+    static func trial(
+        _ row: Row, seed: UInt64, on urls: [URL]? = nil, matching: [URL]? = nil, hidden: Set<RoadSegment.ID> = []
+    ) async throws -> BendsAheadTrial {
+        let urls = try urls ?? files
+        let planner = try RidePlanner(urls: urls)
         var graph = RoadGraph(files: planner.files)
-        let matchFiles = try LayerFile.openAll(matching ?? Self.files, as: .curvature)
+        let matchFiles = try LayerFile.openAll(matching ?? urls, as: .curvature)
         var matchGraph = RoadGraph(files: matchFiles)
-        let roads = try Roads(files: matching ?? Self.files)
+        let roads = try Roads(files: matching ?? urls)
         var trial = BendsAheadTrial()
         trial.held = row.held
         for trip in 0..<trips {
@@ -127,23 +133,25 @@ struct BendsAheadMeasurement {
         }
     }
 
+    /// On the first of the files only: the trips have to be on the roads that are hidden.
     @Test("a street the files leave out, and an answer that is not carried on") func hiddenStreets() async throws {
         let directory = try TemporaryDirectory()
         defer { withExtendedLifetime(directory) {} }
         let copy = directory.url.appendingPathComponent("hidden-curvature.v1.sqlite")
-        try FileManager.default.copyItem(at: try #require(Self.files.first), to: copy)
+        let region = try #require(Self.files.first)
+        try FileManager.default.copyItem(at: region, to: copy)
         let hidden = try Self.hide(in: copy)
         let drifting = SimulatedRide.Error(metres: 5, drifts: true)
         for cruise in Self.speeds {
             let row = Row(name: "streets", cruise: cruise, error: drifting, choice: .any)
-            let trial = try await Self.trial(row, seed: 5_000, matching: [copy], hidden: hidden)
+            let trial = try await Self.trial(row, seed: 5_000, on: [region], matching: [copy], hidden: hidden)
             Self.report(row, trial)
             print("HIDDEN | \(Int(cruise)) | \(Int(trial.hiddenMetres / 1_000)) km | a road named"
                 + " \(Self.share(trial.hiddenNamed, trial.hiddenFixes)) of the fixes | false bends \(trial.hiddenFalse)")
         }
         for (name, held) in [("carried on for 3 s", 3.0), ("not carried on", 0)] {
             let row = Row(name: name, cruise: 60, error: .init(metres: 10, drifts: true), choice: .leaving(0.1), held: held)
-            Self.report(row, try await Self.trial(row, seed: 1_000))
+            Self.report(row, try await Self.trial(row, seed: 1_000, on: [region]))
         }
     }
 

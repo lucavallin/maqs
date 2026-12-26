@@ -232,6 +232,21 @@ import Testing
         }
     }
 
+    @Test func tenKilometresOfBendsStayInTheBudget() async throws {
+        // A bend every 60 m, drawn with a vertex every 5 m.
+        let nodes = (0...2_000).map { index in
+            let x = 5 * Double(index)
+            return (id: Int64(index + 1), x: x, y: 25 * sin(x / 20))
+        }
+        let roads = try Roads(files: [try file([Way(100, nodes)])])
+        let segment = try #require(try await roads.segment(100))
+        let position = RoadPosition(segment: segment, direction: .forward, along: 0)
+        let ahead = try await roads.cornersAhead(from: position, distance: 10_000)
+        #expect(ahead.end == .reachedDistance)
+        #expect(ahead.bends.count > 100)
+        #expect(ahead.bends.allSatisfy { $0.radius < 100 })
+    }
+
     @Test func theRoadsNearAPositionHaveALimit() async throws {
         let roads = try Roads(files: [file(Self.roads + roundTheOrigin(200))], limit: 100_000)
         await #expect { _ = try await roads.segments(near: RoadNetwork.origin) } throws: { isOverTheLimit($0) }

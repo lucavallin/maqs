@@ -103,6 +103,30 @@ import Testing
         #expect(result?.end == .reachedDistance)
     }
 
+    @Test("what the bends add to a lookahead is measured")
+    func bends() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "roads.sqlite")
+        try Self.denseWay().write(to: url, junctions: .derived)
+        let files = try LayerFile.openAll([url], as: .curvature)
+        let start = try #require(try SegmentRows.lookUp(1_000, in: files))
+        var medians: [Double] = []
+        for findsBends in [false, true] {
+            var samples: [Double] = []
+            for _ in 0..<100 {
+                files.budget?.restart()
+                let clock = ContinuousClock()
+                let began = clock.now
+                var walk = LookaheadWalk(files: files, distance: 1_000, findsBends: findsBends)
+                let result = try walk.run(from: start, direction: .forward, along: 0)
+                samples.append(Self.milliseconds(clock.now - began))
+                #expect(result.end == .reachedDistance)
+            }
+            medians.append(samples.sorted()[50])
+        }
+        print("lookahead 1 km, one 3 km way: median \(medians[0]) ms, with the bends \(medians[1]) ms")
+    }
+
     @Test("a narrow cone is measured")
     func narrowCone() async throws {
         let directory = try TemporaryDirectory()
