@@ -32,6 +32,16 @@ final class FrameWatcher: MapDelegateProxy {
     }
 }
 
+/// Has a test change the map right after a style has loaded, in the same turn, so before any frame of the new style.
+final class StyleWatcher: MapDelegateProxy {
+    var onLoad: () -> Void = {}
+
+    @objc(mapView:didFinishLoadingStyle:) func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+        delegate.mapView?(mapView, didFinishLoading: style)
+        onLoad()
+    }
+}
+
 /// Has a test look at the map at the end of every frame that leaves it idle, once the map's own delegate has heard of it.
 /// MapLibre sends an idle from inside the frame, so no tile has changed since that frame was drawn.
 final class IdleWatcher: MapDelegateProxy {

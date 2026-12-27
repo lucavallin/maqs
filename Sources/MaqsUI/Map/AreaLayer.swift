@@ -28,11 +28,12 @@ import UIKit
     /// What the source's states say, by area. A state goes before the data, so one that was set has to be set again
     /// whenever the look is another.
     private var states: [MapArea.ID: AreaLook]
-    /// The edges the style has layers for, from the bottom up.
+    /// The edges the style has layers for, from the bottom up. One without areas is only there until the tiles no longer
+    /// have what it drew.
     private var edges: [AreaEdges] = []
     /// Whether a frame has been drawn since the style loaded. Before, MapLibre has not made its own source of the new
     /// style's yet, and drops a state or sets it on the old one.
-    private var hasDrawn = false
+    private(set) var hasDrawn = false
 
     /// Takes over `style`, which `mapView` just loaded, from `previous`, the layer of the style before: a source with the
     /// same name keeps its states over a load. Nil when it has no areas layer, which every assembled style has.
@@ -94,23 +95,46 @@ import UIKit
 
     /// Gives the style the layers the areas' edges need. A layer that stays keeps its place and what it has drawn until
     /// its tiles are laid out for the new filter, so an edge does not vanish while another area gets one.
+    ///
+    /// A layer no area needs any more stays too, with none of them in its filter. MapLibre lays out a tile for all layers at
+    /// once, so it goes on drawing the old edge up to the frame that has the new one, where a layer taken out of the style
+    /// would be gone at once. ``didBecomeIdle()`` takes it out.
     private func showEdges(of areas: [MapArea], in style: MLNStyle) {
         let wanted = AreaPaint.edges(of: areas)
-        guard wanted != edges else { return }
+        guard wanted != edges.filter({ !$0.areas.isEmpty }) else { return }
+        // A map that is never idle must not collect them.
+        if edges.count > AreaPaint.mostLayers { removeEdges(from: style) { $0.areas.isEmpty } }
         let old = Dictionary(uniqueKeysWithValues: edges.map { ($0.look, $0) })
+        let looks = Set(wanted.map(\.look))
+        let left = edges.filter { !looks.contains($0.look) }.map { AreaEdges(look: $0.look, areas: []) }
+        let next = (wanted + left).sorted { $0.look < $1.look }
         var below = layer
-        for edge in wanted {
+        for edge in next {
             let present = old[edge.look].flatMap { style.layer(withIdentifier: $0.look.layerID) as? MLNLineStyleLayer }
             let line = present ?? edgeLayer(edge.look)
             if present == nil || old[edge.look] != edge { line.predicate = NSPredicate(mglJSONObject: edge.filter) }
             if present == nil { style.insertLayer(line, above: below) }
             below = line
         }
-        let looks = Set(wanted.map(\.look))
-        for edge in edges where !looks.contains(edge.look) {
-            if let line = style.layer(withIdentifier: edge.look.layerID) { style.removeLayer(line) }
+        edges = next
+    }
+
+    /// Takes the layers out of the style that no area needs any more, once the tiles in view have nothing of theirs. The
+    /// first idle can come before the tiles are laid out again, so the tiles are asked; the new ones end in an idle too.
+    func didBecomeIdle() {
+        guard let style, mapView.style === style, edges.contains(where: \.areas.isEmpty) else { return }
+        removeEdges(from: style) { edge in
+            edge.areas.isEmpty
+                && mapView.visibleFeatures(in: mapView.bounds, styleLayerIdentifiers: [edge.look.layerID]).isEmpty
         }
-        edges = wanted
+    }
+
+    private func removeEdges(from style: MLNStyle, where isDone: (AreaEdges) -> Bool) {
+        edges.removeAll { edge in
+            guard isDone(edge) else { return false }
+            if let line = style.layer(withIdentifier: edge.look.layerID) { style.removeLayer(line) }
+            return true
+        }
     }
 
     /// The layer ``AreaEdges/styleLayer`` describes, without its filter.
@@ -118,6 +142,7 @@ import UIKit
         let line = MLNLineStyleLayer(identifier: look.layerID, source: source)
         line.lineColor = NSExpression(mglJSONObject: AreaPaint.edgeColor)
         line.lineWidth = NSExpression(mglJSONObject: AreaPaint.width(look.width))
+        line.lineOpacity = NSExpression(mglJSONObject: AreaPaint.edgeOpacity)
         line.lineJoin = NSExpression(forConstantValue: "round")
         if let dash = AreaPaint.dash(look) { line.lineDashPattern = NSExpression(forConstantValue: dash) }
         return line

@@ -2252,14 +2252,13 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 **Decision.**
 - **`MapArea.Edge`: a colour, a width and a dash,** drawn by line layers on the areas' own source, right above the fills and so under the roads and every line of the app. Without one nothing is added.
 - **The colours are in the areas' data, and a feature state goes before them.** The style's expression reads the state, else the data, so a map and a picture share it. A change of colour is a state per area that changed. Until the first frame after a style load MapLibre drops states, so until then a change hands the outlines over again.
-- **One layer per width and dash, thin ones first.** MapLibre has no dash per feature. A width could be a state as well, but neighbours share a border, and in one layer the later one's edge covers the middle of a wide one that marks a choice. So a width or a dash that changes costs a layout of the tiles in view, not the outlines.
-- **An edge is at most a 24th of its area on the screen, and nothing under 8 points.** The size is the side of a square as large as the largest polygon, so a long valley and an archipelago come out as what they look like. 12 points across have half a point, 48 points two.
+- **One layer per width and dash, thin ones first.** MapLibre has no dash per feature. A width could be a state as well, but neighbours share a border, and in one layer the later one's edge covers the middle of a wide one that marks a choice. So a width or a dash that changes costs a layout of the tiles in view, not the outlines. There are 16 layers at most, and an edge of any further look is drawn as the nearest of the first 16: an app that works a width out per area would otherwise get thousands. A layer that loses its last area stays until the tiles are laid out without it, so no frame is without the edge.
+- **An edge is at most a 24th of its area on the screen, and hidden under 8 points at a whole zoom.** Between two whole zooms MapLibre blends the values of both, so an edge fades in there: none under 4 points, all of it from 16. An opacity hides it and not a width of 0, by which the shader would divide a dash. The size is the side of a square as large as the largest polygon, so a long valley and an archipelago come out as what they look like. 12 points across have half a point, 48 points two.
 
 **Consequences.**
 - A colour costs what the changed areas cost, not what all of them do.
 - MapLibre keeps the vertices of the areas in memory after it has drawn them, because a state can rewrite them.
-- An app that gives every area a width of its own gets as many layers. The documentation says to tell areas apart by colour.
-- An area's edge lies half outside it, and a tap there is the neighbour's.
+- An area's edge lies half outside it, and a tap there is the neighbour's, or nobody's on an outer border: a border is shared.
 - The outlines cost a little more to hand over: for 2,000 areas of 100 points the GeoJSON grows from 7.7 to 8.0 MB and takes 53 instead of 49 ms to build in an optimised build on an M1 Pro.
 
 **Rejected.**

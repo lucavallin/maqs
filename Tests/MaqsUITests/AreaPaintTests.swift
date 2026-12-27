@@ -20,16 +20,24 @@ import Testing
 
     // MARK: The app's values
 
-    @Test(arguments: [(2, 2), (0.5, 0.5), (0, 0.25), (-3, 0.25), (90, 20), (.nan, 1), (.infinity, 1)] as [(Double, Double)])
+    @Test(arguments: [(2, 2), (0.5, 0.5), (0, 0.25), (-3, 0.25), (90, 20), (.nan, 1), (.infinity, 1),
+                      (1.1, 1), (1.13, 1.25)] as [(Double, Double)])
     func anEdgesWidthStaysWithinItsRange(given: Double, drawn: Double) {
         #expect(MapArea.Edge(width: given).width == drawn)
     }
 
-    /// An odd number of lengths is gone through twice, as Core Graphics does; a dash MapLibre could not draw is none.
+    /// An odd number of lengths is gone through twice, as Core Graphics does; a dash MapLibre could not draw is none. The
+    /// lengths are quarters of a point like the width, 100 points at most and eight in all.
     @Test(arguments: [([], []), ([4, 2], [4, 2]), ([3], [3, 3]), ([1, 2, 3], [1, 2, 3, 1, 2, 3]), ([0, 4], [0, 4]),
-                      ([0, 0], []), ([-1, 2], []), ([.nan, 2], []), ([4, .infinity], [])] as [([Double], [Double])])
+                      ([0, 0], []), ([-1, 2], []), ([.nan, 2], []), ([4, .infinity], []),
+                      ([1e308, 4.1], [100, 4]), ([0.1, 0.1], []), (Array(repeating: 2, count: 30), Array(repeating: 2, count: 8))] as [([Double], [Double])])
     func aDashIsOneThatCanBeDrawn(given: [Double], drawn: [Double]) {
         #expect(MapArea.Edge(dash: given).dash == drawn)
+    }
+
+    /// Two dashes that are equal have one layer id, so a change from the one to the other leaves no layer behind.
+    @Test func aDashHasNoNegativeZero() {
+        #expect(MapArea.Edge(dash: [-0.0, 4]).dash.map(\.sign) == [.plus, .plus])
     }
 
     /// The initialiser without an edge is the one from before.
@@ -71,6 +79,24 @@ import Testing
         #expect(edges.allSatisfy { $0.look.layerID.hasPrefix("maqs-areas-edge-") })
     }
 
+    /// However many widths and dashes an app comes up with, the map gets no more than 16 layers. The first 16 are drawn as
+    /// they are, and any other as the nearest of them: a dashed one dashed, and of those by the width.
+    @Test func thereAreNoMoreThanSixteenLayers() {
+        let first = (1...15).map { area("solid\($0)", MapArea.Edge(width: Double($0))) }
+            + [area("dashed", MapArea.Edge(width: 1, dash: [4, 2]))]
+        #expect(AreaPaint.edges(of: first).count == 16)
+        let more = [area("wide", MapArea.Edge(width: 20)), area("between", MapArea.Edge(width: 3.25)),
+                    area("other dash", MapArea.Edge(width: 9, dash: [1, 1])), area("known", MapArea.Edge(width: 2))]
+        let edges = AreaPaint.edges(of: first + more)
+        #expect(edges.count == 16)
+        func look(_ id: String) -> AreaEdgeLook? { edges.first { $0.areas.contains("area:\(id)") }?.look }
+        #expect(look("wide") == AreaEdgeLook(width: 15, dash: []))
+        #expect(look("between") == AreaEdgeLook(width: 3, dash: []))
+        #expect(look("other dash") == AreaEdgeLook(width: 1, dash: [4, 2]))
+        #expect(look("known") == AreaEdgeLook(width: 2, dash: []))
+        #expect(edges.map(\.areas.count).reduce(0, +) == 20, "every area has its edge")
+    }
+
     /// As with the fill, the last of two areas with one id decides, also when it has no edge.
     @Test func ofTwoAreasWithOneIDTheLastsEdgeIsDrawn() {
         let (thin, wide) = (area("a", MapArea.Edge(width: 1)), area("a", MapArea.Edge(width: 3)))
@@ -109,14 +135,36 @@ import Testing
         #expect(abs(try across([[square(20, 0, side: side)], [square(10, 0, side: 4 * side).reversed()]]) - 4) < 0.01)
     }
 
-    /// The edge of a shape some points across: none on a speck, half a point on 12 points, never more than a 24th of the
-    /// shape, and what the app asked for from there on.
-    @Test(arguments: [(7, 0), (8, 8.0 / 24), (12, 0.5), (24, 1), (47, 47.0 / 24), (48, 2), (500, 2)] as [(Double, Double)])
+    /// The edge of a shape some points across: half a point on 12 points, never more than a 24th of the shape, and what the
+    /// app asked for from there on.
+    @Test(arguments: [(7, 7.0 / 24), (8, 8.0 / 24), (12, 0.5), (24, 1), (47, 47.0 / 24), (48, 2), (500, 2)] as [(Double, Double)])
     func anEdgesWidthFollowsTheSizeOfTheShape(across: Double, drawn: Double) throws {
         let expression = try #require(AreaPaint.width(2) as? [Any])
         for zoom in [0, 7, 14, 22] {
             let atZoomZero = across / pow(2, Double(zoom))
             #expect(abs(try value(expression, zoom: zoom, across: atZoomZero) - drawn) < 1e-9, "zoom \(zoom)")
+        }
+    }
+
+    /// From 8 points across at a whole zoom an area has its edge, and below that none, which its width does not say.
+    @Test(arguments: [(0, 0), (7.9, 0), (8, 1), (500, 1)] as [(Double, Double)])
+    func anEdgeIsOnlyDrawnOnAnAreaWithRoomForIt(across: Double, drawn: Double) throws {
+        for zoom in [0, 7, 14, 22] {
+            #expect(try value(AreaPaint.edgeOpacity, zoom: zoom, across: across / pow(2, Double(zoom))) == drawn)
+        }
+    }
+
+    /// A layer that has lost its areas is kept for a moment, and MapLibre takes no `match` without a label.
+    @Test func aLayerWithoutAreasDrawsNone() {
+        let left = AreaEdges(look: AreaEdgeLook(width: 1, dash: []), areas: [])
+        #expect(json(left.filter) == #"["match",["get","maqs_id"],["none"],true,false]"#)
+        #expect(!AreaFeatures.key("").hasPrefix("none") && AreaFeatures.key("none") != "none")
+    }
+
+    /// MapLibre's shader divides a dash by the width at the whole zoom below without looking whether that is 0.
+    @Test(arguments: [0, 1e-12, 0.001, 6]) func anEdgesWidthIsNeverNothing(across: Double) throws {
+        for zoom in 0...24 {
+            #expect(try value(AreaPaint.width(2), zoom: zoom, across: across / pow(2, Double(zoom))) > 0.005, "zoom \(zoom)")
         }
     }
 
@@ -143,6 +191,7 @@ import Testing
             try #require(test.first as? String == "<")
             let holds = try value(test[1], zoom: zoom, across: across) < value(test[2], zoom: zoom, across: across)
             return try argument(holds ? 2 : 3)
+        case "max": return max(try argument(1), try argument(2))
         case "min": return min(try argument(1), try argument(2))
         case "*": return try argument(1) * argument(2)
         case "get":

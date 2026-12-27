@@ -454,6 +454,7 @@ extension MaqsMapView {
 
         func mapViewDidBecomeIdle(_ mapView: MLNMapView) {
             idlesSinceStyleLoad += 1
+            areaLayer?.didBecomeIdle()
             noteTilesCovered(moved: false)
             // The frame this asks for ends in the next idle, which finds nothing to do.
             if markerOrder.becameIdle() { restoreMarkerOrder() }

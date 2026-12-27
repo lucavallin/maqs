@@ -69,11 +69,15 @@ extension SharedGatewaySuite {
 
         /// The ids the loaded style draws an edge for, each as the source writes it.
         private func edged(_ host: MapHost) throws -> Set<String> {
-            let layer = try #require(host.mapView.style?.layers.first { $0.identifier.hasPrefix("maqs-areas-edge-") } as? MLNLineStyleLayer)
-            // The filter as MapLibre gives it back: the `match`, and that it is true.
-            let filter = try #require(layer.predicate?.mgl_jsonExpressionObject as? [Any])
-            let match = try #require(filter.compactMap { $0 as? [Any] }.first { $0.first as? String == "match" })
-            return Set(match[2] as? [String] ?? [match[2] as? String ?? "no label"])
+            let layers = try #require(host.mapView.style).layers.filter { $0.identifier.hasPrefix("maqs-areas-edge-") }
+            let ids = try layers.flatMap { layer -> [String] in
+                // The filter as MapLibre gives it back: the `match`, and that it is true.
+                let filter = try #require((layer as? MLNLineStyleLayer)?.predicate?.mgl_jsonExpressionObject as? [Any])
+                let match = try #require(filter.compactMap { $0 as? [Any] }.first { $0.first as? String == "match" })
+                return match[2] as? [String] ?? [match[2] as? String ?? "no label"]
+            }
+            // The label of a layer that is about to go.
+            return Set(ids).subtracting(["none"])
         }
 
         /// Lets the map draw a change of the style. After new outlines the next idle can come too early (`MapHost.redraw`).
@@ -106,7 +110,8 @@ extension SharedGatewaySuite {
             host.setInterfaceStyle(.dark)
 
             try await waitUntil { coordinator.styleLoads > loads && coordinator.loadedStyle == map.styles?.dark }
-            try await waitUntil { coordinator.idlesSinceStyleLoad > 0 }
+            // MapLibre keeps the old tiles until those with the new data are ready, and can be idle in between.
+            for _ in 0..<300 where try fill(host, "own") != "rgba(0,0,255,0.5)" { try await waitForNextIdle(host) }
             #expect(try fill(host, "own") == "rgba(0,0,255,0.5)")
         }
 

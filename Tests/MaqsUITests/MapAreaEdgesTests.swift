@@ -69,9 +69,7 @@ extension SharedGatewaySuite {
                             sourceLocation: SourceLocation = #_sourceLocation) async throws {
             for _ in 0..<300 {
                 if pixels.frames > 0, try color(host, pixels, right, up) == wanted { return }
-                let frames = pixels.frames
-                host.mapView.triggerRepaint()
-                try await waitUntil { pixels.frames > frames }
+                try await nextFrame(host, pixels)
             }
             #expect(try color(host, pixels, right, up) == wanted, sourceLocation: sourceLocation)
         }
@@ -82,6 +80,20 @@ extension SharedGatewaySuite {
 
         private func edgeLayers(_ host: MapHost) -> [String] {
             (host.mapView.style?.layers ?? []).map(\.identifier).filter { $0.hasPrefix("maqs-areas-edge-") }
+        }
+
+        /// Draws frames until the style has `count` layers of edges, 300 at most: one that is no longer needed stays until
+        /// the map is idle.
+        private func expectEdgeLayers(_ count: Int, _ host: MapHost, _ pixels: MapPixels,
+                                      sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            for _ in 0..<300 where edgeLayers(host).count != count { try await nextFrame(host, pixels) }
+            #expect(edgeLayers(host).count == count, sourceLocation: sourceLocation)
+        }
+
+        private func nextFrame(_ host: MapHost, _ pixels: MapPixels) async throws {
+            let frames = pixels.frames
+            host.mapView.triggerRepaint()
+            try await waitUntil { pixels.frames > frames }
         }
 
         private func tap(_ host: MapHost, _ right: Double, _ up: Double = 0) -> [MapHit] {
@@ -131,22 +143,55 @@ extension SharedGatewaySuite {
 
             map.areas = [area(.red, edge: edge(.blue, 10))]
             try await expect(Self.blue, host, pixels, -97)
-            #expect(edgeLayers(host).count == 1, "the layer of the old width is gone")
+            try await expectEdgeLayers(1, host, pixels)
 
             map.areas = [area(.red)]
             try await expect(Self.red, host, pixels, -97)
-            #expect(edgeLayers(host).isEmpty)
+            try await expectEdgeLayers(0, host, pixels)
             #expect(source.shape === shape)
         }
 
-        /// MapLibre drops a state while it has no source to keep it for, which is until the first frame of a style.
+        /// The layer of the wide edge goes only once the thin one is drawn, so no frame is without an edge.
+        @Test func anEdgeThatGetsThinnerDoesNotBlink() async throws {
+            let (host, map, pixels) = try await show { $0.areas = [area(.red, edge: edge(.blue, 10))] }
+            defer { host.close() }
+            try await expect(Self.blue, host, pixels, -97)
+            for width in [4.0, 10, 4] {
+                map.areas = [area(.red, edge: edge(.blue, width))]
+                let wanted = width == 4 ? Self.red : Self.blue
+                var frames = 0
+                while frames < 300, try color(host, pixels, -97) != wanted || edgeLayers(host).count > 1 {
+                    try await nextFrame(host, pixels)
+                    try #require(try color(host, pixels, -100) == Self.blue, "\(frames) frames after \(width) points")
+                    frames += 1
+                }
+                #expect(try color(host, pixels, -97) == wanted && edgeLayers(host).count == 1)
+            }
+        }
+
+        /// MapLibre drops a state while it has no source to keep it for, which is until the first frame of a style. The
+        /// colours change in the turn in which the style has loaded, so no frame can come first.
         @Test func aColourThatChangesBeforeTheFirstFrameIsDrawn() async throws {
             let (host, map, pixels) = try await show { $0.areas = [area(.red, edge: edge(.blue))] }
             defer { host.close() }
-            try await host.waitForStyle { _ in true }
-            map.areas = [area(.green, edge: edge(.red))]
+            try await expect(Self.red, host, pixels, 0)
+            let own = try #require(host.mapView.delegate)
+            let watcher = StyleWatcher(own)
+            host.mapView.delegate = watcher
+            defer { withExtendedLifetime(watcher) { host.mapView.delegate = own } }
+            var hadDrawn: Bool?
+            var shapes: [MLNShape?] = []
+            watcher.onLoad = {
+                hadDrawn = host.coordinator.areaLayer?.hasDrawn
+                shapes.append((try? source(host))?.shape)
+                map.areas = [area(.green, edge: edge(.red))]
+                shapes.append((try? source(host))?.shape)
+            }
+            host.setInterfaceStyle(.dark)
             try await expect(Self.green, host, pixels, 0)
             try await expect(Self.red, host, pixels, -100)
+            #expect(hadDrawn == false)
+            #expect(shapes.count == 2 && shapes[0] != nil && shapes[0] !== shapes[1], "the outlines are handed over again")
         }
 
         /// A source that has its name in the next style too keeps its states, which would hide the next style's colours.
@@ -177,6 +222,40 @@ extension SharedGatewaySuite {
             try await expect(Self.red, host, pixels, 142)
             #expect(try color(host, pixels, 127) == color(host, pixels, 120), "3 points beside it is the map")
             #expect(try color(host, pixels, 133) == Self.red, "3 points inside it is its fill")
+        }
+
+        /// The pixels of an area 6 points across at zoom 14, with 10 points of the map around it, drawn at `zoom`.
+        private func speck(at zoom: Double, dash: [Double] = []) async throws -> [Pixels.Color] {
+            let area = MapArea(id: "speck", polygons: [[ring(-3, 3, reach: 3)]], color: Color(uiColor: .red), opacity: 1,
+                               edge: edge(.blue, 2, dash: dash))
+            let (host, _, pixels) = try await show { $0.areas = [area] }
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: zoom, animated: false)
+            try await expect(Self.red, host, pixels, 0)
+            for _ in 1...3 { try await nextFrame(host, pixels) }
+            let frame = try pixels.read()
+            let middle = host.mapView.convert(center, toPointTo: host.mapView)
+            return try stride(from: -13.0, through: 13, by: 1.0 / 3).flatMap { right in
+                try stride(from: -13.0, through: 13, by: 1.0 / 3).map { up in
+                    try frame.color(at: CGPoint(x: middle.x + right, y: middle.y + up))
+                }
+            }
+        }
+
+        /// From afar a country's areas are not to be a mesh of their edges.
+        @Test func anAreaOfAFewPointsHasNoEdge() async throws {
+            let blue = try await speck(at: 14).filter { Int($0.blue) > Int($0.red) + 40 }
+            #expect(blue.isEmpty, "\(blue)")
+        }
+
+        /// Half a zoom further in the same area has some of its edge. MapLibre's shader divides the dash by the width it had
+        /// at zoom 14: were that 0, the pixels would be anything. The map is light, the fill red and the edge blue, so no
+        /// mixture of them is dark.
+        @Test func aDashOnAnAreaOfAFewPointsIsDrawnBetweenTwoZooms() async throws {
+            for zoom in [14.25, 14.5, 14.9] {
+                let dark = try await speck(at: zoom, dash: [4, 2]).filter { max($0.red, $0.green, $0.blue) < 100 }
+                #expect(dark.isEmpty, "zoom \(zoom): \(dark)")
+            }
         }
 
         @Test func aDashedEdgeHasGaps() async throws {
@@ -224,7 +303,7 @@ extension SharedGatewaySuite {
 
         // MARK: Taps
 
-        /// Half of an edge lies outside its area, where a tap is not on the area.
+        /// Half of an edge lies outside its area, where a tap is the neighbour's: a border is shared.
         @Test func aTapOnAnEdgeIsATapOnItsArea() async throws {
             let (host, _, pixels) = try await show { map in
                 map.areas = [area(.red, edge: edge(.blue, 10))]
