@@ -280,10 +280,10 @@ enum StyleAssembler {
     /// land cover, the hillshade and the water. In a style that draws none they go below the overlays.
     private static let roadLayers: Set<String> = ["bridges", "street_polygons", "streets"]
 
-    /// The app's areas. The colours are not in the data but in this layer, set with it
-    /// (``AreaFeatures/fillColor(_:)``).
+    /// The app's areas. Their edges, where they have any, are layers of their own right above this one
+    /// (``AreaPaint/edges(of:)``).
     private static var areasLayer: JSON {
-        ["id": "maqs-areas", "type": "fill", "source": "maqs-areas", "paint": ["fill-color": transparent]]
+        ["id": "maqs-areas", "type": "fill", "source": "maqs-areas", "paint": ["fill-color": AreaPaint.fillColor]]
     }
 
     /// The content's sources and their layers but for the areas': the app's lines, and the markers, which always end the

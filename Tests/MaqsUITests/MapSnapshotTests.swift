@@ -142,8 +142,8 @@ extension SharedGatewaySuite {
             #expect(color == Pixels.Color(red: 0x8A, green: 0x8F, blue: 0x96))
         }
 
-        /// A picture's areas are filled as a map's: the colour of the scheme, the hole left open, a line above the
-        /// fill.
+        /// A picture's areas are filled as a map's: the colour of the scheme, the hole left open, an edge around
+        /// it, a line above the fill.
         @Test(arguments: [false, true])
         func aStillImageShowsAreas(dark: Bool) async throws {
             func ring(_ west: Double, _ south: Double, _ east: Double, _ north: Double) -> [CLLocationCoordinate2D] {
@@ -157,7 +157,7 @@ extension SharedGatewaySuite {
             let plain = try Pixels(try await snapshotter.snapshot(request).image)
             request.areas = [
                 MapArea(id: "holed", polygons: [[ring(13.18, 46.59, 13.2, 46.61), ring(13.188, 46.598, 13.192, 46.602)]],
-                        color: adaptive, opacity: 1),
+                        color: adaptive, opacity: 1, edge: MapArea.Edge(color: Color(uiColor: .black), width: 8)),
                 MapArea(id: "tinted", polygons: [[ring(13.2, 46.59, 13.22, 46.61)]], color: adaptive, opacity: 0.5),
             ]
             request.lines = [MapLine(id: "line", coordinates: [
@@ -171,6 +171,7 @@ extension SharedGatewaySuite {
             }
             #expect(try color(drawn, 46.596, 13.19) == Pixels.Color(red: dark ? 0 : 255, green: 0, blue: dark ? 255 : 0))
             #expect(try color(drawn, 46.6, 13.19) == color(plain, 46.6, 13.19), "the hole shows the map")
+            #expect(try color(drawn, 46.6, 13.188) == Pixels.Color(red: 0, green: 0, blue: 0), "the hole has an edge too")
             #expect(try color(drawn, 46.605, 13.19) == Pixels.Color(red: 0, green: 255, blue: 0), "the line lies on the fill")
             // Half of the colour and half of the map under it.
             let (tint, ground) = (try color(drawn, 46.6, 13.21), try color(plain, 46.6, 13.21))

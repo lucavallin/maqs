@@ -5,9 +5,9 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Builds what the `maqs-areas` source and layer need from the app's areas: their outlines as GeoJSON, and their
-/// colours as one expression beside it. The outlines of a few thousand areas are megabytes and the colours a few
-/// kilobytes, so a change of colours does not touch the outlines.
+/// Builds what the `maqs-areas` source needs from the app's areas: their outlines with their colours as GeoJSON, and the
+/// colours alone for when nothing else changes. The outlines of a few thousand areas are megabytes, so a change of colours
+/// does not touch them.
 enum AreaFeatures {
     /// The areas' outlines in the areas' order, which is the order they are drawn in: of two with one id only the last,
     /// and none for an area with nothing to draw.
@@ -15,28 +15,31 @@ enum AreaFeatures {
         GeoJSONInput.lastWins(areas, id: \.id).compactMap(AreaOutline.init)
     }
 
-    /// An area's id as the source's `maqs_id` and the labels of ``fillColor(_:)`` carry it. MapLibre takes an array in
-    /// an expression for a call of the operator its first text names, and raises an exception Swift cannot catch when
-    /// the rest does not fit: `["at"]`, the labels of a colour that only the area "at" has. No operator starts with
+    /// An area's id as the source has it, twice, and as a filter names it (``AreaEdges/filter``). MapLibre takes an array
+    /// in an expression for a call of the operator its first text names, and raises an exception Swift cannot catch when
+    /// the rest does not fit: `["at"]`, the filter of an edge that only the area "at" has. No operator starts with
     /// this prefix. MapLibre also compares bytes where Swift takes two spellings of an accent for one id, so there is
     /// one.
     static func key(_ id: MapArea.ID) -> String {
         "area:" + id.precomposedStringWithCanonicalMapping
     }
 
-    /// One `MultiPolygon` feature per outline with its area's ``key(_:)`` as `maqs_id`.
+    /// One `MultiPolygon` feature per outline, with its area's ``key(_:)`` as its `id`, by which MapLibre keeps a state,
+    /// and as `maqs_id`, by which a filter finds it. Its look and how large it is are the properties ``AreaPaint`` reads.
     ///
     /// Written as text, not through `JSONSerialization`, which would box every number. The points are on the earth and
-    /// so finite, and Swift writes a finite number as JSON does.
-    static func geoJSON(_ outlines: [AreaOutline]) -> Data {
+    /// so finite, and Swift writes a finite number as JSON does. A colour is one ``MapPalette`` wrote.
+    static func geoJSON(_ outlines: [AreaOutline], looks: [MapArea.ID: AreaLook]) -> Data {
         let encoder = JSONEncoder()
         var text = #"{"type":"FeatureCollection","features":["#
-        var next = #"{"type":"Feature","properties":{"maqs_id":"#
+        var separator = ""
         for outline in outlines {
             guard let id = try? encoder.encode(key(outline.id)) else { continue }
-            text += next
-            next = #",{"type":"Feature","properties":{"maqs_id":"#
-            text += String(decoding: id, as: UTF8.self)
+            let key = String(decoding: id, as: UTF8.self)
+            text += separator
+            separator = ","
+            text += #"{"type":"Feature","id":\#(key),"properties":{"maqs_id":\#(key),"\#(AreaPaint.acrossKey)":\#(outline.across)"#
+            for (name, color) in looks[outline.id]?.properties ?? [:] { text += #","\#(name)":"\#(color)""# }
             text += #"},"geometry":{"type":"MultiPolygon","coordinates":["#
             for (index, rings) in outline.polygons.enumerated() {
                 text += index == 0 ? "[" : ",["
@@ -71,32 +74,23 @@ enum AreaFeatures {
         outlines.last { $0.contains(point) }?.id
     }
 
-    /// The layer's `fill-color` for areas with these colours, by area id: a `match` on `maqs_id` with one branch per
-    /// colour, or a constant when there are none, because a `match` needs a branch.
-    static func fillColor(_ colors: [MapArea.ID: String]) -> Any {
-        guard !colors.isEmpty else { return StyleAssembler.transparent }
-        var expression: [Any] = ["match", ["get", "maqs_id"]]
-        let areas = Dictionary(grouping: colors.keys) { colors[$0] ?? "" }
-        for (color, ids) in areas.sorted(by: { $0.key < $1.key }) {
-            expression += [ids.map(key).sorted(), color]
-        }
-        return expression + [StyleAssembler.transparent]
-    }
-
     #if canImport(UIKit)
-    /// The areas' colours for the light or dark style, by area id: the area's own, else `accent`, at the area's opacity
-    /// times that of its colour. The last area with an id decides here too.
-    static func colors(of areas: [MapArea], accent: UInt32, dark: Bool) -> [MapArea.ID: String] {
-        var colors: [MapArea.ID: String] = [:]
-        for area in areas {
-            let color = area.color?.resolved(dark: dark)
-            if let color, let own = color.sRGBValue {
-                colors[area.id] = MapPalette.rgba(own, alpha: area.opacity * color.cgColor.alpha)
-            } else {
-                colors[area.id] = MapPalette.rgba(accent, alpha: area.opacity)
-            }
+    /// The areas' colours for the light or dark style, by area id. The fill is the area's own colour, else `accent`, at the
+    /// area's opacity times that of its colour. The edge, where there is one, is its own colour with its own opacity, else
+    /// the fill's colour without any. The last area with an id decides here too.
+    static func looks(of areas: [MapArea], accent: UInt32, dark: Bool) -> [MapArea.ID: AreaLook] {
+        func value(_ color: Color?) -> (rgb: UInt32, alpha: Double)? {
+            guard let color = color?.resolved(dark: dark), let rgb = color.sRGBValue else { return nil }
+            return (rgb, color.cgColor.alpha)
         }
-        return colors
+        var looks: [MapArea.ID: AreaLook] = [:]
+        for area in areas {
+            let fill = value(area.color) ?? (accent, 1)
+            let edge = area.edge.map { value($0.color) ?? (fill.rgb, 1) }
+            looks[area.id] = AreaLook(fill: MapPalette.rgba(fill.rgb, alpha: area.opacity * fill.alpha),
+                                      edge: edge.map { MapPalette.rgba($0.rgb, alpha: $0.alpha) })
+        }
+        return looks
     }
     #endif
 }

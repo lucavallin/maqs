@@ -8,9 +8,15 @@ import Testing
 @Suite struct AreaFeaturesTests {
     private func features(_ areas: [MapArea]) throws -> [[String: Any]] {
         let object = try #require(try JSONSerialization.jsonObject(
-            with: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas))) as? [String: Any])
+            with: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas), looks: [:])) as? [String: Any])
         #expect(object["type"] as? String == "FeatureCollection")
         return try #require(object["features"] as? [[String: Any]])
+    }
+
+    /// The features of `areas` with their looks.
+    private func drawn(_ areas: [MapArea], looks: [MapArea.ID: AreaLook]) throws -> [[String: Any]] {
+        let data = AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas), looks: looks)
+        return try #require((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["features"] as? [[String: Any]])
     }
 
     /// The area's id, without the prefix it has in the data.
@@ -95,19 +101,19 @@ import Testing
     }
 
     #if canImport(UIKit)
-    /// Swift takes "\u{e9}" and "e\u{301}" for one id, MapLibre compares bytes: the outline and its colour are written
-    /// alike, or the area would be transparent.
+    /// Swift takes "\u{e9}" and "e\u{301}" for one id, MapLibre compares bytes: the outline, its colours and a change of
+    /// them later are all written alike, or the area would be transparent or keep its old colour.
     @Test func twoSpellingsOfOneIDAreOneArea() throws {
-        let areas = [MapArea(id: "e\u{301}", polygons: [[square(10, 40)]], color: .red),
-                     MapArea(id: "\u{e9}", polygons: [[square(20, 40)]], color: .blue)]
+        let areas = [MapArea(id: "e\u{301}", polygons: [[square(10, 40)]], color: .red, opacity: 1),
+                     MapArea(id: "\u{e9}", polygons: [[square(20, 40)]], color: .red, opacity: 1)]
         for given in [areas, areas.reversed()] {
-            let list = try features(given)
+            let looks = AreaFeatures.looks(of: given, accent: 0, dark: false)
+            let list = try drawn(given, looks: looks)
             try #require(list.count == 1)
-            let written = try #require((list[0]["properties"] as? [String: Any])?["maqs_id"] as? String)
-            let colors = AreaFeatures.colors(of: given, accent: 0, dark: false)
-            let match = try #require(AreaFeatures.fillColor(colors) as? [Any])
-            let labels = try #require(match[2] as? [String])
-            #expect(labels.map { Array($0.utf8) } == [Array(written.utf8)])
+            let feature = try #require(list[0]["id"] as? String)
+            #expect(Array(feature.utf8) == Array(AreaFeatures.key("\u{e9}").utf8))
+            #expect(Array(feature.utf8) == Array(AreaFeatures.key("e\u{301}").utf8))
+            #expect((list[0]["properties"] as? [String: Any])?["maqs_fill"] != nil)
         }
     }
     #endif
@@ -186,26 +192,32 @@ import Testing
         }
     }
 
-    @Test func areasOfOneColourAreNamedTogether() throws {
-        let color = AreaFeatures.fillColor(["b": "red", "a": "red", "c": "blue"])
-        let text = String(decoding: try JSONSerialization.data(withJSONObject: color, options: .fragmentsAllowed), as: UTF8.self)
-        #expect(text == #"["match",["get","maqs_id"],["area:c"],"blue",["area:a","area:b"],"red","rgba(0,0,0,0)"]"#)
-    }
-
-    /// `match` with nothing to match is no valid expression.
-    @Test func withoutAreasTheColourIsAConstant() {
-        #expect(AreaFeatures.fillColor([:]) as? String == "rgba(0,0,0,0)")
+    /// The colours are in the data, and how large the area is, which its edge goes by. The id is there twice: MapLibre
+    /// finds a feature's state by the one outside the properties, and a filter reads the one inside.
+    @Test func anAreasFeatureHoldsItsLook() throws {
+        let areas = [MapArea(id: "a", polygons: [[square(10, 40)]]), MapArea(id: "b", polygons: [[square(20, 40)]])]
+        let list = try drawn(areas, looks: ["a": AreaLook(fill: "rgba(1,2,3,0.5)", edge: "rgba(4,5,6,1.0)"),
+                                            "b": AreaLook(fill: "rgba(7,8,9,1.0)", edge: nil)])
+        try #require(list.count == 2)
+        let properties = list.compactMap { $0["properties"] as? [String: Any] }
+        #expect(list.map { $0["id"] as? String } == ["area:a", "area:b"])
+        #expect(properties.map { $0["maqs_id"] as? String } == ["area:a", "area:b"])
+        #expect(properties.map { $0["maqs_fill"] as? String } == ["rgba(1,2,3,0.5)", "rgba(7,8,9,1.0)"])
+        #expect(properties.map { $0["maqs_edge"] as? String } == ["rgba(4,5,6,1.0)", nil])
+        let across = try #require(AreaFeatures.outlines(of: areas).first).across
+        #expect(across > 0)
+        #expect(properties.map { $0["maqs_across"] as? Double } == [across, across])
     }
 
     #if canImport(UIKit)
     @Test func aColoursOwnOpacityMultipliesTheAreas() {
         let red = Color(.sRGB, red: 1, green: 0, blue: 0)
-        let colors = AreaFeatures.colors(of: [
+        let looks = AreaFeatures.looks(of: [
             MapArea(id: "plain", polygons: [], color: red, opacity: 0.5),
             MapArea(id: "both", polygons: [], color: red.opacity(0.5), opacity: 0.5),
             MapArea(id: "clear", polygons: [], color: .clear, opacity: 1),
         ], accent: 0xFF5500, dark: false)
-        #expect(colors == ["plain": "rgba(255,0,0,0.5)", "both": "rgba(255,0,0,0.25)", "clear": "rgba(0,0,0,0.0)"])
+        #expect(looks.mapValues(\.fill) == ["plain": "rgba(255,0,0,0.5)", "both": "rgba(255,0,0,0.25)", "clear": "rgba(0,0,0,0.0)"])
     }
 
     /// The accent stands in for no colour and for one the style cannot write; of two areas with one id the last
@@ -213,11 +225,30 @@ import Testing
     @Test func anAreaWithoutAColourTakesTheAccent() throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
         let pattern = Color(uiColor: UIColor(patternImage: image))
-        let colors = AreaFeatures.colors(of: [
+        let looks = AreaFeatures.looks(of: [
             MapArea(id: "a", polygons: [], color: .red), MapArea(id: "a", polygons: []),
             MapArea(id: "pattern", polygons: [], color: pattern, opacity: 0.8),
         ], accent: 0xFF5500, dark: false)
-        #expect(colors == ["a": "rgba(255,85,0,0.35)", "pattern": "rgba(255,85,0,0.8)"])
+        #expect(looks.mapValues(\.fill) == ["a": "rgba(255,85,0,0.35)", "pattern": "rgba(255,85,0,0.8)"])
+    }
+
+    /// An edge without a colour is the area's own at full strength, whatever the fill's opacity: a faint fill still has a
+    /// clear border. An edge's colour keeps its own opacity and follows the scheme.
+    @Test(arguments: [false, true])
+    func anEdgeIsInItsColourOrTheAreas(dark: Bool) {
+        let red = Color(.sRGB, red: 1, green: 0, blue: 0)
+        let adaptive = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .blue : .green })
+        let looks = AreaFeatures.looks(of: [
+            MapArea(id: "none", polygons: [], color: red),
+            MapArea(id: "own", polygons: [], color: red.opacity(0.5), opacity: 0.1, edge: MapArea.Edge()),
+            MapArea(id: "accent", polygons: [], opacity: 0.1, edge: MapArea.Edge()),
+            MapArea(id: "faint", polygons: [], color: red, opacity: 0.1, edge: MapArea.Edge(color: .black.opacity(0.5))),
+            MapArea(id: "adaptive", polygons: [], color: red, edge: MapArea.Edge(color: adaptive)),
+        ], accent: 0xFF5500, dark: dark)
+        #expect(looks.compactMapValues(\.edge) == [
+            "own": "rgba(255,0,0,1.0)", "accent": "rgba(255,85,0,1.0)", "faint": "rgba(0,0,0,0.5)",
+            "adaptive": dark ? "rgba(0,0,255,1.0)" : "rgba(0,255,0,1.0)",
+        ])
     }
     #endif
 }

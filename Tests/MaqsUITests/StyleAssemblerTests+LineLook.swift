@@ -104,7 +104,7 @@ extension StyleAssemblerTests {
          "maqs-places-v":{"type":"vector","url":"pmtiles://file:///data/v-places.pmtiles"},
          "maqs-trails-v":{"type":"vector","url":"pmtiles://file:///data/v-trails.pmtiles"}},"layers":[
          {"id":"ground","type":"background"},
-         {"id":"maqs-areas","paint":{"fill-color":"rgba(0,0,0,0)"},"source":"maqs-areas","type":"fill"},
+         {"id":"maqs-areas","paint":{"fill-color":["to-color",["coalesce",["feature-state","maqs_fill"],["get","maqs_fill"]],"rgba(0,0,0,0)"]},"source":"maqs-areas","type":"fill"},
          {"id":"road","source":"basemap","source-layer":"streets","type":"line"},
          {"id":"maqs-trails-v-casing","layout":{"line-cap":"round","line-join":"round"},"minzoom":11,"paint":{"line-color":"#FFFFFF","line-width":8},"source":"maqs-trails-v","source-layer":"trails","type":"line"},
          {"id":"maqs-trails-v-line","layout":{"line-cap":"round","line-join":"round"},"minzoom":11,"paint":{"line-color":"#8A8F96","line-width":4},"source":"maqs-trails-v","source-layer":"trails","type":"line"},
@@ -134,7 +134,7 @@ extension StyleAssemblerTests {
          "maqs-places-v":{"type":"vector","url":"pmtiles://file:///data/v-places.pmtiles"},
          "maqs-trails-v":{"type":"vector","url":"pmtiles://file:///data/v-trails.pmtiles"}},"layers":[
          {"id":"ground","type":"background"},
-         {"id":"maqs-areas","paint":{"fill-color":"rgba(0,0,0,0)"},"source":"maqs-areas","type":"fill"},
+         {"id":"maqs-areas","paint":{"fill-color":["to-color",["coalesce",["feature-state","maqs_fill"],["get","maqs_fill"]],"rgba(0,0,0,0)"]},"source":"maqs-areas","type":"fill"},
          {"id":"road","source":"basemap","source-layer":"streets","type":"line"},
          {"id":"maqs-trails-v-casing","layout":{"line-cap":"round","line-join":"round"},"minzoom":11,"paint":{"line-color":"#191F28","line-width":8},"source":"maqs-trails-v","source-layer":"trails","type":"line"},
          {"id":"maqs-trails-v-line","layout":{"line-cap":"round","line-join":"round"},"minzoom":11,"paint":{"line-color":"#737980","line-width":4},"source":"maqs-trails-v","source-layer":"trails","type":"line"},

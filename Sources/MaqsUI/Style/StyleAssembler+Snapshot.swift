@@ -15,12 +15,12 @@ struct SnapshotStyle {
 
 extension StyleAssembler {
     /// The assembled `style` as a still picture draws it: with `areas`, `lines` and `markers`, the GeoJSON a map sets
-    /// on its content sources once the style has loaded, already in them, with `areaColor` as the colour of its areas'
-    /// layer, and with tile and glyph URLs the gateway knows for a picture's (``SnapshotTiles``). The layers, and so
+    /// on its content sources once the style has loaded, already in them, with the layers of `areaEdges` where a map adds
+    /// them, and with tile and glyph URLs the gateway knows for a picture's (``SnapshotTiles``). The layers, and so
     /// the looks, are the map's. The sources' credits are left out: MapLibre reads each as HTML, with WebKit on the
     /// main thread, for a line of its own that no picture shows.
     static func snapshot(
-        _ style: String, areas: Data, areaColor: Any, lines: Data, markers: Data
+        _ style: String, areas: Data, areaEdges: [AreaEdges], lines: Data, markers: Data
     ) throws(MapError) -> SnapshotStyle {
         do {
             guard var style = try JSONSerialization.jsonObject(with: Data(style.utf8)) as? [String: Any],
@@ -31,9 +31,8 @@ extension StyleAssembler {
                 source["data"] = try JSONSerialization.jsonObject(with: geoJSON)
                 sources[id] = source
             }
-            style["layers"] = (style["layers"] as? [[String: Any]])?.map { layer in
-                guard layer["id"] as? String == "maqs-areas" else { return layer }
-                return layer.merging(["paint": ["fill-color": areaColor]]) { _, new in new }
+            style["layers"] = (style["layers"] as? [[String: Any]])?.flatMap { layer in
+                layer["id"] as? String == "maqs-areas" ? [layer] + areaEdges.map(\.styleLayer) : [layer]
             }
             for id in ["basemap", "terrain", "landcover"] {
                 guard var source = sources[id] as? [String: Any], let tiles = source["tiles"] as? [String] else { continue }

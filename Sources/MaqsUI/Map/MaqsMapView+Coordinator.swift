@@ -464,6 +464,7 @@ extension MaqsMapView {
         /// This only forgets the list, and the next accessibility call makes it again.
         func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) {
             self.mapView.invalidateMarkerElements()
+            areaLayer?.didDrawFrame()
         }
 
         /// Any new move, a drag or MapLibre's own included, replaces the one before.

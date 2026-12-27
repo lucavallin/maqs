@@ -59,21 +59,21 @@ extension SharedGatewaySuite {
             Set(try source(host).features(matching: nil).compactMap { $0.attribute(forKey: "maqs_id") as? String })
         }
 
-        /// The colours the loaded style fills with, as style JSON.
-        private func fillColor(_ host: MapHost) throws -> String {
-            let layer = try #require(host.mapView.style?.layer(withIdentifier: "maqs-areas") as? MLNFillStyleLayer)
-            let object = layer.fillColor.mgl_jsonExpressionObject
-            return String(decoding: try JSONSerialization.data(withJSONObject: object, options: .fragmentsAllowed), as: UTF8.self)
+        /// The colour the map fills an area with: the state MapLibre keeps for it, else what its data says.
+        private func fill(_ host: MapHost, _ id: MapArea.ID) throws -> String? {
+            let key = AreaFeatures.key(id)
+            let feature = try source(host).features(matching: nil).first { $0.attribute(forKey: "maqs_id") as? String == key }
+            return try source(host).featureState(featureID: key)?["maqs_fill"] as? String
+                ?? feature?.attribute(forKey: "maqs_fill") as? String
         }
 
-        /// The ids the loaded style has a colour for, each as the source writes it.
-        private func coloured(_ host: MapHost) throws -> Set<String> {
-            let layer = try #require(host.mapView.style?.layer(withIdentifier: "maqs-areas") as? MLNFillStyleLayer)
-            let match = try #require(layer.fillColor.mgl_jsonExpressionObject as? [Any])
-            // "match", what is matched, then labels and colours in turn, and the colour of everything else.
-            return Set(stride(from: 2, to: match.count - 1, by: 2).flatMap { index in
-                match[index] as? [String] ?? [match[index] as? String ?? "no label"]
-            })
+        /// The ids the loaded style draws an edge for, each as the source writes it.
+        private func edged(_ host: MapHost) throws -> Set<String> {
+            let layer = try #require(host.mapView.style?.layers.first { $0.identifier.hasPrefix("maqs-areas-edge-") } as? MLNLineStyleLayer)
+            // The filter as MapLibre gives it back: the `match`, and that it is true.
+            let filter = try #require(layer.predicate?.mgl_jsonExpressionObject as? [Any])
+            let match = try #require(filter.compactMap { $0 as? [Any] }.first { $0.first as? String == "match" })
+            return Set(match[2] as? [String] ?? [match[2] as? String ?? "no label"])
         }
 
         /// Lets the map draw a change of the style. After new outlines the next idle can come too early (`MapHost.redraw`).
@@ -99,15 +99,15 @@ extension SharedGatewaySuite {
             map.areas = [MapArea(id: "own", polygons: [[ring(-0.01, 0)]], color: adaptive, opacity: 0.5)]
             let host = try await show(map)
             defer { host.close() }
-            #expect(try fillColor(host).contains("255,0,0,0.5"))
+            #expect(try fill(host, "own") == "rgba(255,0,0,0.5)")
             let coordinator = host.coordinator
             let loads = coordinator.styleLoads
 
             host.setInterfaceStyle(.dark)
 
             try await waitUntil { coordinator.styleLoads > loads && coordinator.loadedStyle == map.styles?.dark }
-            let dark = try fillColor(host)
-            #expect(dark.contains("0,0,255,0.5") && !dark.contains("255,0,0,0.5"))
+            try await waitUntil { coordinator.idlesSinceStyleLoad > 0 }
+            #expect(try fill(host, "own") == "rgba(0,0,255,0.5)")
         }
 
         /// Whoever starts the load: the scheme, and here a new label language, drop what was set at run time.
@@ -117,7 +117,7 @@ extension SharedGatewaySuite {
             let host = try await show(map)
             defer { host.close() }
             try #require(try filled(host) == ["area:a", "area:b"])
-            let colors = try fillColor(host)
+            let colors = try ["a", "b"].map { try fill(host, $0) }
             let coordinator = host.coordinator
             let loads = coordinator.styleLoads
 
@@ -125,7 +125,8 @@ extension SharedGatewaySuite {
 
             try await waitUntil { coordinator.styleLoads > loads && coordinator.idlesSinceStyleLoad > 0 }
             #expect(try filled(host) == ["area:a", "area:b"])
-            #expect(try fillColor(host) == colors)
+            #expect(colors.allSatisfy { $0 != nil })
+            #expect(try ["a", "b"].map { try fill(host, $0) } == colors)
             #expect(tap(host, at(-0.005)) == [.area("a")])
         }
 
@@ -145,8 +146,7 @@ extension SharedGatewaySuite {
 
             map.areas[0] = MapArea(id: "a", polygons: map.areas[0].polygons, color: Color(uiColor: .green), opacity: 1)
             try await waitForNextIdle(host)
-            let colors = try fillColor(host)
-            #expect(colors.contains("0,255,0"), "\(colors)")
+            #expect(try fill(host, "a") == "rgba(0,255,0,1.0)")
             #expect(outlines.shape === empty, "the map set the outlines it already showed again")
             #expect(try filled(host).isEmpty)
 
@@ -182,19 +182,22 @@ extension SharedGatewaySuite {
                           ["at", "case", "let", "round", "semiliteral", "step"], ["", "zone"]])
         func anIDCanBeTheNameOfAnOperator(ids: [String]) async throws {
             let map = try makeMap()
-            map.areas = ids.map { MapArea(id: $0, polygons: [[ring(-0.01, 0.01)]], color: .red) }
+            map.areas = ids.map { MapArea(id: $0, polygons: [[ring(-0.01, 0.01)]], color: .red, edge: MapArea.Edge()) }
             let host = try await show(map)
             defer { host.close() }
             let drawn = try filled(host)
             #expect(drawn.count == ids.count)
-            #expect(try coloured(host) == drawn)
+            #expect(try edged(host) == drawn)
 
-            // The same path again once the map shows them, with a colour of its own for each.
+            // Once the map shows them, another filter and a state for each.
             map.areas = ids.enumerated().map { index, id in
-                MapArea(id: id, polygons: [[ring(-0.01, 0.01)]], opacity: Double(index + 1) / 10)
+                MapArea(id: id, polygons: [[ring(-0.01, 0.01)]], opacity: Double(index + 1) / 10, edge: MapArea.Edge(width: 2))
             }
             try await waitForNextIdle(host)
-            #expect(try coloured(host) == drawn)
+            #expect(try edged(host) == drawn)
+            for (index, id) in ids.enumerated() {
+                #expect(try fill(host, id)?.hasSuffix(",\(Double(index + 1) / 10))") == true)
+            }
         }
 
         // MARK: Taps

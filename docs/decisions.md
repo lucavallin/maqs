@@ -2240,3 +2240,29 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **The stored corners with a rule on top:** a hairpin and an easy bend of 80 m carry the same number, and no rule tells them apart. At 30 km/h that missed seven in ten of the bends a user has to slow down for, counted by this decision's rule, which leans against them.
 - **Following every way on at a fork:** 80 false bends in 100 km instead of 11 for a user who keeps to the road, and nothing gained.
 - **Nothing past the first fork:** 4 points fewer of the bends in time. `afterFork` lets an app choose that.
+
+## 0047 — Areas get edges, and their colours change as feature states
+
+**Date:** 2026-12-27 · **Status:** accepted; what a change costs in frames is measured on a simulator by `AreaFillMeasurement`, not on a phone
+
+**Context.** An area was a fill with a hairline of its own colour, and an app that wanted a border drew a `MapLine` along the outline: the shape handed over twice, above the roads, and never thinner than a point, which on a country's municipalities seen from afar is a grey country. A change of one area's colour replaced a `match` over all of them in the layer's paint, after which MapLibre laid out every tile in view again. Feature states had been left out because a still picture cannot have them and would have needed the colours a second way.
+
+**Decision.**
+- **`MapArea.Edge`: a colour, a width and a dash,** drawn by line layers on the areas' own source, right above the fills and so under the roads and every line of the app. Without one nothing is added.
+- **The colours are in the areas' data, and a feature state goes before them.** The style's expression reads the state, else the data, so a map and a picture share it. A change of colour is a state per area that changed. Until the first frame after a style load MapLibre drops states, so until then a change hands the outlines over again.
+- **One layer per width and dash, thin ones first.** MapLibre has no dash per feature. A width could be a state as well, but neighbours share a border, and in one layer the later one's edge covers the middle of a wide one that marks a choice. So a width or a dash that changes costs a layout of the tiles in view, not the outlines.
+- **An edge is at most a 24th of its area on the screen, and nothing under 8 points.** The size is the side of a square as large as the largest polygon, so a long valley and an archipelago come out as what they look like. 12 points across have half a point, 48 points two.
+
+**Consequences.**
+- A colour costs what the changed areas cost, not what all of them do.
+- MapLibre keeps the vertices of the areas in memory after it has drawn them, because a state can rewrite them.
+- An app that gives every area a width of its own gets as many layers. The documentation says to tell areas apart by colour.
+- An area's edge lies half outside it, and a tap there is the neighbour's.
+- The outlines cost a little more to hand over: for 2,000 areas of 100 points the GeoJSON grows from 7.7 to 8.0 MB and takes 53 instead of 49 ms to build in an optimised build on an M1 Pro.
+
+**Rejected.**
+- **A width by zoom alone:** at one zoom a small area is all edge while a large one could carry its own. An app would have to tune the rule to the size of its areas.
+- **A state for the width too, and the app orders the areas:** the order is the outlines' order, so to choose an area would hand all of them over.
+- **`line-sort-key` in one layer:** it reads no state, so it costs the same layout, and dashes need layers anyway.
+- **An app's lines for the borders:** the shape twice in memory, above the roads, with VoiceOver and taps of a line.
+

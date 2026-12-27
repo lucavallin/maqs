@@ -7,6 +7,10 @@ struct AreaOutline: Sendable {
     let id: MapArea.ID
     /// The polygons with at least their outer ring, which comes first. Every ring is closed.
     let polygons: [[[CLLocationCoordinate2D]]]
+    /// How large the area is on the map: the side, in points at zoom 0, of a square as large as its largest polygon, holes
+    /// not taken off. It doubles with every zoom. The side of the box around the area would take a narrow valley for a
+    /// wide one, and an island far out for land in between.
+    let across: Double
     private let longitudes: ClosedRange<Double>
     private let latitudes: ClosedRange<Double>
 
@@ -27,6 +31,21 @@ struct AreaOutline: Sendable {
             north = max(north, point.latitude)
         }
         (id, longitudes, latitudes) = (area.id, west...east, south...north)
+        across = polygons.compactMap(\.first).map(Self.across).max() ?? 0
+    }
+
+    /// ``across`` of one closed ring. The world is 512 points wide at zoom 0, and Web Mercator stretches the way north as
+    /// much as the way east, which is by the cosine of the latitude, here that of the middle of the ring.
+    private static func across(_ ring: [CLLocationCoordinate2D]) -> Double {
+        var (doubled, south, north) = (0.0, 90.0, -90.0)
+        for (from, to) in zip(ring, ring.dropFirst()) {
+            doubled += from.longitude * to.latitude - to.longitude * from.latitude
+            south = min(south, to.latitude)
+            north = max(north, to.latitude)
+        }
+        // Never 0, not even at the pole, where the map ends long before.
+        let stretch = max(cos((south + north) / 2 * .pi / 180), 0.01)
+        return (abs(doubled) / 2 / stretch).squareRoot() / 360 * 512
     }
 
     private static func usableRings(_ polygon: [[CLLocationCoordinate2D]]) -> [[CLLocationCoordinate2D]]? {

@@ -319,7 +319,7 @@ What lies under a line, and how a hidden line looks, is the same for all lines a
 
 A `MapTrack` is for a line that grows, such as a recording: give it to `map.tracks` once and append points, also before the map shows or in the background. Only its end is drawn again, while changing a `MapLine` redraws every line whole. `startNewSegment()` leaves a gap where the signal was lost, several maps can show one track, and a tap reports it by its id, as `.track`. `segments` gives the points back, to fit the camera to them for example.
 
-A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. Its edge is a hairline in the same colour, enough to tell neighbours of one colour apart; for a stronger one, draw a `MapLine` along the outline. Hand over a few thousand areas once; changing the colour of some then spares the main actor the outlines, which the map keeps, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
+A `MapArea` fills polygons, holes left open: municipalities by a number of the app's, for example. The outlines come from `MaqsData`'s `outline(of:)` or anywhere else; the map knows nothing of area ids. The fill lies above the land cover, the hillshade and the water and below the roads and labels, in the area's `color`, or the accent, at its `opacity` (0.35 unless you say otherwise) times the colour's own. It ends in a hairline of the same colour, enough to tell neighbours of one colour apart. An `edge` draws a line along the outline in a colour, width and dash of its own, under the roads too: `MapArea(id: "a", polygons: polygons, opacity: 0.4, edge: MapArea.Edge(color: .white, width: 2))`. It thins out as the area gets small on the screen, to nothing under 8 points across, and where neighbours share a border the wider edge covers the other, so a wide edge marks one area among many. Each different pair of a width and a dash is a layer, so use a few. Hand over a few thousand areas once; the map keeps the outlines, and changing the colour, opacity or edge of some leaves them alone, while a new or changed outline builds all of them again. A tap reports the one area under it, the topmost where several overlap. VoiceOver doesn't read areas, so say what they mean in your own views.
 
 A marker shows its content inside the package's white circle, or is an image of the app's own: `.artwork(MarkerArtwork(image:selectedImage:anchor:))` is drawn at the image's size and shape, with nothing around it, and stands on its coordinate by its centre or its bottom edge. A side over 256 points is scaled down to that, and an image with a light and a dark variant follows the map's scheme. Where part of the image is only shadow or glow, say so with `withAlignmentRectInsets(_:)`: the rest is what stands on the coordinate and what a tap touches. For an image with a light and a dark variant, set the insets in the asset catalog instead (an image's Alignment), since the copy `withAlignmentRectInsets(_:)` makes no longer follows the scheme. Muted, an artwork is half transparent. Its label is not drawn, only read by VoiceOver. Markers without a rank are drawn in the order of the array, the last on top, and the selected one above them all.
 
@@ -704,7 +704,7 @@ MaqsUI/
 │   ├── SnapshotQueue.swift        # the turns of the pictures of the process; a value waited for once
 │   ├── SnapshotStages.swift       # how far a picture got and when, for the log line of one that failed
 │   ├── SnapshotStyleFile.swift    # the temporary file a picture starts from: where letters and icons are
-│   ├── AreaLayer.swift            # the filled areas in the loaded style: the outlines when they change, else only colours
+│   ├── AreaLayer.swift            # the areas in the loaded style: the outlines when they change, else states and edge layers
 │   ├── TrackLayers.swift          # the growing tracks in the loaded style: a source and its layers per chunk
 │   ├── MovingMarkerLayer.swift    # the one moving marker in the loaded style: a move sets one point, not its image
 │   ├── StyleLoadState.swift       # which style MapLibre is handed, and what a load or a failure changes
@@ -735,6 +735,7 @@ MaqsUI/
 │   ├── StyleAssembler.swift       # the one style JSON the map loads: base style, sources, overlays, content
 │   ├── StyleAssembler+Snapshot.swift # that style for a still picture: the content in it, its URLs marked
 │   ├── MapPalette.swift           # the package's own colours, light and dark, for the style and the markers
+│   ├── AreaPaint.swift            # how the areas are drawn: the colours' expressions, the layers and the width of the edges
 │   ├── LinePaint.swift            # how the app's lines are drawn besides the look the app sets: the widths, the
 │   │                              #   dashes, and a legend's strokes from the values the style writes
 │   ├── StyleInputs.swift          # what the assembler takes besides the base style: tile templates, overlay
@@ -742,7 +743,8 @@ MaqsUI/
 │   └── BundledAssets.swift        # the glyphs, sprite and default styles in the bundle
 ├── Content/
 │   ├── AreaOutline.swift          # an area's rings as they are drawn, and whether a tap lies in them
-│   ├── AreaFeatures.swift         # the app's areas: the outlines as GeoJSON, the colours as one style expression
+│   ├── AreaFeatures.swift         # the app's areas: the outlines as GeoJSON with their colours in it
+│   ├── AreaLook.swift             # an area's two colours, as its data and its state carry them
 │   ├── LineFeatures.swift         # the app's lines as GeoJSON
 │   ├── TrackChunks.swift          # a growing track's points in chunks, each as GeoJSON; which ones changed
 │   ├── MarkerFeatures.swift       # the app's markers as GeoJSON, ranked or in the app's order
@@ -758,7 +760,7 @@ MaqsUI/
 │   ├── CreditsLabel.swift         # the credits written on a still picture
 │   ├── MapAttributionView.swift   # the credits view the app places in its chrome
 │   └── RegionOffer.swift          # the region to offer for the map's centre
-├── Public/                        # MapConfiguration, MapStyle, MapArea, MapLine and its Stroke, MapLineLook, MapTrack,
+├── Public/                        # MapConfiguration, MapStyle, MapArea and its Edge, MapLine and its Stroke, MapLineLook, MapTrack,
 │                                  #   MapMarker, MarkerContent, MarkerArtwork, MapOverlays, OverlayFeature, MapTap, MapHit,
 │                                  #   MapGestures, MapCamera, FollowMode, UserLocationMode, Connectivity, MapCredit,
 │                                  #   MapError, PointOfInterest, MapSnapshotRequest and MapSnapshot

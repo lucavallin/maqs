@@ -37,6 +37,8 @@ extension StyleAssemblerTests {
         let area = try #require(all.firstIndex { $0["id"] as? String == "maqs-areas" })
         #expect(all[area]["type"] as? String == "fill")
         #expect(all[area]["source"] as? String == "maqs-areas")
+        #expect(json((all[area]["paint"] as? JSON)?["fill-color"])
+            == #"["to-color",["coalesce",["feature-state","maqs_fill"],["get","maqs_fill"]],"rgba(0,0,0,0)"]"#)
         let ground = all.indices.filter {
             ["terrain", "landcover"].contains(all[$0]["source"] as? String)
                 || ["ocean", "land", "water_polygons", "water_lines"].contains(all[$0]["source-layer"] as? String)
@@ -241,15 +243,10 @@ extension StyleAssemblerTests {
         let lines = LineFeatures.geoJSON([], activeID: nil, colors: [:])
         let areas = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":2}]}"#.utf8)
         let markers = Data(#"{"type":"FeatureCollection","features":[{"type":"Feature","id":1}]}"#.utf8)
-        let snapshot = try StyleAssembler.snapshot(
-            style, areas: areas, areaColor: "#123456", lines: lines, markers: markers)
+        let snapshot = try StyleAssembler.snapshot(style, areas: areas, areaEdges: [], lines: lines, markers: markers)
         let picture = try #require(JSONSerialization.jsonObject(with: Data(snapshot.full.utf8)) as? JSON)
         #expect(ids(picture) == ids(before))
-        #expect(json(layers(picture).filter { $0["id"] as? String != "maqs-areas" })
-            == json(layers(before).filter { $0["id"] as? String != "maqs-areas" }))
-        let fill = try layer(picture, "maqs-areas")
-        #expect(fill["type"] as? String == "fill" && fill["source"] as? String == "maqs-areas")
-        #expect((fill["paint"] as? JSON)?["fill-color"] as? String == "#123456")
+        #expect(json(layers(picture)) == json(layers(before)), "the areas' colours are in their data")
         #expect(json((sources(picture)["maqs-areas"] as? JSON)?["data"])
             == #"{"features":[{"id":2,"type":"Feature"}],"type":"FeatureCollection"}"#)
         #expect(json((sources(picture)["maqs-markers"] as? JSON)?["data"])
@@ -268,9 +265,27 @@ extension StyleAssemblerTests {
         #expect(sources(picture).values.allSatisfy { ($0 as? JSON)?["attribution"] == nil })
     }
 
+    /// A picture has the edges a map adds once its style has loaded, in the place it puts them: right above the fill, so
+    /// under the roads and all that lies above those.
+    @Test func aPicturesEdgesLieRightAboveItsFill() throws {
+        let style = try StyleAssembler.assemble(try BundledAssets.defaultStyle(dark: false), Self.inputs())
+        let edges = AreaPaint.edges(of: [
+            MapArea(id: "wide", polygons: [], edge: MapArea.Edge(width: 3)),
+            MapArea(id: "thin", polygons: [], edge: MapArea.Edge(width: 1)),
+        ])
+        let empty = LineFeatures.geoJSON([], activeID: nil, colors: [:])
+        let full = try StyleAssembler.snapshot(style, areas: empty, areaEdges: edges, lines: empty, markers: empty).full
+        let picture = try #require(JSONSerialization.jsonObject(with: Data(full.utf8)) as? JSON)
+        let before = try #require(JSONSerialization.jsonObject(with: Data(style.utf8)) as? JSON)
+        let fill = try #require(ids(before).firstIndex(of: "maqs-areas"))
+        #expect(Array(ids(picture)[(fill + 1)...(fill + 2)]) == edges.map(\.look.layerID))
+        #expect(ids(picture).filter { !$0.hasPrefix("maqs-areas-edge-") } == ids(before))
+        #expect(json(try layer(picture, edges[0].look.layerID)) == json(edges[0].styleLayer))
+    }
+
     @Test func aStyleThatIsNoJSONGivesNoPicture() {
         #expect(throws: MapError.snapshotFailed) {
-            try StyleAssembler.snapshot("{", areas: Data("{}".utf8), areaColor: "", lines: Data("{}".utf8), markers: Data("{}".utf8))
+            try StyleAssembler.snapshot("{", areas: Data("{}".utf8), areaEdges: [], lines: Data("{}".utf8), markers: Data("{}".utf8))
         }
     }
 }

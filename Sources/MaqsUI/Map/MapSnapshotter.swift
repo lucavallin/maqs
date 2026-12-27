@@ -101,12 +101,12 @@ import os
         stages.pass("style")
         let credits = map.credits
         let markers = markers(request)
-        let areaColors = AreaFeatures.colors(
+        let areaLooks = AreaFeatures.looks(
             of: request.areas, accent: map.accentColor(dark: request.dark).sRGBValue ?? 0, dark: request.dark)
         let colors = LineFeatures.colors(of: request.lines, dark: request.dark)
         defer { SnapshotStyleFile.remove() }
         let (file, full) = try await Self.write(
-            style, areas: request.areas, areaColors: areaColors, lines: request.lines, colors: colors,
+            style, areas: request.areas, areaLooks: areaLooks, lines: request.lines, colors: colors,
             markers: markers.keys)
         guard !Task.isCancelled else { throw .snapshotFailed }
 
@@ -168,12 +168,12 @@ import os
     /// Builds the style, and writes the file MapLibre starts from, off the main actor: a long line or many areas are
     /// megabytes of GeoJSON.
     @concurrent private nonisolated static func write(
-        _ style: String, areas: [MapArea], areaColors: [MapArea.ID: String], lines: [MapLine],
+        _ style: String, areas: [MapArea], areaLooks: [MapArea.ID: AreaLook], lines: [MapLine],
         colors: [MapLine.ID: String], markers: [MarkerKey]
     ) async throws(MapError) -> (start: URL, style: String) {
         let style = try StyleAssembler.snapshot(
-            style, areas: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas)),
-            areaColor: AreaFeatures.fillColor(areaColors),
+            style, areas: AreaFeatures.geoJSON(AreaFeatures.outlines(of: areas), looks: areaLooks),
+            areaEdges: AreaPaint.edges(of: areas),
             lines: LineFeatures.geoJSON(lines, activeID: nil, colors: colors),
             markers: MarkerFeatures.geoJSON(markers, selectedID: nil))
         return (try SnapshotStyleFile.write(style.start), style.full)
