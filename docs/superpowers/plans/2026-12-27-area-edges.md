@@ -47,7 +47,7 @@
 
 ### Task 2: The moving marker's place
 
-**Files:** create `Content/MarkerPoint.swift` and its tests; modify `Map/MaqsMap.swift`, `Map/MovingMarkerLayer.swift`, `Map/MaqsMapView+Coordinator.swift`, `MapMovingMarkerTests+Others.swift`.
+**Files:** create `Content/MovingMarkerPoint.swift` and its tests; modify `Map/MaqsMap.swift`, `Map/MovingMarkerLayer.swift`, `Map/MaqsMapView+Coordinator.swift`, `MapMovingMarkerTests+Others.swift`.
 
 - [ ] Pure tests, failing: the first point is told, the same one is not told twice, outside the view and gone are both nil and told once, nothing is told before there was a point.
 - [ ] Simulator tests: a move and a camera move are told, off screen is nil, at most one call a frame, no call and no conversion without a handler.

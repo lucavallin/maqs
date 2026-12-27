@@ -127,9 +127,13 @@ struct MapStyles: Sendable, Equatable {
     /// first, for nobody: the map then works out no point.
     ///
     /// It is called at the end of a frame the map drew, so at most once a frame, and only when the point is another than
-    /// last time. A new handler hears the point with the next frame, one that takes the place of another when it next
-    /// changes. While the marker moves its new place can be drawn a frame or two after it is told, because MapLibre makes
-    /// the marker's data ready on another thread.
+    /// last time. The first handler hears the point with the next frame, one that takes the place of another when it next
+    /// changes. Each new ``MaqsMapView`` of the map tells it once more with its first frame, also when it is the same, for a
+    /// screen that comes back and has forgotten it.
+    ///
+    /// A view the app moves with it is a frame behind while the camera moves, because the map has drawn by then. When the
+    /// marker moves on a still map its new place can be told a frame or two before it is drawn, because MapLibre makes the
+    /// marker's data ready on another thread.
     ///
     /// The point is the coordinate's, whatever the marker shows: the app knows its image, so it knows how far above that
     /// its bubble goes. Set the handler once, as you set ``onTap``. The bubble takes the touches on it, unless it is given
@@ -507,6 +511,7 @@ struct MapStyles: Sendable, Equatable {
     /// Makes `coordinator` the one that shows the map. SwiftUI may still keep the view before it on screen.
     func attach(_ coordinator: MaqsMapView.Coordinator) {
         keepCamera()
+        movingMarkerPoint.repeatNext()
         self.coordinator = coordinator
     }
 

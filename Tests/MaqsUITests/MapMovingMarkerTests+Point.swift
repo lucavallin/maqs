@@ -72,6 +72,33 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         #expect(heard.points.count == count)
     }
 
+    /// A screen that comes back makes a new view of the map it kept, and has forgotten where its bubble was. The camera and
+    /// the marker are where they were. A marker that went in between is gone for an app that remembers the bubble.
+    @Test func aNewViewTellsThePointAgain() async throws {
+        let image = square(.blue)
+        let heard = Heard()
+        let (first, map, pixels) = try await show { map in
+            map.movingMarker = marker("position", image, at: center)
+            map.onMovingMarkerPoint = { heard.points.append($0) }
+        }
+        try await nextFrame(first, pixels)
+        try #require(isAt(heard.points.last, 195, 300))
+        first.close()
+        heard.points = []
+
+        let second = try await MapHost.show(map)
+        try await second.waitUntilDrawn()
+        #expect(isAt(heard.points.last, 195, 300), "\(heard.points)")
+        second.close()
+        map.movingMarker = nil
+        heard.points = []
+
+        let third = try await MapHost.show(map)
+        defer { third.close() }
+        try await third.waitUntilDrawn()
+        #expect(heard.points == [nil])
+    }
+
     /// On a map tilted to 60 degrees a place far behind the camera has a point through the back of the lens.
     @Test func behindTheCameraItIsNowhere() async throws {
         let image = square(.blue)

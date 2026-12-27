@@ -31,6 +31,25 @@ import Testing
         #expect(told([nil, CGPoint(x: 500, y: 20), nil]).isEmpty)
     }
 
+    /// A view that is new says where the marker is once more, also that it is gone, which the app may not know. An app that
+    /// was told of no marker is not told so again.
+    @Test func aNewViewTellsThePointAgain() {
+        let here = CGPoint(x: 10, y: 20)
+        var last = MovingMarkerPoint()
+        /// What the app hears from a new view while the marker is at `points` in turn.
+        func newView(_ points: [CGPoint?]) -> [CGPoint?] {
+            last.repeatNext()
+            return points.compactMap { point -> CGPoint?? in
+                last.move(to: point, in: CGRect(x: 0, y: 0, width: 400, height: 800)) ? .some(last.value) : .none
+            }
+        }
+        #expect(newView([nil]).isEmpty)
+        #expect(newView([here, here]) == [here])
+        #expect(newView([here, here]) == [here], "again, and once")
+        #expect(newView([nil, nil]) == [nil])
+        #expect(newView([nil]).isEmpty)
+    }
+
     /// A tilted map can give a place behind the camera a point in the view. The place at that point is another.
     @Test func aPlaceIsItselfToAPointOnTheScreen() {
         func isSame(_ latitude: Double, _ longitude: Double, zoom: Double = 10) -> Bool {
