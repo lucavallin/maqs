@@ -8,9 +8,9 @@ import UIKit
 /// show, so the accessibility tree keeps both nodes while the map hides them, and VoiceOver could open MapLibre's own
 /// credits sheet. This view leaves them and the logo out and passes every other child through in MapLibre's order:
 /// the user's location, annotations and the map element itself. After them come the markers MapLibre drew, which
-/// VoiceOver cannot otherwise reach: one element each, a button or, when the app sets no `onTap`, text, labelled with
-/// the marker's `accessibilityLabel`, else its label, else the number or plate it shows, else its id, made by
-/// ``markerElements`` and kept until ``invalidateMarkerElements()``.
+/// VoiceOver cannot otherwise reach: one element each, a button or, when the app sets no `onTap` or says so for the
+/// marker, text, labelled with the marker's `accessibilityLabel`, else its label, else the number or plate it shows, else
+/// its id, made by ``markerElements`` and kept until ``invalidateMarkerElements()``.
 ///
 /// While ``takesTouches`` is off, touches pass the view by and VoiceOver cannot move the map either: MapLibre makes the
 /// user's location an adjustable button whose swipes zoom the map, so a ``LocationElement`` stands in for it, as it does

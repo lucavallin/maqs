@@ -14,7 +14,7 @@ extension MaqsMapView.Coordinator {
 
     /// One element per marker drawn in the view, labelled with its `accessibilityLabel`, else its label, else the
     /// number or plate it shows, else its id: a button whose activation taps the map on it, or text when the app
-    /// handles no tap or the map takes no touches.
+    /// handles no tap, the map takes no touches or the marker is to be read as text (``MapMarker/readsAsText``).
     ///
     /// A marker keeps its element for as long as the map has it, drawn or not, so VoiceOver does not lose its place: the
     /// list is made again after every frame the map draws, many times a second while something on it moves.
@@ -32,6 +32,7 @@ extension MaqsMapView.Coordinator {
             return DrawnMarker(
                 id: id, label: feature.attribute(forKey: "maqs_label") as? String,
                 spokenLabel: feature.attribute(forKey: "maqs_a11y") as? String,
+                readsAsText: (feature.attribute(forKey: "maqs_a11y_text") as? NSNumber)?.boolValue ?? false,
                 isSelected: (feature.attribute(forKey: "maqs_selected") as? NSNumber)?.boolValue ?? false,
                 point: mapView.convert(feature.coordinate, toPointTo: mapView), lift: feature.lift)
         }

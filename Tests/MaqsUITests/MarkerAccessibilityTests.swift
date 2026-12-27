@@ -60,7 +60,31 @@ import CoreLocation
         #expect(MarkerAccessibility.items(markers, in: bounds, isActionable: false).map(\.isSelected) == [false, true])
     }
 
+    /// On a map that handles taps, a marker that cannot be tapped is read and offers nothing to do. A selected one still
+    /// says so.
+    @Test func aMarkerCanBeTextAmongButtons() {
+        var text = drawn("start", "Start", 50, 100, selected: true)
+        text.readsAsText = true
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let items = MarkerAccessibility.items([text, drawn("hut", "Hut", 200, 100)], in: bounds, isActionable: true)
+        #expect(items.map(\.label) == ["Start", "Hut"])
+        #expect(items.map(\.isActionable) == [false, true])
+        #expect(items.map(\.isSelected) == [true, false])
+        #expect(MarkerAccessibility.items([text], in: bounds, isActionable: false).map(\.isActionable) == [false])
+    }
+
     #if canImport(UIKit)
+    /// A marker is a button unless it is made otherwise, by the initialiser there always was.
+    @Test func aMarkerReadsAsTextOnlyWhenItSaysSo() {
+        let here = CLLocationCoordinate2D(latitude: 46.1, longitude: 12.2)
+        #expect(!MapMarker(id: "a", coordinate: here, label: "Hut").readsAsText)
+        for readsAsText in [true, false] {
+            let marker = MapMarker(id: "a", coordinate: here, label: "Hut", readsAsText: readsAsText)
+            #expect(marker.readsAsText == readsAsText)
+            #expect(MarkerKey(marker, imageName: "a", selected: false, dark: false).readsAsText == readsAsText)
+        }
+    }
+
     /// A marker with no label is read by the number or the plate it shows, a count as the locale writes it, rather than
     /// by its id, which may be a UUID. The app's spoken label and the label still come first; a marker that shows no
     /// text, or an empty plate, is read by its id.

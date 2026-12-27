@@ -12,6 +12,8 @@ struct MarkerKey: Equatable {
     var isHidden: Bool
     var rank: Double?
     var accessibilityLabel: String?
+    /// Whether VoiceOver reads the marker as text where others are buttons.
+    var readsAsText = false
     /// The part of the image on the coordinate, as `icon-anchor` names it; nil for its centre.
     var anchor: String?
     /// How far above the coordinate the middle of the marker is, in points; nil when it is on it.
@@ -34,7 +36,7 @@ struct MarkerKey: Equatable {
             && lhs.coordinate.longitude == rhs.coordinate.longitude && lhs.imageName == rhs.imageName
             && lhs.label == rhs.label && lhs.isHidden == rhs.isHidden && lhs.rank == rhs.rank
             && lhs.accessibilityLabel == rhs.accessibilityLabel && lhs.anchor == rhs.anchor && lhs.lift == rhs.lift
-            && lhs.offset == rhs.offset && lhs.size == rhs.size
+            && lhs.offset == rhs.offset && lhs.size == rhs.size && lhs.readsAsText == rhs.readsAsText
     }
 }
 
@@ -45,7 +47,7 @@ extension MarkerKey {
     init(_ marker: MapMarker, imageName: String, selected: Bool, dark: Bool, images: AppImages = AppImages()) {
         self.init(id: marker.id, coordinate: marker.coordinate, imageName: imageName, label: marker.label,
                   isHidden: marker.isHidden, rank: marker.rank,
-                  accessibilityLabel: MarkerAccessibility.spokenLabel(for: marker))
+                  accessibilityLabel: MarkerAccessibility.spokenLabel(for: marker), readsAsText: marker.readsAsText)
         guard case .artwork(let artwork) = marker.content else { return }
         label = nil
         guard let image = images.image(artwork.image(selected: selected), dark: dark) else { return }
@@ -67,9 +69,10 @@ extension MarkerKey {
 enum MarkerFeatures {
     /// One `Point` feature per marker with `maqs_id`, `maqs_image`, `maqs_label` (omitted without a label),
     /// `maqs_hidden`, `maqs_selected`, `maqs_order` (its place in the app's order, which the style draws unranked
-    /// markers in), `maqs_rank` (omitted for an unranked marker, and for a non-finite rank, which counts as none) and
-    /// `maqs_a11y` (omitted without a spoken label). An app's own image adds how it stands on the coordinate, where
-    /// that is not by its centre: `maqs_anchor`, `maqs_lift`, `maqs_offset` and `maqs_size` (``MarkerKey``).
+    /// markers in), `maqs_rank` (omitted for an unranked marker, and for a non-finite rank, which counts as none),
+    /// `maqs_a11y` (omitted without a spoken label) and `maqs_a11y_text` (only for a marker VoiceOver reads as text). An
+    /// app's own image adds how it stands on the coordinate, where that is not by its centre: `maqs_anchor`, `maqs_lift`,
+    /// `maqs_offset` and `maqs_size` (``MarkerKey``).
     ///
     /// `imageName` is the name of the variant to draw, selected or not; the caller picks it. Duplicate ids keep the
     /// last marker, a marker with a bad coordinate or without an image is skipped, and an unknown `selectedID` marks
@@ -100,6 +103,7 @@ enum MarkerFeatures {
                 }
             }
             if let spoken = marker.accessibilityLabel { properties["maqs_a11y"] = spoken }
+            if marker.readsAsText { properties["maqs_a11y_text"] = true }
             if let anchor = marker.anchor { properties["maqs_anchor"] = anchor }
             if let lift = marker.lift { properties["maqs_lift"] = lift }
             if let offset = marker.offset { properties["maqs_offset"] = offset }

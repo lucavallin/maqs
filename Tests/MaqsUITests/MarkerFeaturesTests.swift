@@ -44,12 +44,21 @@ import UIKit
             ("lift", { $0.lift = 30 }),
             ("offset", { $0.offset = [0, 8] }),
             ("size", { $0.size = [40, 52] }),
+            ("reading as text", { $0.readsAsText = true }),
         ]
         for (field, change) in changes {
             var other = base
             change(&other)
             #expect(base != other, "keys with a different \(field) compare equal")
         }
+    }
+
+    @Test func onlyAMarkerReadAsTextSaysSo() throws {
+        var text = key("a")
+        text.readsAsText = true
+        let list = try features(MarkerFeatures.geoJSON([text, key("b")], selectedID: nil))
+        #expect(properties(list[0])["maqs_a11y_text"] as? Bool == true)
+        #expect(properties(list[1])["maqs_a11y_text"] == nil)
     }
 
     @Test func carriesTheSpokenLabelOnlyWhenTheAppGivesOne() throws {

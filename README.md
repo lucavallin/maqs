@@ -329,7 +329,7 @@ For a legend, `image(of:selected:dark:)` gives the image the map draws for a mar
 
 The user's location can be the app's own image too: set `userLocationImage`, and nil brings MapLibre's blue dot back. It is centred on the location, stays upright however the map turns or tilts, and follows the same rules as an artwork: its own size up to 256 points, the variant for the map's scheme, a shadow kept out of the middle by its alignment insets. It shows no arrow for the heading or course and no ring for an inaccurate location, which the dot does. It can change while the map follows the location.
 
-VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap`, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
+VoiceOver reaches each marker the map draws, as a button that taps it, or as text when the app sets no `onTap` or makes the marker with `readsAsText: true`, for one it does nothing with, labelled with its `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 
 `isInteractive = false` makes a map nobody can move, for a list row for example: touches go to what lies behind it, `onTap` and `onLongPress` stay silent, VoiceOver reads its markers as text, and the app's calls still move it. The licences ask for the credits on that map too. `MapAttributionView` still takes taps there, as a view of its own; where touches can't reach it either, under `allowsHitTesting(false)` for example, show every one of `credits` or put them one tap away.
 

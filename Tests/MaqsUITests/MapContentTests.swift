@@ -348,6 +348,43 @@ extension SharedGatewaySuite {
             #expect(taps.first?.hits.contains(.marker("peak")) == true)
         }
 
+        /// A marker the app does nothing with is read beside those that are buttons, with nothing to activate. A finger on
+        /// it is reported all the same, and a marker can change from the one to the other.
+        @Test func aMarkerReadAsTextIsNoButton() async throws {
+            let maqs = try TestRegion.maqs(on: server, layers: [.basemap], in: directory)
+            let map = try MaqsMap(maqs: maqs, configuration: MapConfiguration(), seams: seams())
+            let center = TestRegion.center
+            func start(readsAsText: Bool) -> MapMarker {
+                MapMarker(id: "start", coordinate: center, label: "Start", readsAsText: readsAsText)
+            }
+            let hut = MapMarker(id: "hut", coordinate: CLLocationCoordinate2D(latitude: center.latitude + 0.01,
+                                                                              longitude: center.longitude), label: "Hut")
+            map.markers = [start(readsAsText: true), hut]
+            var taps: [MapTap] = []
+            map.onTap = { taps.append($0) }
+            let host = try await MapHost.show(map)
+            defer { host.close() }
+            host.mapView.setCenter(center, zoomLevel: 13, animated: false)
+            try await host.waitUntilDrawn()
+            func element(_ label: String) throws -> MarkerAccessibilityElement {
+                try #require((0..<host.mapView.accessibilityElementCount()).lazy.compactMap {
+                    host.mapView.accessibilityElement(at: $0) as? MarkerAccessibilityElement
+                }.first { $0.accessibilityLabel == label })
+            }
+
+            let text = try element("Start")
+            #expect(text.accessibilityTraits == .staticText)
+            #expect(!text.accessibilityActivate())
+            #expect(taps.isEmpty)
+            #expect(try element("Hut").accessibilityTraits == .button)
+            host.coordinator.tap(at: host.mapView.convert(center, toPointTo: host.mapView))
+            #expect(taps.first?.hits == [.marker("start")])
+
+            try await host.redraw { map.markers = [start(readsAsText: false), hut] }
+            #expect(try element("Start").accessibilityTraits == .button)
+            #expect(try element("Start").accessibilityActivate())
+        }
+
         /// With no network and nothing installed every tile fails, and MapLibre is never idle. A list VoiceOver asked for
         /// before the first marker was drawn must not stay empty, though the camera and the markers stay as they are.
         @Test func markersDrawnAfterVoiceOverLookedAreListedOffline() async throws {

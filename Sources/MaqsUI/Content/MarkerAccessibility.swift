@@ -8,6 +8,8 @@ struct DrawnMarker: Equatable {
     /// What VoiceOver says instead (`maqs_a11y`, ``MarkerAccessibility/spokenLabel(for:)``), if anything; empty to
     /// leave it out.
     var spokenLabel: String?
+    /// Whether the app wants it read as text (`maqs_a11y_text`, ``MapMarker/readsAsText``).
+    var readsAsText = false
     var isSelected: Bool
     /// Where its coordinate is, in the map view's coordinates.
     var point: CGPoint
@@ -18,21 +20,22 @@ struct DrawnMarker: Equatable {
     var center: CGPoint { CGPoint(x: point.x, y: point.y - lift) }
 }
 
-/// One marker as VoiceOver reaches it: a button over where it is drawn, or its label when nothing handles a tap.
+/// One marker as VoiceOver reaches it: a button over where it is drawn, or its label when nothing handles a tap on it.
 struct MarkerAccessibilityItem: Equatable {
     var id: String
     /// The marker's spoken label, else its label, else its id.
     var label: String
     var isSelected: Bool
-    /// Whether activating it taps the map: false when the app handles no tap, so the marker reads as text.
+    /// Whether activating it taps the map: false when the app handles no tap or none on this marker, which then reads as
+    /// text.
     var isActionable: Bool
     /// A ``MarkerAccessibility/side``-point square around the middle of the marker, in the map view's coordinates.
     var frame: CGRect
 }
 
 /// The accessibility elements for the markers MapLibre drew, which VoiceOver cannot see on its own: a button each, or
-/// text when the app sets no `onTap`, labelled with the marker's `accessibilityLabel`, else its label, else the number
-/// or plate it shows, else its id.
+/// text when the app sets no `onTap` or the marker is to be read as text (``MapMarker/readsAsText``), labelled with the
+/// marker's `accessibilityLabel`, else its label, else the number or plate it shows, else its id.
 enum MarkerAccessibility {
     /// The button's side, the minimum hit area.
     static let side: CGFloat = 44
@@ -48,7 +51,7 @@ enum MarkerAccessibility {
             .map { marker in
                 MarkerAccessibilityItem(
                     id: marker.id, label: marker.spokenLabel ?? marker.label ?? marker.id, isSelected: marker.isSelected,
-                    isActionable: isActionable,
+                    isActionable: isActionable && !marker.readsAsText,
                     frame: CGRect(x: marker.center.x - side / 2, y: marker.center.y - side / 2, width: side, height: side))
             }
     }
