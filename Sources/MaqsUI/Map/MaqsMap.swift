@@ -74,8 +74,8 @@ struct MapStyles: Sendable, Equatable {
 
     /// The areas the app fills, under the roads, the labels and everything else the app draws. Of two that overlap the
     /// later one is on top. An app can hand over a few thousand at once: replacing them builds every outline again on
-    /// the main actor, so the cost grows with all their points, while a change of colours or opacities alone leaves the
-    /// outlines as they are and spares the main actor that work. A tap reports the area under it as
+    /// the main actor, so the cost grows with all their points, while a change of colours, opacities or edges alone
+    /// leaves the outlines as they are and spares the main actor that work. A tap reports the area under it as
     /// ``MapHit/area(_:)``. VoiceOver does not read areas, as it does not read lines: say what they mean in the app's
     /// own views.
     public var areas: [MapArea] = [] {
@@ -119,6 +119,27 @@ struct MapStyles: Sendable, Equatable {
     /// the next good one. ``MapSnapshotter`` does not draw it.
     public var movingMarker: MapMarker? {
         didSet { coordinator?.showMovingMarker() }
+    }
+
+    /// Called on the main actor with where ``movingMarker``'s coordinate is on the screen, for a view the app keeps over
+    /// it, such as a bubble with a time: a point in the coordinates of the ``MaqsMapView``, from its top left corner, when
+    /// the marker or the camera has moved, and nil once when the coordinate leaves the view or the marker goes. nil, as at
+    /// first, for nobody: the map then works out no point.
+    ///
+    /// It is called at the end of a frame the map drew, so at most once a frame, and only when the point is another than
+    /// last time. A new handler hears the point with the next frame, one that takes the place of another when it next
+    /// changes. While the marker moves its new place can be drawn a frame or two after it is told, because MapLibre makes
+    /// the marker's data ready on another thread.
+    ///
+    /// The point is the coordinate's, whatever the marker shows: the app knows its image, so it knows how far above that
+    /// its bubble goes. Set the handler once, as you set ``onTap``. The bubble takes the touches on it, unless it is given
+    /// `allowsHitTesting(false)`.
+    @ObservationIgnored public var onMovingMarkerPoint: ((CGPoint?) -> Void)? {
+        didSet {
+            guard oldValue == nil, onMovingMarkerPoint != nil else { return }
+            movingMarkerPoint = MovingMarkerPoint()
+            coordinator?.drawFrame()
+        }
     }
 
     /// The trails and places of the installed regions that the map draws.
@@ -270,6 +291,8 @@ struct MapStyles: Sendable, Equatable {
     @ObservationIgnored var creditInputs: CreditInputs?
     /// The drawn layers that get no credit at all, each logged when it first has none.
     @ObservationIgnored var uncreditedLayers: Set<Layer> = []
+    /// What ``onMovingMarkerPoint`` last heard. It stays with the map when its view goes and another comes.
+    @ObservationIgnored var movingMarkerPoint = MovingMarkerPoint()
     /// The coordinator of the view showing this map, which owns the MapLibre view.
     @ObservationIgnored private(set) weak var coordinator: MaqsMapView.Coordinator?
 

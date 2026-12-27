@@ -465,6 +465,7 @@ extension MaqsMapView {
         func mapViewDidFinishRenderingFrame(_ mapView: MLNMapView, fullyRendered: Bool) {
             self.mapView.invalidateMarkerElements()
             areaLayer?.didDrawFrame()
+            tellMovingMarkerPoint()
         }
 
         /// Any new move, a drag or MapLibre's own included, replaces the one before.

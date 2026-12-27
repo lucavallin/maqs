@@ -1,4 +1,5 @@
 #if canImport(MapLibre)
+import CoreLocation
 internal import MapLibre
 import SwiftUI
 import UIKit
@@ -15,6 +16,11 @@ import UIKit
     private let dark: Bool
     /// The marker the source holds, and what its data came from.
     private var shown: (marker: MapMarker, key: MarkerKey)?
+    /// Where the marker is drawn; nil when none is, also for one with a bad coordinate or nothing to draw.
+    var coordinate: CLLocationCoordinate2D? {
+        guard let key = shown?.key, key.coordinate.isOnEarth, !key.imageName.isEmpty else { return nil }
+        return key.coordinate
+    }
     /// The marker's images in the style: the shown one's, and those of looks whose data MapLibre could not parse.
     private var images: Set<String> = []
 
@@ -102,6 +108,27 @@ extension MaqsMapView.Coordinator {
         guard let map else { return }
         movingMarkerLayer = MovingMarkerLayer(style: style, of: mapView, accent: map.accentColor(dark: dark), dark: dark)
         showMovingMarker()
+    }
+
+    /// Tells the app where the marker is in the frame that was just drawn, if it asked and that is another place. Until a
+    /// view has its size and a style, it says nothing: the app keeps what it heard of the view before.
+    func tellMovingMarkerPoint() {
+        guard let map, let tell = map.onMovingMarkerPoint, canFitBounds, let movingMarkerLayer else { return }
+        let point = movingMarkerLayer.coordinate.flatMap(point(of:))
+        if map.movingMarkerPoint.move(to: point, in: mapView.bounds) { tell(map.movingMarkerPoint.value) }
+    }
+
+    /// Where `place` is in the map view; nil when it is behind the camera (``MovingMarkerPoint/isSame(_:_:atZoom:)``).
+    private func point(of place: CLLocationCoordinate2D) -> CGPoint? {
+        let point = mapView.convert(place, toPointTo: mapView)
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        let there = mapView.convert(point, toCoordinateFrom: mapView)
+        return MovingMarkerPoint.isSame(place, there, atZoom: mapView.zoomLevel) ? point : nil
+    }
+
+    /// Asks for a frame, on a map that may have nothing new to draw.
+    func drawFrame() {
+        mapView.triggerRepaint()
     }
 }
 #endif

@@ -325,7 +325,7 @@ A marker shows its content inside the package's white circle, or is an image of 
 
 For a legend, `image(of:selected:dark:)` gives the image the map draws for a marker, and `strokes(of:active:dark:)` the strokes it draws for a line, bottom first: each a colour, an opacity, a width, a blur and dashes, in points, along the middle of the line with round caps and joins. Both come from the code that draws the map, in its accent, so a legend made from them cannot disagree with it: `Image(uiImage: map.image(of: MapMarker(id: "hidden", coordinate: here, isHidden: true), dark: colorScheme == .dark))` shows what a muted marker looks like. Draw every stroke you get, since a later version may draw a line with more or fewer.
 
-`movingMarker` is one more marker, for a position that plays back: set it as often as 30 times a second, and only it is drawn again. Give each step the same content, with the same `UIImage`, so the map looks at the image once. It lies above every other marker, takes no taps (`onTap` reports what lies under it), shows no label, and VoiceOver leaves it out, so say where the position is in your own views. It jumps from step to step, and nil removes it. Still pictures don't draw it.
+`movingMarker` is one more marker, for a position that plays back: set it as often as 30 times a second, and only it is drawn again. Give each step the same content, with the same `UIImage`, so the map looks at the image once. It lies above every other marker, takes no taps (`onTap` reports what lies under it), shows no label, and VoiceOver leaves it out, so say where the position is in your own views. It jumps from step to step, and nil removes it. Still pictures don't draw it. For a bubble over it, set `onMovingMarkerPoint`: at most once a frame the map tells you where the marker is in the `MaqsMapView`, as it or the map moves, and nil once it is off the screen or gone.
 
 The user's location can be the app's own image too: set `userLocationImage`, and nil brings MapLibre's blue dot back. It is centred on the location, stays upright however the map turns or tilts, and follows the same rules as an artwork: its own size up to 256 points, the variant for the map's scheme, a shadow kept out of the middle by its alignment insets. It shows no arrow for the heading or course and no ring for an inaccurate location, which the dot does. It can change while the map follows the location.
 
@@ -752,6 +752,7 @@ MaqsUI/
 │   ├── MarkerImages.swift         # the markers' images, named by a stable SHA-256
 │   ├── AppImage.swift             # an image the app draws itself: its size on the map, its variant for the scheme
 │   ├── ImageDigests.swift         # one digest per image instance
+│   ├── MovingMarkerPoint.swift    # where the app was last told the moving marker is on the screen
 │   ├── MarkerAccessibility.swift  # the drawn markers read back for VoiceOver
 │   ├── TapRuns.swift              # the map's own layers a tap asks MapLibre about, in runs by source
 │   └── GeoJSONInput.swift         # input hygiene for areas, lines and markers; the one coordinate check
