@@ -2259,6 +2259,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - A colour costs what the changed areas cost, not what all of them do.
 - MapLibre keeps the vertices of the areas in memory after it has drawn them, because a state can rewrite them.
 - An area's edge lies half outside it, and a tap there is the neighbour's, or nobody's on an outer border: a border is shared.
+- Two dashed edges on a shared border can fill each other's gaps and look solid, so a dash is for one area among others.
 - The outlines cost a little more to hand over: for 2,000 areas of 100 points the GeoJSON grows from 7.7 to 8.0 MB and takes 53 instead of 49 ms to build in an optimised build on an M1 Pro.
 
 **Rejected.**

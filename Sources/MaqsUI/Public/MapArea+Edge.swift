@@ -9,7 +9,8 @@ extension MapArea {
     ///
     /// Where two areas share a border their edges lie on each other: the wider one covers the thinner one, a dashed one a
     /// solid one of the same width, and of two alike the later area's in ``MaqsMap/areas`` covers the other. So a wide
-    /// edge marks one area among its neighbours wherever it is in the array.
+    /// edge marks one area among its neighbours wherever it is in the array. Two dashed edges on one border can fill each
+    /// other's gaps, so that it looks solid: dash the edge of one area among others, not of all.
     ///
     /// The edge gives way to the shape. It is never wider than a 24th of the area on the screen, by the side of a square as
     /// large as the area's largest polygon: a shape of 5 km is about 12 points across at zoom 7, and its edge half a point
