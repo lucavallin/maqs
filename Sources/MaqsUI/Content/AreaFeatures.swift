@@ -75,20 +75,31 @@ enum AreaFeatures {
     }
 
     #if canImport(UIKit)
+    /// A colour without its opacity, and the opacity.
+    private struct Tint {
+        var rgb: UInt32
+        var alpha: Double
+    }
+
+    /// `color` as the light or the dark style shows it, else `fallback`: without a colour, and for one with no sRGB value.
+    private static func tint(_ color: Color?, dark: Bool, else fallback: Tint) -> Tint {
+        guard let resolved: UIColor = color?.resolved(dark: dark), let rgb: UInt32 = resolved.sRGBValue else { return fallback }
+        return Tint(rgb: rgb, alpha: Double(resolved.cgColor.alpha))
+    }
+
     /// The areas' colours for the light or dark style, by area id. The fill is the area's own colour, else `accent`, at the
     /// area's opacity times that of its colour. The edge, where there is one, is its own colour with its own opacity, else
     /// the fill's colour without any. The last area with an id decides here too.
     static func looks(of areas: [MapArea], accent: UInt32, dark: Bool) -> [MapArea.ID: AreaLook] {
-        func value(_ color: Color?) -> (rgb: UInt32, alpha: Double)? {
-            guard let color = color?.resolved(dark: dark), let rgb = color.sRGBValue else { return nil }
-            return (rgb, color.cgColor.alpha)
-        }
         var looks: [MapArea.ID: AreaLook] = [:]
         for area in areas {
-            let fill = value(area.color) ?? (accent, 1)
-            let edge = area.edge.map { value($0.color) ?? (fill.rgb, 1) }
-            looks[area.id] = AreaLook(fill: MapPalette.rgba(fill.rgb, alpha: area.opacity * fill.alpha),
-                                      edge: edge.map { MapPalette.rgba($0.rgb, alpha: $0.alpha) })
+            let fill: Tint = tint(area.color, dark: dark, else: Tint(rgb: accent, alpha: 1))
+            var look = AreaLook(fill: MapPalette.rgba(fill.rgb, alpha: area.opacity * fill.alpha), edge: nil)
+            if let edge: MapArea.Edge = area.edge {
+                let line: Tint = tint(edge.color, dark: dark, else: Tint(rgb: fill.rgb, alpha: 1))
+                look.edge = MapPalette.rgba(line.rgb, alpha: line.alpha)
+            }
+            looks[area.id] = look
         }
         return looks
     }
