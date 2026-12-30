@@ -1,5 +1,5 @@
-"""Command-line entry point: build, regions, fetch, check-tools, check-config, manifest,
-previous-manifest, release-check, release-uploads."""
+"""Command-line entry point: build, regions, fetch, propose, check-tools, check-config,
+manifest, previous-manifest, release-check, release-uploads."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from maqs.config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.manifest import CI_RELEASE, RELEASE_TAG, ManifestError, build_manifest, write_manifest
 from maqs.osm import extract
+from maqs.propose import ProposeError, propose_from_cache
 from maqs.release import (
     ReleaseError,
     ReleaseStateError,
@@ -25,7 +26,7 @@ from maqs.release import (
     release_notes,
 )
 from maqs.schemas import SchemaError, validate
-from maqs.tools import check_tools
+from maqs.tools import ToolError, check_tools
 
 # Every layer the manifest requires of a region; terrain-hd is opt-in.
 DEFAULT_LAYERS: tuple[str, ...] = STANDARD_LAYERS
@@ -176,6 +177,52 @@ def fetch(ctx: click.Context, extract_id: str, cache: Path | None) -> None:
     except extract.FetchError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"ok: {path} ({path.stat().st_size} bytes)")
+
+
+@main.command()
+@click.option(
+    "--extract",
+    "extract_id",
+    required=True,
+    help="Geofabrik extract, e.g. europe/croatia; it need not be configured.",
+)
+@click.option(
+    "--admin",
+    multiple=True,
+    type=click.IntRange(min=1),
+    help="Border relation of a region that is only a part of the extract; may be repeated.",
+)
+@click.option(
+    "--report",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="The region's build-report.json, to write expect from its counts.",
+)
+@click.option(
+    "--cache",
+    type=click.Path(path_type=Path),
+    default=None,
+    show_default=".cache/ under the repo root",
+    help="Download cache; a given path is relative to the current directory.",
+)
+@click.pass_context
+def propose(
+    ctx: click.Context,
+    extract_id: str,
+    admin: tuple[int, ...],
+    report: Path | None,
+    cache: Path | None,
+) -> None:
+    """Print a region's entry for regions.yaml, made from the extract's borders."""
+    config_path = _config_path(ctx)
+    cfg = _load(config_path)
+    if cache is None:
+        cache = _repo_root(config_path) / ".cache"
+    try:
+        entry = propose_from_cache(extract_id, cache, cfg, admin=admin, report=report)
+    except (ProposeError, extract.FetchError, ToolError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(entry, nl=False)
 
 
 def _checked_tool_versions() -> dict[str, str | None]:

@@ -37,6 +37,9 @@ GEOFABRIK_BASE = "https://download.geofabrik.de"
 SCAN_STEP_DEG = 0.001
 OVERLAP_MIN_DEG = 1e-6
 
+# What the areas of the boundaries layer are made from, for osmium tags-filter.
+BOUNDARY_OBJECTS = ("r/boundary=administrative", "w/natural=coastline")
+
 
 def extract_name(extract: str) -> str:
     """A Geofabrik extract id as a file-name stem: outer slashes dropped, inner ones made dashes."""
@@ -385,8 +388,7 @@ def boundaries_pbf(ctx: BuildContext) -> Path:
     dst = ctx.cache / ctx.require_region().id / "boundaries.osm.pbf"
     if dst.exists() and not ctx.force:
         return dst
-    expressions = ["r/boundary=administrative", "w/natural=coastline"]
-    tags_filter(geofabrik_pbf(ctx), dst, expressions)
+    tags_filter(geofabrik_pbf(ctx), dst, BOUNDARY_OBJECTS)
     return dst
 
 

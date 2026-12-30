@@ -71,6 +71,7 @@ uv run maqs manifest --release data-YYYY-MM [--previous PATH]   # dist/manifest.
 uv run maqs manifest --release data-ci --regions test        # CI-only manifest from the test and base builds; never published
 uv run maqs regions [--json]                                 # regions, base packs and extracts; build-maps.yml plans its matrix from --json
 uv run maqs fetch --extract europe/italy/nord-est            # download and MD5-check one Geofabrik extract into .cache/; a no-op when present
+uv run maqs propose --extract europe/croatia                 # print a new region's entry from the extract's borders (ADR 0048); --admin ID for a part of it, --report PATH for expect
 uv run maqs previous-manifest --releases PATH --release data-YYYY-MM   # the release whose manifest.json to carry over; exits 1 when the newest month has none
 uv run maqs release-check --dist DIR --manifest PATH [--previous PATH] [--notes PATH]   # every file the manifest names is in DIR or already released; prints this release's files
 uv run maqs release-uploads --dist DIR --manifest PATH --live PATH   # which of them the release lacks or has with other content, by GitHub's digests; prints new, changed, unchanged

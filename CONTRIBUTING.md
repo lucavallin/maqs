@@ -14,7 +14,7 @@ uv run pytest -q                 # unit tests, no network
 uv run ruff check . && uv run ruff format --check .
 ```
 
-A new region is one entry in `config/regions.yaml`; the release workflow downloads every Geofabrik extract it names, so no workflow edit is needed (ADR 0020). A new map provider or trail source needs an ADR in `docs/decisions.md` first.
+A new region is one entry in `config/regions.yaml`, which `uv run maqs propose --extract <Geofabrik extract>` writes for you to look over (ADR 0048); the release workflow downloads every Geofabrik extract it names, so no workflow edit is needed (ADR 0020). A new map provider or trail source needs an ADR in `docs/decisions.md` first.
 
 ## Swift package
 
