@@ -35,7 +35,7 @@ behind it.
 | **Map rendering** | iOS only; on macOS `MaqsUI` builds without MapLibre (ADR 0003) |
 | **Warnings** | errors, from the CI commands (`-Xswiftc -warnings-as-errors`), not from `Package.swift` (ADR 0018) |
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |
-| **Regions** | eighteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes` and `provence-alpes-cote-d-azur`; and the `test` fixture, which is never published |
+| **Regions** | nineteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes`, `provence-alpes-cote-d-azur` and `croatia`, which comes with the next release; and the `test` fixture, which is never published |
 | **Data releases** | `data-YYYY-MM`, monthly, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
 | **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
 

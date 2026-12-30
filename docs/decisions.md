@@ -610,7 +610,7 @@ The accepted failure mode stays, for fewer files and a shorter time. Tile files 
 
 Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have a `digest`, `size` and the state `uploaded`; and `gh release upload --help` ("existing assets are deleted before new assets are uploaded"). The first run on GitHub, 51468429290, replaced 33 files and added 112.
 
-**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads.
+**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads. (27 GB since `croatia`, ADR 0048.)
 
 - **Why 25:** the files are on the disk once. `download-artifact` unpacks while it reads and writes no zip, *Lay out dist/* moves the folders within one disk, and `gh` uploads the files from where they are. So the need is the upper estimate, and the rest is room for growth. The figure goes up when regions are added.
 - **Rejected:** the exact size, from the run's artifact list. That endpoint asks for `actions: read`, which the job doesn't have.
@@ -2309,6 +2309,14 @@ For the fourteen regions of ADR 0037 `expect` came out the same to the digit, fo
 - Asked for all of `europe/italy/nord-est`, it lists twenty provinces and says that 5 % of the land is in none: Modena and Rimini miss the border ways of ADR 0037. So an extract of several regions is better proposed region by region.
 - A region over the antimeridian, a whole continent and an extract without a complete border are refused, with the reason.
 - The extract is downloaded whole, as a build needs it anyway. Asking for one that no region uses is one more file from Geofabrik.
+
+**The first region made with it: `croatia`.** Its extract is one every run downloads already, for the places of `triveneto` and `slovenia`. The entry is the command's, with one line decided by hand: `areas: { 4: region, 7: municipality }`, which gives 21 counties and 555 municipalities. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
+
+| Basemap | Land cover | Terrain | Trails | Places | Curvature | Boundaries | Total |
+|---|---|---|---|---|---|---|---|
+| 745.9 MB | 13.3 | 500.5 | 6.7 | 24.4 | 63.5 | 11.9 | 1,366.2 |
+
+The tiles are cut by the box, as every region's are, and the country is a crescent: most of Bosnia and Herzegovina is in the file too, without places, roads or areas of its own.
 
 **Rejected.**
 - **Geofabrik's outline as the clip:** it always closes, but a clip is a list of relations today, and the outline runs beyond the border. It is a decision of its own.
