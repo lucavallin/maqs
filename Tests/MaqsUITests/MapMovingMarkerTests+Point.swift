@@ -16,12 +16,14 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         var frames: [Int] = []
     }
 
-    private func isAt(_ point: CGPoint??, _ x: Double, _ y: Double) -> Bool {
+    /// Whether `point` is `right` and `up` points from the middle of the map view, where the map's centre is drawn. The view
+    /// is smaller than its window: SwiftUI keeps it out of the safe area.
+    private func isAt(_ point: CGPoint??, in host: MapHost, right: Double = 0, up: Double = 0) -> Bool {
         guard let point = point ?? nil else { return false }
-        return abs(point.x - x) < 0.5 && abs(point.y - y) < 0.5
+        let bounds = host.mapView.bounds
+        return abs(point.x - bounds.midX - right) < 0.5 && abs(point.y - bounds.midY + up) < 0.5
     }
 
-    /// The view is 390 by 600 points, so the middle is at 195, 300.
     @Test func theAppHearsWhereItIsAsItOrTheMapMoves() async throws {
         let image = square(.blue)
         let heard = Heard()
@@ -31,15 +33,15 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         }
         defer { host.close() }
         try await nextFrame(host, pixels)
-        #expect(isAt(heard.points.last, 195, 300), "\(heard.points)")
+        #expect(isAt(heard.points.last, in: host), "\(heard.points)")
 
         map.movingMarker = marker("position", image, at: place(right: 50, up: 100))
         try await nextFrame(host, pixels)
-        #expect(isAt(heard.points.last, 245, 200), "\(heard.points)")
+        #expect(isAt(heard.points.last, in: host, right: 50, up: 100), "\(heard.points)")
 
         host.mapView.setCenter(place(right: 50), zoomLevel: 13, animated: false)
         try await nextFrame(host, pixels)
-        #expect(isAt(heard.points.last, 195, 200), "\(heard.points)")
+        #expect(isAt(heard.points.last, in: host, up: 100), "\(heard.points)")
 
         // Frames in which nothing moved say nothing.
         let count = heard.points.count
@@ -63,7 +65,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         #expect(heard.points.last == .some(nil))
         map.movingMarker = marker("position", image, at: center)
         try await nextFrame(host, pixels)
-        #expect(isAt(heard.points.last, 195, 300))
+        #expect(isAt(heard.points.last, in: host))
         map.movingMarker = nil
         try await nextFrame(host, pixels)
         #expect(heard.points.last == .some(nil))
@@ -82,13 +84,13 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
             map.onMovingMarkerPoint = { heard.points.append($0) }
         }
         try await nextFrame(first, pixels)
-        try #require(isAt(heard.points.last, 195, 300))
+        try #require(isAt(heard.points.last, in: first))
         first.close()
         heard.points = []
 
         let second = try await MapHost.show(map)
         try await second.waitUntilDrawn()
-        #expect(isAt(heard.points.last, 195, 300), "\(heard.points)")
+        #expect(isAt(heard.points.last, in: second), "\(heard.points)")
         second.close()
         map.movingMarker = nil
         heard.points = []
@@ -112,7 +114,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         host.mapView.setCamera(MLNMapCamera(lookingAtCenter: center, acrossDistance: camera.viewingDistance, pitch: 60,
                                             heading: 0), animated: false)
         try await nextFrame(host, pixels)
-        #expect(isAt(heard.points.last, 195, 300), "\(heard.points)")
+        #expect(isAt(heard.points.last, in: host), "\(heard.points)")
 
         for up in [-1000.0, -2000, -5000, -20000, -100_000] {
             map.movingMarker = marker("position", image, at: place(up: up))
@@ -148,7 +150,7 @@ extension SharedGatewaySuite.MapMovingMarkerTests {
         let heard = Heard()
         map.onMovingMarkerPoint = { heard.points.append($0) }
         try await waitUntil { pixels.frames > 0 && map.movingMarkerPoint.value != nil }
-        #expect(heard.points.count == 1 && isAt(heard.points.last, 195, 300), "\(heard.points)")
+        #expect(heard.points.count == 1 && isAt(heard.points.last, in: host), "\(heard.points)")
         map.onMovingMarkerPoint = nil
         host.mapView.setCenter(place(right: 50), zoomLevel: 13, animated: false)
         try await nextFrame(host, pixels)
