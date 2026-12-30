@@ -22,7 +22,7 @@ regions:
 """
 
 
-def feature(slug, parent, path, box, name=None):
+def feature(slug, parent, path, box, name=None, **codes):
     west, south, east, north = box
     ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]
     return {
@@ -31,6 +31,7 @@ def feature(slug, parent, path, box, name=None):
             "id": slug,
             "name": name or slug.title(),
             **({"parent": parent} if parent else {}),
+            **codes,
             "urls": {"pbf": f"https://download.geofabrik.de/{path}-latest.osm.pbf"},
         },
         "geometry": {"type": "MultiPolygon", "coordinates": [[ring]]},
@@ -42,7 +43,13 @@ INDEX = {
     "type": "FeatureCollection",
     "features": [
         feature("europe", None, "europe", (0, 30, 40, 60)),
-        feature("bigland", "europe", "europe/bigland", (9.9, 39.9, 12.1, 42.1)),
+        feature(
+            "bigland",
+            "europe",
+            "europe/bigland",
+            (9.9, 39.9, 12.1, 42.1),
+            **{"iso3166-1:alpha2": ["BL"]},
+        ),
         feature("south", "bigland", "europe/bigland/south", (9.9, 39.9, 12.1, 41.1), "South"),
         feature("nextland", "europe", "europe/nextland", (11.9, 39.9, 14.1, 42.1)),
         feature("farland", "europe", "europe/farland", (30, 50, 32, 52)),
@@ -89,16 +96,17 @@ def bigland(**tags):
     """A country whose border closes, with its names."""
     osm = OsmMap()
     names = {"name": "Großland", "name:it": "Granterra", "name:en": "Bigland", **tags}
-    osm.area(1, rectangle(10.00004, 40, 12, 41.99996), level=2, **names)
+    osm.area(1, rectangle(10.00006, 40, 12, 41.99994), level=2, **names)
     return osm
 
 
-def split(osm, first_id, level, count, *, west=10.0, east=12.0):
-    """`count` equal strips of `level` from west to east, as high as the country."""
+def split(osm, first_id, level, count, *, west=10.0, east=12.0, wikidata=0):
+    """`count` equal strips of `level` from west to east, as high as the country, the first
+    `wikidata` of them with that tag."""
     step = (east - west) / count
     for i in range(count):
         strip = rectangle(west + i * step, 40, west + (i + 1) * step, 42)
-        osm.area(first_id + i, strip, level=level)
+        osm.area(first_id + i, strip, level=level, **({"wikidata": "Q1"} if i < wikidata else {}))
 
 
 def test_a_country_is_one_relation_with_its_names_and_its_bounds_rounded_outward(proposed):
@@ -123,10 +131,29 @@ def test_the_id_is_geofabriks_own_so_two_places_of_one_name_differ(proposed):
     assert region.id == "us-bigland"
 
 
+@pytest.mark.parametrize(
+    ("codes", "name"),
+    [
+        ({"ISO3166-1": "BL"}, {"it": "Granterra", "en": "Bigland"}),
+        ({"ISO3166-1:alpha2": "BL"}, {"it": "Granterra", "en": "Bigland"}),
+        # Another country's relation, such as a neighbour's, says nothing about this one.
+        ({"ISO3166-1": "NL"}, {"it": "Bigland", "en": "Bigland"}),
+    ],
+)
+def test_a_country_whose_border_does_not_close_keeps_its_relations_names(proposed, codes, name):
+    osm = bigland(**{"name:en": "Bigland", **codes})
+    split(osm, 40, 4, 2)
+    osm.drop_edge((10.00006, 40), (12, 40))
+    region, comments = proposed(osm)
+    assert region.clip == {"admin": [40, 41]}
+    assert region.name == name
+    assert ("write the names by hand" in comments) == (name["it"] == "Bigland")
+
+
 def test_a_country_whose_border_is_not_all_in_the_extract_is_its_next_level_down(proposed):
     osm = bigland()
     split(osm, 40, 4, 2)
-    osm.drop_edge((10.00004, 40), (12, 40))
+    osm.drop_edge((10.00006, 40), (12, 40))
     region, comments = proposed(osm)
     assert region.clip == {"admin": [40, 41]}
     assert region.name == {"it": "Bigland", "en": "Bigland"}
@@ -140,6 +167,33 @@ def test_a_neighbours_small_area_inside_geofabriks_wider_outline_is_not_the_regi
     region, comments = proposed(osm)
     assert region.clip == {"admin": [40, 41]}
     assert "lies in none" not in comments
+
+
+@pytest.mark.parametrize(("east", "inside"), [(12.30, True), (12.36, False)])
+def test_a_relation_belongs_to_the_extract_with_90_percent_in_its_outline(proposed, east, inside):
+    osm = OsmMap()
+    osm.area(1, rectangle(10, 40, east, 42), level=2)
+    osm.area(80, rectangle(10, 40, 12, 42), level=4)
+    region, _ = proposed(osm)
+    assert region.clip == {"admin": [1 if inside else 80]}
+
+
+@pytest.mark.parametrize(("east", "level"), [(11.82, 4), (11.78, 6)])
+def test_a_level_makes_the_region_with_90_percent_of_the_areas_land(proposed, east, level):
+    osm = OsmMap()
+    split(osm, 4, 4, 1, east=east)
+    split(osm, 6, 6, 1)
+    region, _ = proposed(osm)
+    assert region.clip == {"admin": [level]}
+
+
+@pytest.mark.parametrize(("east", "said"), [(11.978, True), (11.982, False)])
+def test_land_in_no_relation_is_said_from_1_percent_on(proposed, east, said):
+    osm = OsmMap()
+    split(osm, 4, 4, 1, east=east)
+    split(osm, 6, 6, 1)
+    _, comments = proposed(osm)
+    assert ("lies in none of these relations" in comments) == said
 
 
 def test_land_that_no_relation_holds_is_said(proposed):
@@ -187,14 +241,80 @@ def test_the_sea_inside_a_border_is_not_land_that_a_level_must_cover(proposed):
     assert region.area_levels[8] == "municipality"
 
 
-def test_two_levels_that_could_be_the_municipality_are_both_named(proposed):
+@pytest.mark.parametrize(
+    ("known", "level"),
+    [
+        # Croatia: the settlements of level 8 have no wikidata tag, the municipalities do.
+        ({6: 0, 7: 3, 8: 1}, 7),
+        # The Alps: both do, and the deepest is the municipality.
+        ({6: 3, 7: 3, 8: 20}, 8),
+        # Half is enough, and one less is not.
+        ({6: 3, 7: 3, 8: 10}, 8),
+        ({6: 3, 7: 0, 8: 9}, 6),
+        # Nobody tagged anything: the deepest.
+        ({6: 0, 7: 0, 8: 0}, 8),
+    ],
+)
+def test_the_municipality_is_the_deepest_level_that_half_its_areas_have_on_wikidata(
+    proposed, known, level
+):
     osm = bigland()
-    split(osm, 700, 7, 3)
-    split(osm, 800, 8, 9)
+    for deeper, count in {6: 3, 7: 3, 8: 20}.items():
+        split(osm, deeper * 100, deeper, count, wikidata=known[deeper])
+    region, _ = proposed(osm)
+    assert max(region.area_levels) == level
+    assert region.area_levels[level] == "municipality"
+
+
+def test_a_level_on_wikidata_that_leaves_land_out_is_not_the_municipality(proposed):
+    osm = bigland()
+    split(osm, 600, 6, 4)
+    split(osm, 800, 8, 4, east=11.5, wikidata=4)
+    region, _ = proposed(osm)
+    assert region.area_levels == {4: "region", 6: "municipality"}
+
+
+def test_every_level_that_covers_the_land_is_named_when_there_are_two(proposed):
+    osm = bigland()
+    split(osm, 600, 6, 3)
+    split(osm, 800, 8, 8, wikidata=6)
     _, comments = proposed(osm)
-    assert "level 7: 3 areas, 100% of the land" in comments
-    assert "level 8: 9 areas, 100% of the land" in comments
-    assert "check which one is the municipality" in comments
+    assert "level 6: 3 areas, 100% of the land, 0% of them on Wikidata" in comments
+    assert "level 8: 8 areas, 100% of the land, 75% of them on Wikidata" in comments
+    assert "check that level 8 is the municipality" in comments
+
+
+@pytest.mark.parametrize(("east", "asked"), [(11.02, True), (10.98, False)])
+def test_a_deeper_level_on_half_the_land_asks_for_a_check(proposed, east, asked):
+    # Serbia: its cities are level 7 and its other municipalities level 8, so neither covers it.
+    osm = bigland()
+    split(osm, 600, 6, 3)
+    split(osm, 800, 8, 4, east=east)
+    region, comments = proposed(osm)
+    assert region.area_levels == {4: "region", 6: "municipality"}
+    assert ("level 8: 4 areas, 51% of the land" in comments) == asked
+    assert ("check that level 6 is the municipality" in comments) == asked
+
+
+def test_one_level_that_covers_the_land_needs_no_check(proposed):
+    osm = bigland()
+    split(osm, 800, 8, 8)
+    _, comments = proposed(osm)
+    assert "level 8" not in comments
+
+
+def test_a_neighbours_areas_in_the_wider_outline_are_not_counted(proposed):
+    osm = bigland()
+    split(osm, 700, 7, 4, wikidata=4)
+    split(osm, 800, 8, 4)
+    # Six next door, inside Geofabrik's outline, that would make level 8 known.
+    for i in range(6):
+        south = 40 + i * 0.1
+        box = rectangle(12.0, south, 12.05, south + 0.1)
+        osm.area(900 + i, box, level=8, wikidata="Q2")
+    region, comments = proposed(osm)
+    assert region.area_levels == {4: "region", 7: "municipality"}
+    assert "level 8: 4 areas, 100% of the land, 0% of them on Wikidata" in comments
 
 
 def test_neighbours_are_the_configured_extracts_whose_outline_meets_the_box(proposed):
@@ -254,6 +374,14 @@ def test_a_chosen_relation_without_a_latin_name_takes_its_id_from_the_english_on
     osm.area(70, rectangle(10, 40, 11, 41), level=4, **{"name": "Југ", "name:en": "South"})
     region, _ = proposed(osm, admin=(70,))
     assert region.id == "south"
+
+
+@pytest.mark.parametrize("name", ["No", "123", "1e3", "Null"])
+def test_an_id_that_yaml_reads_as_something_else_is_quoted(proposed, name):
+    osm = bigland()
+    osm.area(70, rectangle(10, 40, 11, 41), level=4, name=name)
+    region, _ = proposed(osm, admin=(70,))
+    assert region.id == name.lower()
 
 
 def test_a_chosen_relation_that_does_not_close_is_refused(proposed):

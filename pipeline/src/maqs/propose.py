@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import osmium
 import shapely
 import yaml
 from shapely.geometry.base import BaseGeometry
@@ -43,6 +44,12 @@ REGION_SHARE = 0.9
 LEFT_OUT_SHARE = 0.01
 # A level is what the region's people live in when it covers this much of the land.
 MUNICIPALITY_SHARE = 0.85
+# From this much on, a level is worth a look: in Serbia the cities are one level, the other
+# municipalities the next, and neither covers the land.
+PARTLY_SHARE = 0.5
+# Of the levels that cover it, the municipality is one Wikidata knows: where the areas of a deeper
+# level mostly are not there, they are its settlements.
+WIKIDATA_SHARE = 0.5
 # `expect` around a build's counts, as for the published regions.
 EXPECT_FACTORS = (0.6, 2.0)
 # regions.yaml's key in `expect` -> the layer and table of the build report's count.
@@ -66,11 +73,12 @@ class ProposeError(ValueError):
 
 @dataclass(frozen=True)
 class Extract:
-    """One extract of Geofabrik's index: its id there, its name and its outline."""
+    """One extract of Geofabrik's index: its id there, its name, its ISO codes and its outline."""
 
     slug: str
     name: str
     parent: str | None
+    codes: tuple[str, ...]
     outline: BaseGeometry
 
 
@@ -92,6 +100,7 @@ def read_index(path: Path) -> dict[str, Extract]:
                 properties["id"],
                 properties["name"],
                 properties.get("parent"),
+                (*properties.get("iso3166-1:alpha2", ()), *properties.get("iso3166-2", ())),
                 shapely.make_valid(shapely.from_geojson(json.dumps(feature["geometry"]))),
             )
     except (ValueError, KeyError, TypeError, shapely.errors.GEOSException) as exc:
@@ -157,6 +166,7 @@ def propose(
     """
     found = find_extract(index, extract_id)
     areas, _ = read_areas(borders, {level: str(level) for level in LEVELS})
+    tags = _read_tags(borders)
     notes: list[str] = []
     if admin:
         chosen = _named(areas, admin, extract_id)
@@ -167,23 +177,26 @@ def propose(
                 f"{left_out:.0%} of the areas in the extract lies in none of these relations:"
                 " a border is incomplete in the extract, and that land would be missing"
             )
-    if len(chosen) == 1:
-        names = chosen[0].names
-        name = {"it": names["name:it"] or names["name"], "en": names["name:en"] or names["name"]}
+    named = tags[chosen[0].relation_id] if len(chosen) == 1 else _by_code(tags, found.codes)
+    if named is not None:
+        name = {
+            language: named.get(f"name:{language}") or named["name"] for language in ("it", "en")
+        }
     else:
         name = {"it": found.name, "en": found.name}
         notes.append(f"{len(chosen)} relations have no name together: write the names by hand")
     region_id = found.slug.replace("/", "-")
     if len(admin) == 1:
-        region_id = _slug(names["name"]) or _slug(name["en"]) or region_id
+        region_id = _slug(chosen[0].names["name"] or "") or _slug(name["en"]) or region_id
     bbox = _bbox(chosen)
-    levels, level_notes = _area_levels(areas, chosen, read_coastline(borders))
+    levels, level_notes = _area_levels(areas, chosen, tags, read_coastline(borders))
     expect = _expect(report, region_id) if report else None
     if not expect:
         notes.append("no expect yet: build the region, look at it, and propose again with --report")
     neighbours = _neighbours(extract_id, index, bbox, config)
 
-    lines = [f"- id: {region_id}", f"  name: {_flow(name)}"]
+    # YAML reads some ids as something else: `no` is false and `123` a number.
+    lines = [f"- {_flow({'id': region_id})[2:-2]}", f"  name: {_flow(name)}"]
     lines.append(f"  bbox: [{', '.join(f'{degrees:.4f}' for degrees in bbox)}]")
     lines.append(f"  osm: {_flow({'geofabrik': extract_id})}")
     lines.append(f"  clip: {_flow({'admin': [area.relation_id for area in chosen]})}")
@@ -195,6 +208,25 @@ def propose(
     if expect:
         lines.append(f"  expect: {_flow(expect)}")
     return "".join(f"  {line}\n" for line in lines)
+
+
+def _read_tags(borders: Path) -> dict[int, dict[str, str]]:
+    """The tags of every administrative relation, whether its border is complete or not."""
+    relations = osmium.FileProcessor(str(borders), osmium.osm.RELATION)
+    administrative = osmium.filter.TagFilter(("boundary", "administrative"))
+    return {r.id: dict(r.tags) for r in relations.with_filter(administrative)}
+
+
+def _by_code(
+    tags: Mapping[int, Mapping[str, str]], codes: Sequence[str]
+) -> Mapping[str, str] | None:
+    """The tags of the country or state with the extract's ISO code: its own border may be
+    incomplete, and its name is still its name. None for an extract of several, or of none."""
+    if len(codes) != 1:
+        return None
+    keys = ("ISO3166-1:alpha2", "ISO3166-1", "ISO3166-2")
+    found = [t for t in tags.values() if "name" in t and codes[0] in map(t.get, keys)]
+    return min(found, key=lambda t: t.get("admin_level", ""), default=None)
 
 
 def _named(areas: Sequence[Area], admin: Sequence[int], extract_id: str) -> list[Area]:
@@ -251,42 +283,53 @@ def _outward(degrees: float, direction: Callable[[float], int]) -> float:
 
 
 def _area_levels(
-    areas: Sequence[Area], chosen: Sequence[Area], coastline: Sequence[BaseGeometry]
+    areas: Sequence[Area],
+    chosen: Sequence[Area],
+    tags: Mapping[int, Mapping[str, str]],
+    coastline: Sequence[BaseGeometry],
 ) -> tuple[dict[int, str], list[str]]:
-    """The region's `areas`, and what each level covers when it takes a person to choose.
+    """The region's `areas`, and what each level covers when there is more than one to choose from.
 
-    The municipality is the deepest level that covers the land. Where that is 8, the default
-    levels hold; where it is 7, 6 is the district when it covers the land too.
+    Of those, the municipality is the deepest whose areas Wikidata mostly knows, else the deepest.
+    Where it is 8, the default levels hold; where it is 7, 6 is the district when it covers the
+    land too.
     """
     on_land, _ = cut_at_shore(chosen, coastline)
     land = shapely.union_all([a.geometry for a in on_land or chosen])
     whole = shapely.union_all([a.geometry for a in chosen])
     shapely.prepare(whole)
-    covered: dict[int, tuple[int, float]] = {}
+    known: dict[int, float] = {}
+    notes: list[str] = []
     for level in LOCAL_LEVELS:
         # By a point of each, as cutting thousands of areas one by one takes minutes.
         parts = [
-            a.geometry
+            a
             for a in areas
             if a.level == str(level) and shapely.contains(whole, a.geometry.representative_point())
         ]
-        share = _share(land, shapely.union_all(parts)) if parts else 0.0
+        share = _share(land, shapely.union_all([a.geometry for a in parts])) if parts else 0.0
+        if share < PARTLY_SHARE:
+            continue
+        on_wikidata = sum("wikidata" in tags[a.relation_id] for a in parts) / len(parts)
+        notes.append(
+            f"level {level}: {len(parts):,} areas, {share:.0%} of the land,"
+            f" {on_wikidata:.0%} of them on Wikidata"
+        )
         if share >= MUNICIPALITY_SHARE:
-            covered[level] = (len(parts), share)
-    if not covered:
-        return {4: "region"}, ["no level below the regions covers the land"]
-    municipality = max(covered)
-    notes: list[str] = []
-    if municipality - 1 in covered:
-        notes = [
-            f"level {level}: {count:,} areas, {share:.0%} of the land"
-            for level, (count, share) in covered.items()
-        ]
-        notes.append("check which one is the municipality")
+            known[level] = on_wikidata
+    if not known:
+        return {4: "region"}, [*notes, "no level below the regions covers the land"]
+    municipality = max(
+        (level for level in known if known[level] >= WIKIDATA_SHARE), default=max(known)
+    )
+    if len(notes) > 1:
+        notes.append(f"check that level {municipality} is the municipality")
+    else:
+        notes = []
     if DEFAULT_AREA_LEVELS.get(municipality) == "municipality":
         return dict(DEFAULT_AREA_LEVELS), notes
     levels = {4: "region", municipality: "municipality"}
-    if municipality > 6 and 6 in covered:
+    if municipality > 6 and 6 in known:
         levels = {4: "region", 6: "district", municipality: "municipality"}
     return levels, notes
 

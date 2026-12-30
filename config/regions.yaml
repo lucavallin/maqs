@@ -167,7 +167,7 @@ regions:
     osm: { geofabrik: europe/croatia }
     clip: { admin: [214885] }
     places: { extent: bbox, neighbours: [europe/italy/nord-est, europe/austria, europe/slovenia, europe/italy/centro] }
-    # `maqs propose` leaves the choice of the municipality to a person (ADR 0048): level 7 is Croatia's 555 municipalities
-    # (općina, grad) and level 8 its 6,754 settlements, and both cover the land
+    # level 7: 555 areas, 99% of the land, 83% of them on Wikidata
+    # level 8: 6,754 areas, 100% of the land, 5% of them on Wikidata
     areas: { 4: region, 7: municipality }
     expect: { trails: [650, 2200], places: [38000, 130000], curvature_segments: [53000, 180000], areas: [350, 1200], road_pieces: [55000, 180000] }
