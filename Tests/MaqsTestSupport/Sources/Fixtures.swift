@@ -24,6 +24,13 @@ public enum Fixtures {
         return url
     }
 
+    /// The PMTiles archive in `data` as if it ended at `zoom`: its header says so, and no reader asks past that.
+    public static func archive(_ data: Data, endingAtZoom zoom: UInt8) -> Data {
+        var data = data
+        data[data.startIndex + 101] = zoom
+        return data
+    }
+
     /// The `data-ci` manifest, byte for byte.
     public static func manifestData() throws -> Data {
         try Data(contentsOf: url("manifest.json"))

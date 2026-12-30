@@ -66,6 +66,37 @@ private final class GatedProvider: TileProvider {
         }
     }
 
+    /// Where the only heights are a 30 m model's, a region's terrain ends at zoom 11. Every call reads its finest zoom,
+    /// and none goes online for the zoom 12 the region lacks.
+    @Test func terrainThatEndsAtZoom11AnswersFromItsOwnFinestZoom() async throws {
+        let fixture = try Data(contentsOf: Fixtures.url(Self.fixture))
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "coarse.pmtiles")
+        try Fixtures.archive(fixture, endingAtZoom: 11).write(to: url)
+        let coarse = try LocalTileProvider(url: url)
+        #expect(coarse.zoomRange == 0...11)
+        let online = SyntheticTerrain(tileSize: 512, zoomRange: 0...12, isOnline: true, elevation: { _, _ in -400 })
+        let terrain = Terrain(providers: [coarse, online], memoryCacheBytes: 64 << 20)
+        let route = (0...40).map { CLLocationCoordinate2D(latitude: 46.085 + Double($0) * 0.001, longitude: 12.25) }
+
+        let whole = try self.terrain()
+        let expected = try await whole.samples(at: route, zoomLimits: route.map { _ in 11 })
+        let finer = try await whole.elevations(at: route)
+        #expect(try await terrain.elevations(at: route) == expected)
+        #expect(expected != finer)
+        for sample in expected {
+            guard case .elevation = sample else { Issue.record("no elevation on the route: \(sample)"); continue }
+        }
+        // The bands ask for zoom 12 up to 10 km.
+        let profile = try await terrain.profile(from: route[0], to: route[40])
+        #expect(profile.points.count > 100)
+        for point in profile.points {
+            guard case .elevation(let metres) = point.ground else { Issue.record("a hole in the profile"); continue }
+            #expect(metres > 0)
+        }
+        #expect(online.loads.isEmpty)
+    }
+
     @Test func noArchivesMeansNoDataThenSetArchivesBringsValues() async throws {
         let terrain = try terrain(archives: [])
         let place = CLLocationCoordinate2D(latitude: 46.1, longitude: 12.25)

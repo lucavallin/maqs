@@ -323,6 +323,33 @@ extension SharedGatewaySuite {
 
         // MARK: Missing tiles
 
+        /// The style asks for terrain up to zoom 12, the provider's, but a region's may end at 11. The gateway says there
+        /// is no zoom 12 tile, and MapLibre shades with the zoom 11 tile above it.
+        @Test func hillshadeIsDrawnWhereTheTerrainEndsAtZoom11() async throws {
+            func picture(hillshade: Bool, endingAt zoom: UInt8, _ name: String) async throws -> Pixels {
+                GatewayState.shared.resetForTesting()
+                let folder = try TemporaryDirectory()
+                let maqs = try await TestRegion.installEveryMapLayer(on: server, in: folder)
+                let terrain = try #require(maqs.installedPack(TestRegion.id)?.files[.terrain]?.first?.url)
+                try Fixtures.archive(Data(contentsOf: terrain), endingAtZoom: zoom).write(to: terrain)
+                let snapshotter = try MapSnapshotter(
+                    maqs: maqs, configuration: MapConfiguration(showsHillshade: hillshade), seams: seams(.offline))
+                NetworkTripwire.install()
+                if let error = await MapNetwork.clearAmbientCache() { throw error }
+                let snapshot = try await snapshotter.snapshot(request())
+                try keep(snapshot, name)
+                #expect(snapshot.isComplete)
+                #expect(GatewayState.shared.counters.failed == 0)
+                return try Pixels(snapshot.image)
+            }
+            let flat = try await picture(hillshade: false, endingAt: 12, "flat")
+            let fine = try await picture(hillshade: true, endingAt: 12, "zoom-12").meanDifference(from: flat)
+            let coarse = try await picture(hillshade: true, endingAt: 11, "zoom-11").meanDifference(from: flat)
+            #expect(fine > 1)
+            #expect(coarse > fine / 2)
+            #expect(NetworkTripwire.requests.isEmpty)
+        }
+
         /// A region whose basemap file cannot be read is drawn without it, and says so.
         @Test func aRegionWithADamagedBasemapIsNotComplete() async throws {
             let maqs = try await TestRegion.installEveryMapLayer(on: server, in: directory)
