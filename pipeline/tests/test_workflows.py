@@ -748,14 +748,38 @@ def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
     test_call = run.index('xcodebuild -scheme "$scheme"')
     assert run.rindex("set +e", 0, test_call) < test_call < run.index("status=$?")
     # Compiler errors, failed tests and a missing passing summary each fail the step.
-    assert "grep -q '\": error:'" in run
+    assert 'grep -qE "$ERRORS" xcodebuild.log' in run
     assert "Test run with .* failed" in run and "TEST FAILED" in run
     assert "Test run with [1-9][0-9]* tests.* passed" in run
     assert "tail -50 xcodebuild.log" in run
     # A failure prints what the log says around each issue, not only the end of the log.
+    errors = run.index('grep -m 20 -A 4 -E "$ERRORS" xcodebuild.log')
     issues = run.index("grep -m 5 -B 60 -A 10 'recorded an issue' xcodebuild.log")
-    assert run.index("fail() {") < issues < run.index("tail -50 xcodebuild.log")
+    assert run.index("fail() {") < errors < issues < run.index("tail -50 xcodebuild.log")
     assert run.rstrip().endswith('exit "$status"')
+
+
+@pytest.mark.parametrize(
+    ("line", "is_error"),
+    [
+        ("/x/Sources/MaqsUI/A.swift:93:20: error: value of type 'A' has no member 'b'", True),
+        ("/x/Tests/MaqsUITests/A.swift:12: error: -[A b] : failed", True),
+        ("macro expansion #expect:2:6: error: '$0' is immutable", True),
+        ("<unknown>:0: error: unable to load a module", True),
+        ("/x/A.h:3:9: fatal error: 'B.h' file not found", True),
+        ("xcodebuild: error: Unable to find a destination", True),
+        ("error: Build input file cannot be found", True),
+        ("/x/A.swift:93:20: warning: variable 'error' was never used", False),
+        ("SwiftCompile normal arm64 /x/PMTilesReadError.swift (in target 'MaqsPMTiles')", False),
+        ("    cd /x && builtin-swiftc -warnings-as-errors -module-name MaqsUI", False),
+        ("2026-12-27 11:39:46.275+0100 xctest[1:2] [ui] map style: error: no layers", False),
+        ("✔ Test everyMapErrorSaysWhatWentWrong(error:wentWrong:) passed", False),
+    ],
+)
+def test_ios_simulator_job_knows_the_line_that_says_what_is_wrong(line, is_error):
+    pattern = load("swift.yml")["jobs"]["ios-simulator"]["env"]["ERRORS"]
+    grep = subprocess.run(["grep", "-qE", pattern], input=line, text=True, check=False)
+    assert grep.returncode == (0 if is_error else 1)
 
 
 def test_ios_simulator_job_builds_the_demo_and_runs_its_tests():
@@ -770,6 +794,7 @@ def test_ios_simulator_job_builds_the_demo_and_runs_its_tests():
     assert "CODE_SIGNING_ALLOWED=NO test > demo.log" in run
     assert "TEST FAILED" in run
     assert "grep -q 'Test run with [1-9][0-9]* tests.* passed' demo.log" in run
+    assert 'grep -m 20 -A 4 -E "$ERRORS" demo.log' in run and 'grep -qE "$ERRORS" demo.log' in run
 
 
 def test_swift_jobs_print_the_toolchain_before_building():

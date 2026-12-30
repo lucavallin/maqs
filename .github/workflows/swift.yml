@@ -191,6 +191,10 @@ jobs:
     if: needs.changes.outputs.swift == 'true'
     runs-on: macos-latest
     timeout-minutes: 40
+    env:
+      # What is wrong, in the words of the compiler, the linker or xcodebuild. These lines stand where the file was compiled;
+      # the end of the log only names the files. The tests' own log lines start with the time, so none of them matches.
+      ERRORS: '^(macro expansion )?[^ ]+:[0-9]+(:[0-9]+)?: (fatal )?error: |^([a-z]+: )?(fatal )?error: '
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -222,14 +226,15 @@ jobs:
           # The app's own log lines before an issue say why the test failed; the end of the log is minutes of other tests later.
           fail() {
             echo "$1" >&2
+            grep -m 20 -A 4 -E "$ERRORS" xcodebuild.log | cut -c 1-500 || true
             grep -m 5 -B 60 -A 10 'recorded an issue' xcodebuild.log | cut -c 1-500 || true
             echo '--- the end of xcodebuild.log'
             tail -50 xcodebuild.log
             exit 1
           }
           # Swift Testing's issue lines name the failing expectation and its file and line.
-          grep -E '": error:|recorded an issue|Test run with|TEST (SUCCEEDED|FAILED)' xcodebuild.log || true
-          if grep -q '": error:' xcodebuild.log || grep -qE 'Test run with .* failed|\*\* TEST FAILED \*\*' xcodebuild.log; then
+          grep -E 'recorded an issue|Test run with|TEST (SUCCEEDED|FAILED)' xcodebuild.log || true
+          if grep -qE "$ERRORS" xcodebuild.log || grep -qE 'Test run with .* failed|\*\* TEST FAILED \*\*' xcodebuild.log; then
             fail 'xcodebuild reported errors or failed tests'
           fi
           grep -q 'Test run with [1-9][0-9]* tests.* passed' xcodebuild.log || fail 'no passing "Test run with N tests" line'
@@ -249,8 +254,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO test > demo.log 2>&1
           status=$?
           set -e
-          grep -E '": error:|recorded an issue|Test run with|\*\* TEST (SUCCEEDED|FAILED) \*\*' demo.log || true
-          if grep -q '": error:' demo.log || grep -qE 'Test run with .* failed|\*\* TEST FAILED \*\*' demo.log \
+          grep -E 'recorded an issue|Test run with|\*\* TEST (SUCCEEDED|FAILED) \*\*' demo.log || true
+          grep -m 20 -A 4 -E "$ERRORS" demo.log | cut -c 1-500 || true
+          if grep -qE "$ERRORS" demo.log || grep -qE 'Test run with .* failed|\*\* TEST FAILED \*\*' demo.log \
             || [ "$status" -ne 0 ]; then
             echo "the demo app did not build or its tests failed (xcodebuild exited with status $status)" >&2
             tail -50 demo.log
