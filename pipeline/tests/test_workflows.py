@@ -778,7 +778,7 @@ def test_ios_simulator_step_picks_the_scheme_and_checks_the_log_strictly():
 )
 def test_ios_simulator_job_knows_the_line_that_says_what_is_wrong(line, is_error):
     pattern = load("swift.yml")["jobs"]["ios-simulator"]["env"]["ERRORS"]
-    grep = subprocess.run(["grep", "-qE", pattern], input=line, text=True, check=False)
+    grep = subprocess.run(["grep", "-qE", pattern], input=line, encoding="utf-8", check=False)
     assert grep.returncode == (0 if is_error else 1)
 
 
