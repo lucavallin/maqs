@@ -330,7 +330,8 @@ extension SharedGatewaySuite {
                 GatewayState.shared.resetForTesting()
                 let folder = try TemporaryDirectory()
                 let maqs = try await TestRegion.installEveryMapLayer(on: server, in: folder)
-                let terrain = try #require(maqs.installedPack(TestRegion.id)?.files[.terrain]?.first?.url)
+                let pack = await maqs.installedPack(TestRegion.id)
+                let terrain = try #require(pack?.files[.terrain]?.first?.url)
                 try Fixtures.archive(Data(contentsOf: terrain), endingAtZoom: zoom).write(to: terrain)
                 let snapshotter = try MapSnapshotter(
                     maqs: maqs, configuration: MapConfiguration(showsHillshade: hillshade), seams: seams(.offline))
