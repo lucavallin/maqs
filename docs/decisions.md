@@ -2284,6 +2284,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 | `clip.admin` | the relations of the highest level that hold 90 % of what the extract's areas hold: the country, or its regions where the country's border isn't complete in the extract. What they leave out is said from 1 % on |
 | `places` | the whole box, with the extracts that another region needs anyway and whose outline meets it (ADRs 0020, 0037) |
 | `areas` | the municipality is one of the `admin_level`s from 5 to 8 that cover 85 % of the land: the deepest where at least half the areas have a `wikidata` tag, else the deepest. Without one there are only the regions of level 4. Left out where it is 8, the default |
+| `terrain_max_zoom` | 11 where no better survey than the 30 m world model covers half the land, and north of 60° N (ADR 0049) |
 | `expect` | with `--report`, 0.6 and 2 times the build's counts, to two digits |
 
 `--admin <relation>` makes a region of a part of an extract, with the id from the relation's name.
@@ -2322,7 +2323,7 @@ For the fourteen regions of ADR 0037 `expect` came out the same to the digit, fo
 - A region over the antimeridian, a whole continent and an extract without a complete border are refused, with the reason.
 - The extract is downloaded whole, as a build needs it anyway. Asking for one that no region uses is one more file from Geofabrik.
 
-**The first region made with it: `croatia`.** Its extract is one every run downloads already, for the places of `triveneto` and `slovenia`. The entry is the command's, without a change: `areas: { 4: region, 7: municipality }` gives 21 counties and 555 municipalities. Zagreb is a county and has no municipality of its own, so a position there has only the county. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
+**The first region made with it: `croatia`.** Its extract is one every run downloads already, for the places of `triveneto` and `slovenia`. It ends its terrain at zoom 11 since ADR 0049; the sizes below are from before. The entry is the command's, without a change: `areas: { 4: region, 7: municipality }` gives 21 counties and 555 municipalities. Zagreb is a county and has no municipality of its own, so a position there has only the county. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
 
 | Basemap | Land cover | Terrain | Trails | Places | Curvature | Boundaries | Total |
 |---|---|---|---|---|---|---|---|
@@ -2334,3 +2335,57 @@ The tiles are cut by the box, as every region's are, and the country is a cresce
 - **Geofabrik's outline as the clip:** it always closes, but a clip is a list of relations today, and the outline runs beyond the border. It is a decision of its own.
 - **The border by ISO code:** the index has codes for countries and American states only, not for the parts of Italy, Germany or France.
 - **Writing into `regions.yaml`:** an id is permanent once released, so a person puts it there.
+
+## 0049 — Terrain ends at zoom 11 where zoom 12 adds little
+
+**Date:** 2026-12-31 · **Status:** accepted (owner decision: two levels of hill detail, and the published regions unchanged); `croatia` built and measured both ways
+
+**Context.** Terrain is Mapterhorn's data. It has surveys of 20 m and better for some countries and the Copernicus 30 m world model everywhere else. All of it is stored to zoom 12, where a pixel is 13 m at 46° N, so zoom 12 of the world model is mostly the model enlarged. It is also the larger part of the file: each zoom has four times the tiles of the one before.
+
+**Decision.** A region has a `terrain_max_zoom`, 12 by default or 11. `maqs propose` sets it by one rule: **12 when a survey better than the world model covers at least half of the region's land south of 60° N, else 11.** It prints the share.
+
+- *Half of the land* decides for a region with both sources, so a strip along a surveyed neighbour changes nothing.
+- *South of 60° N*, because the map's projection makes pixels smaller towards the poles. At 60° a zoom 11 pixel is 19 m, as a zoom 12 one is at the equator.
+- The surveys' outlines come from Mapterhorn's own `coverage.pmtiles`, one zoom of it (6), 0.5 MB for the world, cut once with versatiles into `.cache/mapterhorn/` in about 40 seconds.
+- The share is of the land the region's relations hold, cut at the shore. The sea and the neighbours in the box don't count.
+
+**What the rule gives.** For the published regions it was run over Geofabrik's outline inside the box, sea included, so the coastal ones have more on land than the table says.
+
+| Regions | Better survey | Zoom |
+|---|---|---|
+| Triveneto, Veneto, Friuli-Venezia Giulia, Trentino-Alto Adige, Lombardy, Piedmont with Aosta, Emilia-Romagna, Austria, Switzerland, Slovenia, Bavaria, Baden-Württemberg, Rhineland-Palatinate, Rhône-Alpes | 86 to 100 % | 12 |
+| Provence, Tuscany, Liguria | 79, 67, 56 % | 12 |
+| **Croatia** | **1 %**, the edge of Slovenia's survey | **11** |
+| Outlines of Poland, Spain, Colorado | 92, 70, 100 % | 12 |
+| Outlines of Serbia, Laos, Ecuador, Morocco, Greece | 0 % | 11 |
+| Finland, Sweden | 88 and 82 %, but 1 and 24 % south of 60° N | 11 |
+
+The eighteen published regions come out at 12, as they are. Their entries, files and build keys don't change.
+
+**Croatia, built both ways** from the same extracts:
+
+| | Zoom 12 | Zoom 11 |
+|---|---|---|
+| Terrain | 500.5 MB | 156.4 MB |
+| The whole region | 1,366.2 MB | 1,022.1 MB |
+| Height at 6,000 random points in the middle of the box, difference between the two | | 0.2 m in the median, under 0.8 m for 95 % |
+| Height at 5,000 of the box's peaks and passes, difference between the two | | 0.8 m in the median, under 4.7 m for 95 % |
+| Those peaks against the height written in OSM, median difference | 3.2 m | 4.4 m |
+| Ascent of all its hiking trails | 356.6 km | 353.6 km, 0.8 % less |
+
+Pointed summits lose the most, 34 m at the worst of the 5,000. The hills on the map look a little softer from zoom 12 on.
+
+**What readers do.** The archive's header says where its terrain ends, and both products go by it, so the layer's version stays 1.
+
+- `MaqsTerrain` reads the finest zoom an archive has, and the bands of a profile or a look are an upper limit. It doesn't go online for zoom 12 inside such a region.
+- `MaqsUI` has one terrain source for the whole map, up to the provider's zoom 12. For a zoom 12 tile inside such a region the gateway answers 204, never online, and MapLibre draws the zoom 11 tile above it, enlarged. A picture of the `test` region with its terrain ended at 11 pins that.
+
+**Consequences.**
+- Changing a region's `terrain_max_zoom` later is safe for clients: the next release has a file of the other size, and the build key changes with it.
+- When Mapterhorn takes in a survey of a country, `maqs propose` gives 12 for it, but an entry doesn't change by itself. Delete the file in `.cache/mapterhorn/` first.
+- `terrain-hd` is not affected: it exists only where a survey does.
+
+**Rejected.**
+- **Zoom 11 for the published regions too:** they have surveys, and zoom 11 moves the ground there by more.
+- **Zoom 12 only in the surveyed part of a region:** one file with two depths needs a cut by shape, and a reader would have to look for the finer tile first.
+- **The rule at build time:** a region's file would change by itself when Mapterhorn's coverage does. In the entry, a person sees it.

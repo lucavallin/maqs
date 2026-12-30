@@ -12,7 +12,7 @@ Version 1 of the tile layers, as `pipeline/src/maqs/layers.py` records it:
 
 - **basemap** (`layer_schema_version` 1): Shortbread 1.x MVT, gzip tile compression, z0–14. A base pack is the same format up to its `max_zoom`. VersaTiles serves Shortbread 1.1 since November 2026; Shortbread's versioning policy makes a minor version forward-compatible with the styles of the one before, so a 1.0 style draws it and the version stays 1 ([ADR 0021](decisions.md)).
 - **landcover** (1): VersaTiles' land cover, `tile_schema` `versatiles/landcover@1.0`: one MVT layer, `landcover`, with one attribute, `kind`, holding Shortbread `kind` values (`forest`, `farmland`, `residential`, `bare_rock`, `heath`, `scrub`, `grassland`, `marsh`, `swamp`, `glacier`, `water`). Gzip tile compression, z0–10. The sea is a hole the basemap's `ocean` fills.
-- **terrain** (1): terrarium-encoded DEM, WebP, 512 px tiles, z0–12, tile compression none.
+- **terrain** (1): terrarium-encoded DEM, WebP, 512 px tiles, z0–12 or z0–11, tile compression none. The header's maximum zoom says which ([ADR 0049](decisions.md)): a reader takes the range from there and never assumes 12, so both are version 1.
 - **terrain-hd** (1): the same terrarium encoding at z13–`hd_max_zoom`, in the image format Mapterhorn stores (WebP or PNG).
 
 A change of encoding, tile schema or zoom range bumps the layer's version. The table gives each archive's extent.
@@ -21,13 +21,13 @@ A change of encoding, tile schema or zoom range bumps the layer's version. The t
 |---|---|---|---|---|---|
 | `<region>-basemap.v1.pmtiles` | basemap | MVT, Shortbread 1.x (OSM) | 0–14 | gzip | `download.versatiles.org/osm-vector/osm-vector.versatiles`: the region's bbox plus a ring of `bbox_border` tiles at every zoom (default 1, 0 for `test`) |
 | `<region>-landcover.v1.pmtiles` | landcover | MVT, `versatiles/landcover@1.0` (ESA WorldCover 2021 with OSM's land use) | 0–10 | gzip | `download.versatiles.org/landcover-vector/landcover-vector.versatiles`, same bbox and border as the basemap |
-| `<region>-terrain.v1.pmtiles` | terrain | WebP 512 px, terrarium-encoded DEM | 0–12 | none | `download.versatiles.org/elevation-raster/elevation-raster.versatiles` (Mapterhorn's build), same bbox and border as the basemap |
+| `<region>-terrain.v1.pmtiles` | terrain | WebP 512 px, terrarium-encoded DEM | 0–`terrain_max_zoom` (12 by default, else 11) | none | `download.versatiles.org/elevation-raster/elevation-raster.versatiles` (Mapterhorn's build), same bbox and border as the basemap |
 | `<region>-terrain-hd.v1.pmtiles` | terrain-hd (opt-in) | terrarium, as Mapterhorn stores it (WebP or PNG accepted) | 13–`hd_max_zoom` (13 by default) | gzip or none | `download.mapterhorn.com/6-<x>-<y>.pmtiles`, the region's bbox, merged into one archive when the bbox spans several; no border |
 | `base-<pack>-basemap.v1.pmtiles` | base pack, bundled inside apps | MVT, Shortbread 1.x | 0–`max_zoom` (10 by default) | gzip | as the basemap, over the union bbox of the pack's regions; no border. A base pack has no land cover |
 
 Region outputs are written to `dist/<region>/`, every base pack to `dist/base/`.
 
-The terrain tiles are 512 px, so at zoom 12 one pixel is about 13 m at 46° N (a z12 tile is about 6.8 km wide there). How a reader turns them into elevations is under [Elevation sampling](#elevation-sampling).
+The terrain tiles are 512 px, so at zoom 12 one pixel is about 13 m at 46° N (a z12 tile is about 6.8 km wide there), and at zoom 11 about 27 m. Terrain ends at zoom 11 in a region where no survey better than the 30 m world model covers at least half of the land south of 60° N; `croatia` is the first. A map that asks for a zoom 12 tile there enlarges the zoom 11 tile above it. The manifest has no field for this: a client that has not downloaded the file doesn't need it. How a reader turns them into elevations is under [Elevation sampling](#elevation-sampling).
 
 The bounds in the header of a `basemap`, `landcover`, `terrain` or base-pack file are the box it was cut for: the region's `bbox`, or the union of the pack's, without the border ring. `MaqsUI` takes them as the area the file answers for. Region files cut before 23 December 2026 (those of `data-2026-11`, and of `data-2026-12` until it was built again on 24 December) have wrong bounds there, 0–90° E and 0–66.5° N, so while such a region is installed the map stays blank everywhere else inside those bounds. Updating the region corrects it ([ADR 0009](decisions.md), amendment). The `bounds` inside the metadata are VersaTiles' own and stay wide in a file with a border; the package doesn't read them.
 
@@ -44,7 +44,7 @@ One rule turns a terrarium tile into the elevation at a coordinate. The pipeline
 3. **Bilinear within the tile.** Take `px − 0.5` and `py − 0.5`, clamp each to `[0, s − 1]`, and interpolate between the four pixel centres around that point: along the row first, then between the two rows. At the tile's edge the clamp holds the edge pixels' values. Values are never interpolated across tiles, and a neighbouring tile is never read.
 4. **Terrarium.** A pixel's elevation in metres is `(R × 256 + G + B / 256) − 32768`, from its 8-bit red, green and blue values as stored, with no colour conversion.
 
-The pipeline samples at the archive's maximum zoom (12). `MaqsTerrain` chooses the zoom per call, as [`docs/architecture.md`](architecture.md#terrain) describes.
+The pipeline samples at the archive's maximum zoom, 12 or 11. `MaqsTerrain` chooses the zoom per call, as [`docs/architecture.md`](architecture.md#terrain) describes.
 
 ## Geometry encoding
 
@@ -142,7 +142,7 @@ One row per trail record from the region's trail sources (`trails.sources` in `c
 | 5 | `EEA:PD` | `demanding_alpine_hiking` |
 | 6 | `EEA:D`, `EEA:MD`, `EEA:ED` | `difficult_alpine_hiking` |
 
-**Ascent and descent.** Each leg is resampled every 25 m, plus its end points. A sample's elevation comes from `<region>-terrain.v1.pmtiles` in the same output directory, at the archive's maximum zoom (12), by the rule in [Elevation sampling](#elevation-sampling). Along a leg, a reference elevation moves only when a sample is more than 5 m above or below it; the whole difference then counts as ascent or descent. The legs' totals are summed. Samples without a terrain tile are skipped, so:
+**Ascent and descent.** Each leg is resampled every 25 m, plus its end points. A sample's elevation comes from `<region>-terrain.v1.pmtiles` in the same output directory, at the archive's maximum zoom (12, or 11 where the terrain ends there), by the rule in [Elevation sampling](#elevation-sampling). Along a leg, a reference elevation moves only when a sample is more than 5 m above or below it; the whole difference then counts as ascent or descent. The legs' totals are summed. Samples without a terrain tile are skipped, so:
 
 - with no terrain archive in the output directory, both columns are null for every trail (anomaly `terrain_missing`); when the archive cannot be read, they are null from that point on: for every trail if it cannot be opened, otherwise for the trail being sampled and every later one (`terrain_unreadable`);
 - when no sample of a trail has a tile, both are null (`terrain_no_coverage`);

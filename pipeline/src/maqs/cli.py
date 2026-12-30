@@ -15,6 +15,7 @@ from maqs.config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.manifest import CI_RELEASE, RELEASE_TAG, ManifestError, build_manifest, write_manifest
 from maqs.osm import extract
+from maqs.pmtiles_header import PMTilesError
 from maqs.propose import ProposeError, propose_from_cache
 from maqs.release import (
     ReleaseError,
@@ -26,7 +27,7 @@ from maqs.release import (
     release_notes,
 )
 from maqs.schemas import SchemaError, validate
-from maqs.tools import ToolError, check_tools
+from maqs.tools import ToolError, ToolMissing, check_tools
 
 # Every layer the manifest requires of a region; terrain-hd is opt-in.
 DEFAULT_LAYERS: tuple[str, ...] = STANDARD_LAYERS
@@ -220,7 +221,7 @@ def propose(
         cache = _repo_root(config_path) / ".cache"
     try:
         entry = propose_from_cache(extract_id, cache, cfg, admin=admin, report=report)
-    except (ProposeError, extract.FetchError, ToolError) as exc:
+    except (ProposeError, PMTilesError, extract.FetchError, ToolError, ToolMissing) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(entry, nl=False)
 

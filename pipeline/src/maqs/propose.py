@@ -27,6 +27,7 @@ from maqs.boundaries.coast import cut_at_shore, read_coastline
 from maqs.cache import download
 from maqs.config import DEFAULT_AREA_LEVELS, Bbox, Config
 from maqs.osm import extract as osm_extract
+from maqs.surveys import fetch_coverage, surveyed
 
 INDEX_URL = f"{osm_extract.GEOFABRIK_BASE}/index-v1.json"
 
@@ -50,6 +51,12 @@ PARTLY_SHARE = 0.5
 # Of the levels that cover it, the municipality is one Wikidata knows: where the areas of a deeper
 # level mostly are not there, they are its settlements.
 WIKIDATA_SHARE = 0.5
+# Zoom 12 of the terrain is worth its size where a survey better than the 30 m world model has at
+# least this much of the land, south of this latitude: north of it a zoom 11 pixel is as small as a
+# zoom 12 one at the equator (ADR 0049).
+SURVEYED_SHARE = 0.5
+SURVEYED_NORTH = 60
+COARSE_TERRAIN_MAX_ZOOM = 11
 # `expect` around a build's counts, as for the published regions.
 EXPECT_FACTORS = (0.6, 2.0)
 # regions.yaml's key in `expect` -> the layer and table of the build report's count.
@@ -140,20 +147,23 @@ def propose_from_cache(
     admin: Sequence[int] = (),
     report: Path | None = None,
 ) -> str:
-    """`propose` with Geofabrik's index and the extract, each downloaded when the cache lacks it."""
+    """`propose` with Geofabrik's index, Mapterhorn's coverage and the extract, each downloaded when
+    the cache lacks it."""
     index = read_index(fetch_index(cache))
     find_extract(index, extract_id)
+    coverage = fetch_coverage(cache)
     pbf = osm_extract.fetch_extract(cache, extract_id)
     with tempfile.TemporaryDirectory(dir=cache, prefix="propose-") as folder:
         borders = Path(folder) / "borders.osm.pbf"
         osm_extract.tags_filter(pbf, borders, osm_extract.BOUNDARY_OBJECTS)
-        return propose(extract_id, index, borders, config, admin=admin, report=report)
+        return propose(extract_id, index, borders, coverage, config, admin=admin, report=report)
 
 
 def propose(
     extract_id: str,
     index: Mapping[str, Extract],
     borders: Path,
+    coverage: Path,
     config: Config,
     *,
     admin: Sequence[int] = (),
@@ -161,7 +171,8 @@ def propose(
 ) -> str:
     """The region's entry as text for regions.yaml, with what a person must look at as comments.
 
-    `borders` holds the extract's administrative relations and coastlines. The region is the whole
+    `borders` holds the extract's administrative relations and coastlines, and `coverage` the
+    outlines of Mapterhorn's sources. The region is the whole
     extract, or the relations `admin` names. `report` is the build report `expect` is read from.
     """
     found = find_extract(index, extract_id)
@@ -189,7 +200,13 @@ def propose(
     if len(admin) == 1:
         region_id = _slug(chosen[0].names["name"] or "") or _slug(name["en"]) or region_id
     bbox = _bbox(chosen)
-    levels, level_notes = _area_levels(areas, chosen, tags, read_coastline(borders))
+    on_land, _ = cut_at_shore(chosen, read_coastline(borders))
+    land = shapely.union_all([area.geometry for area in on_land or chosen])
+    levels, level_notes = _area_levels(areas, chosen, tags, land)
+    surveys = shapely.intersection(
+        surveyed(coverage, bbox), shapely.box(-180, -90, 180, SURVEYED_NORTH)
+    )
+    survey_share = _share(land, surveys)
     expect = _expect(report, region_id) if report else None
     if not expect:
         notes.append("no expect yet: build the region, look at it, and propose again with --report")
@@ -201,6 +218,12 @@ def propose(
     lines.append(f"  osm: {_flow({'geofabrik': extract_id})}")
     lines.append(f"  clip: {_flow({'admin': [area.relation_id for area in chosen]})}")
     lines.append(f"  places: {_flow({'extent': 'bbox', 'neighbours': neighbours})}")
+    if survey_share < SURVEYED_SHARE:
+        lines.append(
+            f"  # {survey_share:.0%} of the land has a better survey than the 30 m world model and"
+            f" lies south of {SURVEYED_NORTH} N"
+        )
+        lines.append(f"  terrain_max_zoom: {COARSE_TERRAIN_MAX_ZOOM}")
     lines += [f"  # {note}" for note in level_notes]
     if levels != DEFAULT_AREA_LEVELS:
         lines.append(f"  areas: {_flow(levels)}")
@@ -286,7 +309,7 @@ def _area_levels(
     areas: Sequence[Area],
     chosen: Sequence[Area],
     tags: Mapping[int, Mapping[str, str]],
-    coastline: Sequence[BaseGeometry],
+    land: BaseGeometry,
 ) -> tuple[dict[int, str], list[str]]:
     """The region's `areas`, and what each level covers when there is more than one to choose from.
 
@@ -294,8 +317,6 @@ def _area_levels(
     Where it is 8, the default levels hold; where it is 7, 6 is the district when it covers the
     land too.
     """
-    on_land, _ = cut_at_shore(chosen, coastline)
-    land = shapely.union_all([a.geometry for a in on_land or chosen])
     whole = shapely.union_all([a.geometry for a in chosen])
     shapely.prepare(whole)
     known: dict[int, float] = {}

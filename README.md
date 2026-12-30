@@ -77,6 +77,16 @@ gh workflow run build-maps.yml -f region=test  # one region (or base): builds it
 
 A run in a month that already has a release deletes and re-uploads that release's files of the same name, the manifest last. It never touches an older release, and when it succeeds every file the new manifest names is there. Only a run on `main` publishes. A dispatch with `-f region=…` or `-f layers=…`, or one on another branch with `--ref`, only builds, and keeps its outputs as workflow artifacts for 7 days. [`docs/architecture.md`](docs/architecture.md#data-releases) explains the jobs, and ADR 0013 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
 
+### Regions with less hill detail
+
+A region's terrain, which gives the hill shading and the heights, goes to zoom 12 or to zoom 11. All regions go to 12 except `croatia`, which goes to 11.
+
+- **Why:** the heights come from [Mapterhorn](https://mapterhorn.com), which has precise surveys for some countries and a world model with one height every 30 m for the rest. Where there is only the world model, zoom 12 is mostly zoom 11 enlarged. North of 60° N zoom 11 is already as fine as zoom 12 at the equator.
+- **What you see:** hills look a little softer when you zoom in close. In and around Croatia the ground moves by 0.2 m in the median. Peaks and passes move by 0.8 m, and a few pointed summits by up to 30 m or so.
+- **What it saves:** Croatia's terrain is 156 MB instead of 501, and the whole region 1,022 MB instead of 1,366.
+- **What your code has to do:** nothing. `MaqsUI` and `MaqsTerrain` read the highest zoom from the file. A reader of your own must do the same ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
+- **How to change it:** set `terrain_max_zoom: 12` (or `11`) on the region in `config/regions.yaml` and [build it](#build-a-region-locally). `maqs propose` picks the value for a new region: 12 when a survey covers at least half of its land south of 60° N, else 11. ADR 0049 in [`docs/decisions.md`](docs/decisions.md) has the numbers.
+
 ## Swift package
 
 The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. It has four products, so an app links only what it uses:
@@ -882,6 +892,7 @@ pipeline/
 │   │                              #   layer order, one build report per target
 │   ├── config.py                  # loads and validates config/regions.yaml
 │   ├── propose.py                 # a new region's entry for regions.yaml, from the extract's own borders
+│   ├── surveys.py                 # where Mapterhorn has a better survey than the 30 m world model
 │   ├── context.py                 # what every step knows about the current build
 │   ├── layers.py                  # layer names, schema versions, versioned output names
 │   ├── tools.py                   # the only way external CLIs run: logged, pinned, shell-free
@@ -927,7 +938,8 @@ pipeline/
 ```
 config/
 ├── regions.yaml                   # the curvature road classes, the base packs, and the regions: ids, names,
-│                                  #   boxes, Geofabrik extracts, admin clips, the places' extent, expected counts
+│                                  #   boxes, Geofabrik extracts, admin clips, the places' extent, the terrain's
+│                                  #   highest zoom, expected counts
 ├── sources.json                   # the online tile providers clients read from main
 └── schemas/                       # manifest.schema.json, regions.schema.json, sources.schema.json
 

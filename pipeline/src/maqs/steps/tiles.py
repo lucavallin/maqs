@@ -22,7 +22,6 @@ LANDCOVER_SOURCE = "https://download.versatiles.org/landcover-vector/landcover-v
 ELEVATION_SOURCE = "https://download.versatiles.org/elevation-raster/elevation-raster.versatiles"
 BASEMAP_MAX_ZOOM = 14
 LANDCOVER_MAX_ZOOM = 10
-TERRAIN_MAX_ZOOM = 12
 
 
 def format_bbox(bbox: Bbox) -> str:
@@ -70,6 +69,9 @@ class _VersatilesStep(Step):
     def outputs(self, ctx: BuildContext) -> list[Path]:
         return [ctx.out_dir / output_name(self._file_label(ctx), self.layer, "pmtiles")]
 
+    def _max_zoom(self, ctx: BuildContext) -> int:
+        return self.max_zoom
+
     def _arguments(self, ctx: BuildContext) -> list[str]:
         """The command and its options, for `argv` and `build_key` alike, so neither can change
         without the other; the source and the output path follow them."""
@@ -78,7 +80,7 @@ class _VersatilesStep(Step):
             "--bbox",
             format_bbox(self._box(ctx)),
             *self._border(ctx),
-            *(["--max-zoom", str(self.max_zoom)] if self.cap_zoom else []),
+            *(["--max-zoom", str(self._max_zoom(ctx))] if self.cap_zoom else []),
             *(["--compress", "gzip"] if self.recompress else []),
         ]
 
@@ -112,7 +114,7 @@ class _VersatilesStep(Step):
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
         return Expectation(
             0,
-            self.max_zoom,
+            self._max_zoom(ctx),
             self.tile_types,
             self.size_cap,
             source=self.source,
@@ -155,15 +157,18 @@ class LandcoverStep(_VersatilesStep):
 
 
 class TerrainStep(_VersatilesStep):
-    """Terrarium tiles from VersaTiles' elevation container, capped at z12, not recompressed."""
+    """Terrarium tiles from VersaTiles' elevation container, not recompressed, up to the region's
+    `terrain_max_zoom` (ADR 0049)."""
 
     name = layer = "terrain"
     source = ELEVATION_SOURCE
-    max_zoom = TERRAIN_MAX_ZOOM
     tile_types = frozenset({"webp", "png"})
     cap_zoom = True
     recompress = False
     terrarium = True
+
+    def _max_zoom(self, ctx: BuildContext) -> int:
+        return ctx.require_region().terrain_max_zoom
 
 
 class BasePackStep(_VersatilesStep):

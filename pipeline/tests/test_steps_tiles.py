@@ -131,6 +131,20 @@ def test_terrain_argv_and_outputs(veneto, versatiles_bin):
     assert e.source == tiles.ELEVATION_SOURCE
 
 
+def test_a_region_may_end_its_terrain_at_zoom_11(veneto, versatiles_bin, monkeypatch):
+    step = TerrainStep()
+    monkeypatch.setattr(reuse, "source_version", lambda url: "etag")
+    finer = step.build_key(veneto)
+    coarse = dataclasses.replace(
+        veneto, region=dataclasses.replace(veneto.region, terrain_max_zoom=11)
+    )
+    argv = step.argv(coarse)
+    assert argv[argv.index("--max-zoom") + 1] == "11"
+    assert step.expectation(coarse, step.outputs(coarse)[0]).max_zoom == 11
+    # So a build takes no zoom 12 file of the release before for it.
+    assert step.build_key(coarse) != finer
+
+
 def test_a_region_with_bbox_border_0_gets_no_border_flag(fixture_region, versatiles_bin):
     out = fixture_region.dist / "test"
     assert BasemapStep().argv(fixture_region) == [

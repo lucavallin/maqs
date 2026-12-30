@@ -7,6 +7,7 @@ from maqs.cli import main
 from maqs.config import load_config
 from maqs.osm import extract as osm_extract
 from maqs.propose import INDEX_URL, ProposeError, propose, read_index
+from tests.helpers import write_coverage
 from tests.osm_fixtures import OsmMap, rectangle
 from tests.step_fixtures import serve, stub_tags_filter
 
@@ -53,10 +54,15 @@ INDEX = {
         feature("south", "bigland", "europe/bigland/south", (9.9, 39.9, 12.1, 41.1), "South"),
         feature("nextland", "europe", "europe/nextland", (11.9, 39.9, 14.1, 42.1)),
         feature("farland", "europe", "europe/farland", (30, 50, 32, 52)),
+        feature("northland", "europe", "europe/northland", (30.9, 57.9, 32.1, 62.7)),
         feature("us/bigland", "us", "north-america/us/bigland", (9.9, 39.9, 12.1, 42.1)),
         feature("edge", "europe", "europe/edge", (-180, -20, 180, -10)),
     ],
 }
+
+
+# The ground with a better survey than the world model, by source.
+EVERYWHERE = {"survey": (0, 30, 40, 70)}
 
 
 @pytest.fixture
@@ -79,9 +85,10 @@ def proposed(tmp_path, index, config_path):
     """Propose a region for a drawn map; the entry comes back as the loader reads it, with the
     comments printed above it."""
 
-    def run(osm, extract="europe/bigland", **options):
+    def run(osm, extract="europe/bigland", surveys=EVERYWHERE, **options):
         borders = osm.write(tmp_path / "borders.osm.pbf")
-        text = propose(extract, index, borders, load_config(config_path), **options)
+        coverage = write_coverage(tmp_path / "coverage.pmtiles", **surveys)
+        text = propose(extract, index, borders, coverage, load_config(config_path), **options)
         both = tmp_path / "both.yaml"
         both.write_text(PUBLISHED + text, encoding="utf-8")
         comments = " ".join(
@@ -274,6 +281,40 @@ def test_a_level_on_wikidata_that_leaves_land_out_is_not_the_municipality(propos
     assert region.area_levels == {4: "region", 6: "municipality"}
 
 
+@pytest.mark.parametrize(
+    ("surveys", "zoom"),
+    [
+        ({}, 11),
+        ({"half": (10, 40, 11.02, 42)}, 12),
+        ({"half": (10, 40, 10.98, 42)}, 11),
+        # Two surveys over the same ground are not twice the ground.
+        ({"one": (10, 40, 10.6, 42), "same": (10, 40, 10.6, 42)}, 11),
+        ({"one": (10, 40, 10.6, 42), "other": (11, 40, 11.6, 42)}, 12),
+    ],
+)
+def test_the_terrain_ends_at_zoom_11_without_a_survey_of_half_the_land(proposed, surveys, zoom):
+    region, comments = proposed(bigland(), surveys=surveys)
+    assert region.terrain_max_zoom == zoom
+    assert ("has a better survey than the 30 m world model" in comments) == (zoom == 11)
+
+
+def test_a_survey_at_sea_does_not_count_for_the_land(proposed):
+    osm = bigland()
+    # The coast runs north through the country with the land on its left, to the west.
+    osm.coast((11, 39), (11, 43))
+    region, comments = proposed(osm, surveys={"sea": (10.9, 40, 12, 42)})
+    assert region.terrain_max_zoom == 11
+    assert comments.startswith("10% of the land has a better survey")
+
+
+@pytest.mark.parametrize(("north", "zoom"), [(61.8, 12), (62.6, 11)])
+def test_the_terrain_ends_at_zoom_11_north_of_60(proposed, north, zoom):
+    osm = OsmMap()
+    osm.area(1, rectangle(31, 58, 32, north), level=2, name="Northland")
+    region, _ = proposed(osm, "europe/northland")
+    assert region.terrain_max_zoom == zoom
+
+
 def test_every_level_that_covers_the_land_is_named_when_there_are_two(proposed):
     osm = bigland()
     split(osm, 600, 6, 3)
@@ -423,6 +464,9 @@ def test_an_index_of_another_shape_is_refused(tmp_path, text):
 
 
 def seed_cache(tmp_path):
+    coverage = tmp_path / ".cache" / "mapterhorn" / "coverage-z6.pmtiles"
+    coverage.parent.mkdir(parents=True)
+    write_coverage(coverage, **EVERYWHERE)
     folder = tmp_path / ".cache" / "geofabrik"
     folder.mkdir(parents=True)
     return bigland().write(folder / "europe-bigland-latest.osm.pbf").parent
@@ -448,7 +492,7 @@ def test_the_command_prints_the_entry_from_the_cached_extract(tmp_path, config_p
         "europe-bigland-latest.osm.pbf",
         "index-v1.json",
     ]
-    assert [p.name for p in (tmp_path / ".cache").iterdir()] == ["geofabrik"]
+    assert sorted(p.name for p in (tmp_path / ".cache").iterdir()) == ["geofabrik", "mapterhorn"]
 
 
 def test_the_command_refuses_an_unknown_extract_before_it_downloads_one(
