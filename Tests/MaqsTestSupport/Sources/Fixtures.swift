@@ -26,6 +26,7 @@ public enum Fixtures {
     }
 
     /// Writes the terrain archive at `source` to `target`, which may be the same file, with its tiles up to `zoom` only.
+    /// It stays as long as it was, with nothing after the tiles, because an installed file is checked by its size.
     public static func cutTerrain(_ source: URL, toZoom zoom: Int, at target: URL) throws {
         let archive = try PMTilesArchive(url: source)
         let box = archive.header.bounds
@@ -48,10 +49,11 @@ public enum Fixtures {
         metadata["tile_schema"] = archive.tileSchema
         metadata["tile_size"] = archive.tileSize
         // The writer has a fixed box; the box is the header's bytes 102 to 117.
-        let header = try Data(contentsOf: source).prefix(118)
+        let whole = try Data(contentsOf: source)
         try PMTilesWriter.write(tiles: tiles, to: target, tileType: archive.header.tileType, metadata: metadata)
         var cut = try Data(contentsOf: target)
-        cut.replaceSubrange(102..<118, with: header[102..<118])
+        cut.replaceSubrange(102..<118, with: whole[102..<118])
+        cut.append(Data(count: max(0, whole.count - cut.count)))
         try cut.write(to: target)
     }
 
