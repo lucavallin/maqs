@@ -2279,7 +2279,7 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 | Field | Rule |
 |---|---|
 | `id` | the extract's own id in Geofabrik's index, dashes for slashes, so `georgia` and `us-georgia` differ |
-| `name` | the relation's `name:it` and `name:en`, else its `name`. A country or state whose own border isn't complete is found by the index's ISO code. Else Geofabrik's name, and a comment, where several relations have none together |
+| `name` | the relation's `name:it` and `name:en`, else its `name`. A country or state whose own border isn't complete is found by the index's ISO code, when the extract has that name too. Else Geofabrik's name, and a comment, where several relations have none together |
 | `bbox` | the relations' bounds, rounded outward to four decimals (ADR 0037) |
 | `clip.admin` | the relations of the highest level that hold 90 % of what the extract's areas hold: the country, or its regions where the country's border isn't complete in the extract. What they leave out is said from 1 % on |
 | `places` | the whole box, with the extracts that another region needs anyway and whose outline meets it (ADRs 0020, 0037) |
@@ -2306,7 +2306,7 @@ For the fourteen regions of ADR 0037 `expect` came out the same to the digit, fo
 
 **Consequences.**
 - A person still decides three things, and the comments name them: the name of several relations together, land that no relation holds, and which level is the municipality.
-- That last one is asked wherever two levels cover the land, or one does and a deeper one covers half of it, so for nearly every region here but Slovenia. The comment gives each level's count, its share of the land and its share on Wikidata.
+- That last one is asked wherever two levels cover the land, or one does and another covers a quarter of it, so for nearly every region here but Slovenia. The comment gives each level's count, its share of the land and its share on Wikidata.
 - Coverage alone can't tell a municipality from a settlement: in Croatia level 7 is 555 municipalities and level 8 is 6,754 settlements, and both cover the land. Size can't either: a municipality in Rhineland-Palatinate and a settlement in Croatia are both 8 to 9 km² on average. Wikidata can: it has 83 % of the first and 5 % of the second.
 - The rule was tried on the regions here and on eleven countries, islands and states elsewhere. Croatia, Poland, Portugal, Serbia and the regions in Italy, Austria and Slovenia went through the command; for the others the shares were counted by hand:
 
@@ -2316,9 +2316,10 @@ For the fourteen regions of ADR 0037 `expect` came out the same to the digit, fo
 | Croatia; Poland (2,480 gminas); Shikoku | 7 | yes |
 | Laos, Colorado, Kyrgyzstan, Ecuador; Morocco; Namibia | 6; 8; none | yes |
 | Portugal | 8, the 3,258 parishes, all on Wikidata | no: the 308 municipalities are level 7 |
-| Serbia | 6, the 25 districts | no: the cities are level 7 (34 % of the land) and the other municipalities level 8 (74 %), and an entry has no way yet to join two levels |
+| Serbia | 6, the 25 districts | no: the cities are level 7 (34 % of the land) and the other municipalities level 8 (74 %). A person joins them: `areas: { 4: region, 6: district, 7: municipality, 8: municipality }` |
 
-- In the last two the comment asks, and the person has to know the country. A look at the largest names of each level is enough.
+- In the last two the comment asks, and shows every level that covers a quarter of the land, so both of Serbia's. Portugal needs a person's look: nothing in the data tells its parishes from municipalities. A look at the largest names of each level is enough.
+- An extract with one country's code may hold more than the country, as `ireland-and-northern-ireland` does. Where its name is not one of the country's, the entry takes the extract's name and the comment asks for the names.
 - Asked for all of `europe/italy/nord-est`, it lists twenty provinces and says that 5 % of the land is in none: Modena and Rimini miss the border ways of ADR 0037. So an extract of several regions is better proposed region by region.
 - A region over the antimeridian, a whole continent and an extract without a complete border are refused, with the reason.
 - The extract is downloaded whole, as a build needs it anyway. Asking for one that no region uses is one more file from Geofabrik.
