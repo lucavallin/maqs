@@ -1,7 +1,9 @@
 import dataclasses
 from pathlib import Path
+from unittest.mock import ANY
 
 import pytest
+import shapely
 
 from maqs import reuse, tools
 from maqs.config import load_config
@@ -12,7 +14,7 @@ from maqs.steps import tiles
 from maqs.steps.base import run_step
 from maqs.steps.terrain_hd import TerrainHDStep
 from maqs.steps.tiles import BasemapStep, BasePackStep, LandcoverStep, TerrainStep, format_bbox
-from tests.helpers import write_pmtiles
+from tests.helpers import write_coverage, write_pmtiles
 from tests.step_fixtures import serve
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -143,6 +145,94 @@ def test_a_region_may_end_its_terrain_at_zoom_11(veneto, versatiles_bin, monkeyp
     assert step.expectation(coarse, step.outputs(coarse)[0]).max_zoom == 11
     # So a build takes no zoom 12 file of the release before for it.
     assert step.build_key(coarse) != finer
+
+
+@pytest.fixture
+def coarse(veneto):
+    """Veneto with its terrain ending at zoom 11."""
+    return dataclasses.replace(
+        veneto, region=dataclasses.replace(veneto.region, terrain_max_zoom=11)
+    )
+
+
+@pytest.fixture
+def terrain_tools(monkeypatch):
+    """Stands in for versatiles and pmtiles: each command writes an archive to the last zoom it is
+    asked for, or zoom 12 where it is asked for none, and is recorded without the folder. The
+    outline a cut is made by is read before it is deleted."""
+    ran, outlines = [], []
+
+    def fake_run(argv, **kw):
+        argv = [str(arg) for arg in argv]
+        ran.append([Path(arg).name if arg.startswith("/") else arg for arg in argv])
+        for arg in argv:
+            if arg.startswith("--region="):
+                ran[-1].remove(arg)
+                outlines.append(
+                    shapely.from_geojson(Path(arg.partition("=")[2]).read_text("utf-8"))
+                )
+        out = argv[3] if argv[1] == "extract" else argv[-1]
+        zoom = int(argv[argv.index("--max-zoom") + 1]) if "--max-zoom" in argv else 12
+        write_pmtiles(Path(out), tile_type=4, tile_compression=1, max_zoom=zoom)
+
+    monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/usr/bin/{name}"))
+    monkeypatch.setattr(tools, "run", fake_run)
+    return ran, outlines
+
+
+def survey(ctx, **boxes):
+    path = ctx.cache / "mapterhorn" / "coverage-z6.pmtiles"
+    path.parent.mkdir(parents=True)
+    write_coverage(path, **boxes)
+
+
+def test_a_zoom_11_region_keeps_zoom_12_over_a_neighbours_survey(coarse, terrain_tools):
+    ran, outlines = terrain_tools
+    survey(coarse, neighbour=(12, 46, 14, 48))
+    out = TerrainStep().outputs(coarse)[0]
+    out.parent.mkdir(parents=True)
+    TerrainStep().build(coarse)
+    name = "veneto-terrain.v1.part"
+    cut, boxed, kept, merged = ran
+    assert cut[-1] == f"{name}.pmtiles" and cut[cut.index("--max-zoom") + 1] == "11"
+    assert boxed[4:] == ["--min-zoom", "12", "--max-zoom", "12", ANY, f"{name}.box.pmtiles"]
+    west, south, east, north = (float(v) for v in boxed[3].split(","))
+    assert (west, south) == pytest.approx((12, 46), abs=0.002)
+    assert (east, north) == (13.1021, 46.6806)
+    assert kept == ["pmtiles", "extract", f"{name}.box.pmtiles", f"{name}.kept.pmtiles"]
+    assert merged == ["pmtiles", "merge", *(f"{name}{s}.pmtiles" for s in ("", ".kept", ".merged"))]
+    assert outlines[0].bounds == pytest.approx((west, south, east, north))
+    # The header names the last zoom that is there everywhere.
+    header = read_header(out)
+    assert (header.max_zoom, header.bbox) == (11, coarse.region.bbox)
+    assert list(out.parent.iterdir()) == [out]
+
+
+@pytest.mark.parametrize("boxes", [{}, {"beside": (13.2, 45, 14, 46)}])
+def test_a_zoom_11_region_without_a_survey_in_its_box_is_one_cut(coarse, terrain_tools, boxes):
+    survey(coarse, **boxes)
+    TerrainStep().outputs(coarse)[0].parent.mkdir(parents=True)
+    TerrainStep().build(coarse)
+    assert len(terrain_tools[0]) == 1
+
+
+def test_a_zoom_12_region_asks_for_no_surveys(veneto, terrain_tools):
+    TerrainStep().outputs(veneto)[0].parent.mkdir(parents=True)
+    TerrainStep().build(veneto)
+    assert len(terrain_tools[0]) == 1
+    assert not veneto.cache.exists()
+
+
+def test_new_surveys_change_the_key_of_a_zoom_11_region_alone(coarse, veneto, monkeypatch):
+    def keys(surveys):
+        versions = {tiles.ELEVATION_SOURCE: "e", tiles.COVERAGE_URL: surveys}
+        monkeypatch.setattr(reuse, "source_version", versions.get)
+        return TerrainStep().build_key(veneto), TerrainStep().build_key(coarse)
+
+    (fine, first), (same, second), (_, unknown) = keys("a"), keys("b"), keys(None)
+    assert fine == same
+    assert len({fine, first, second}) == 3
+    assert unknown is None
 
 
 def test_a_region_with_bbox_border_0_gets_no_border_flag(fixture_region, versatiles_bin):

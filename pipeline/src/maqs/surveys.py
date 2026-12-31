@@ -22,6 +22,8 @@ COVERAGE_URL = "https://download.mapterhorn.com/coverage.pmtiles"
 # One zoom of it, the whole world in 0.5 MB. A unit of a tile is about 100 m at 46 N there.
 COVERAGE_ZOOM = 6
 WORLD_MODEL = "glo30"
+# North of it a zoom 11 pixel is as small as a zoom 12 one at the equator, under 20 m.
+FINER_SOUTH_OF = 60
 
 # Wire types and field numbers of the Mapbox Vector Tile specification 2.1, as far as it is read.
 _VARINT, _FIXED64, _BYTES, _FIXED32 = 0, 1, 2, 5
@@ -72,6 +74,21 @@ def surveyed(coverage: Path, box: Bbox) -> BaseGeometry:
             " delete the file to cut it again"
         ) from exc
     return shapely.union_all(parts)
+
+
+def finer_ground(coverage: Path, box: Bbox) -> BaseGeometry:
+    """The ground in the box where zoom 12 shows more than zoom 11 does: a survey covers it, and it
+    lies south of `FINER_SOUTH_OF`."""
+    west, south, east, north = box
+    if south >= FINER_SOUTH_OF:
+        return shapely.MultiPolygon()
+    ground = surveyed(coverage, box)
+    inside = shapely.intersection(
+        ground, shapely.box(west, south, east, min(north, FINER_SOUTH_OF))
+    )
+    parts = shapely.get_parts(shapely.make_valid(inside)).tolist()
+    # A survey that only touches the box leaves a line or a point.
+    return shapely.union_all([part for part in parts if part.geom_type == "Polygon"])
 
 
 def _column(lon: float) -> int:

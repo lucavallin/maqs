@@ -18,6 +18,7 @@ from typing import NoReturn
 HEADER_SIZE = 127
 # The header's bounds and centre are int32 values in units of 1e-7 degrees; the centre's zoom byte
 # lies between the two.
+MAX_ZOOM_OFFSET = 101
 BOUNDS_OFFSET = 102
 CENTER_OFFSET = 119
 E7 = 10_000_000
@@ -126,6 +127,14 @@ def write_bounds(path: Path, bbox: tuple[float, float, float, float]) -> None:
         f.write(struct.pack("<iiii", lon_min, lat_min, lon_max, lat_max))
         f.seek(CENTER_OFFSET)
         f.write(struct.pack("<ii", (lon_min + lon_max) // 2, (lat_min + lat_max) // 2))
+
+
+def write_max_zoom(path: Path, zoom: int) -> None:
+    """Write `zoom` as the archive's highest zoom, in place; every other byte stays."""
+    read_header(path)
+    with path.open("r+b") as f:
+        f.seek(MAX_ZOOM_OFFSET)
+        f.write(bytes([zoom]))
 
 
 def read_metadata(path: Path, header: Header) -> dict:

@@ -27,7 +27,7 @@ from maqs.boundaries.coast import cut_at_shore, read_coastline
 from maqs.cache import download
 from maqs.config import DEFAULT_AREA_LEVELS, Bbox, Config
 from maqs.osm import extract as osm_extract
-from maqs.surveys import fetch_coverage, surveyed
+from maqs.surveys import FINER_SOUTH_OF, fetch_coverage, finer_ground
 
 INDEX_URL = f"{osm_extract.GEOFABRIK_BASE}/index-v1.json"
 
@@ -52,10 +52,8 @@ PARTLY_SHARE = 0.25
 # level mostly are not there, they are its settlements.
 WIKIDATA_SHARE = 0.5
 # Zoom 12 of the terrain is worth its size where a survey better than the 30 m world model has at
-# least this much of the land, south of this latitude: north of it a zoom 11 pixel is as small as a
-# zoom 12 one at the equator (ADR 0049).
+# least this much of the land (ADR 0049).
 SURVEYED_SHARE = 0.5
-SURVEYED_NORTH = 60
 COARSE_TERRAIN_MAX_ZOOM = 11
 # `expect` around a build's counts, as for the published regions.
 EXPECT_FACTORS = (0.6, 2.0)
@@ -211,10 +209,7 @@ def propose(
     on_land, _ = cut_at_shore(chosen, read_coastline(borders))
     land = shapely.union_all([area.geometry for area in on_land or chosen])
     levels, level_notes = _area_levels(areas, chosen, tags, land)
-    surveys = shapely.intersection(
-        surveyed(coverage, bbox), shapely.box(-180, -90, 180, SURVEYED_NORTH)
-    )
-    survey_share = _share(land, surveys)
+    survey_share = _share(land, finer_ground(coverage, bbox))
     expect = _expect(report, region_id) if report else None
     if not expect:
         notes.append("no expect yet: build the region, look at it, and propose again with --report")
@@ -229,7 +224,7 @@ def propose(
     if survey_share < SURVEYED_SHARE:
         lines.append(
             f"  # {survey_share:.0%} of the land has a better survey than the 30 m world model and"
-            f" lies south of {SURVEYED_NORTH} N"
+            f" lies south of {FINER_SOUTH_OF} N"
         )
         lines.append(f"  terrain_max_zoom: {COARSE_TERRAIN_MAX_ZOOM}")
     lines += [_comment(note) for note in level_notes]

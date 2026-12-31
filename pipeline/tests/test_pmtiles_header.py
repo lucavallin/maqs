@@ -13,6 +13,7 @@ from maqs.pmtiles_header import (
     read_header,
     read_metadata,
     write_bounds,
+    write_max_zoom,
 )
 from tests.helpers import write_pmtiles
 
@@ -56,6 +57,14 @@ def test_write_bounds_changes_the_bounds_and_the_centre_and_no_other_byte(tmp_pa
     changed = {i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b}
     assert changed <= {*range(102, 118), *range(119, 127)}
     assert read_header(p).bbox == (5.9559, 45.8179, 10.4922, 47.8085)
+
+
+def test_write_max_zoom_changes_that_byte_alone(tmp_path):
+    p = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=12, metadata={"a": 1})
+    before = p.read_bytes()
+    write_max_zoom(p, 11)
+    assert p.read_bytes() == before[:101] + b"\x0b" + before[102:]
+    assert read_header(p).max_zoom == 11
 
 
 def test_write_bounds_rounds_to_the_header_s_unit(tmp_path):
