@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import MaqsPMTiles
 import MaqsTestSupport
 import Synchronization
 import Testing
@@ -94,6 +95,32 @@ private final class GatedProvider: TileProvider {
             #expect(metres > 0)
         }
         #expect(online.loads.isEmpty)
+    }
+
+    /// A region whose terrain ends at zoom 11 can have a second file with some of zoom 12 (ADR 0049): heights come from
+    /// it where it has the tile, and from zoom 11 beside it.
+    @Test func aSecondFileOfZoom12GivesTheHeightsWhereItHasTiles() async throws {
+        let directory = try TemporaryDirectory()
+        let source = try Fixtures.url(Self.fixture)
+        let coarse = directory.url.appending(path: "coarse.pmtiles")
+        try Fixtures.cutTerrain(source, toZoom: 11, at: coarse)
+        let kept = try #require(WebMercator.position(longitude: 12.25, latitude: 46.1, zoom: 12, tileSize: 512)).key
+        let archive = try PMTilesArchive(url: source)
+        let tile = try #require(try archive.tile(z: kept.z, x: kept.x, y: kept.y))
+        let detail = directory.url.appending(path: "detail.pmtiles")
+        try PMTilesWriter.write(tiles: [(kept.z, kept.x, kept.y, tile)], to: detail, tileType: archive.header.tileType,
+                                metadata: ["tile_schema": "dem/terrarium", "tile_size": 512])
+        #expect(try LocalTileProvider(url: detail).zoomRange == 12...12)
+
+        // From the tile to the west, across the edge at 12.2168.
+        let route = (0...60).map { CLLocationCoordinate2D(latitude: 46.1, longitude: 12.2 + Double($0) * 0.0015) }
+        let whole = try terrain()
+        let fine = try await whole.elevations(at: route)
+        let rough = try await whole.samples(at: route, zoomLimits: route.map { _ in 11 })
+        let heights = try await terrain(archives: [coarse, detail]).elevations(at: route)
+        #expect(zip(heights, zip(fine, rough)).allSatisfy { $0 == $1.0 || $0 == $1.1 })
+        #expect(zip(heights, rough).contains { $0 != $1 })
+        #expect(zip(heights, fine).contains { $0 != $1 })
     }
 
     @Test func noArchivesMeansNoDataThenSetArchivesBringsValues() async throws {

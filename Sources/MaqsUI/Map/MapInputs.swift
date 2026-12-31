@@ -147,10 +147,13 @@ enum MapInputs {
                      attribution: source.attribution)
     }
 
-    /// The main tile files of a pack: basemap, land cover, terrain.
+    /// The tile files of a pack: the main ones of basemap, land cover and terrain, and terrain's finer one.
     private static func tileFiles(of pack: InstalledPack) -> [(layer: TileLayer, file: InstalledFile)] {
-        [TileLayer.basemap, .landcover, .terrain].compactMap { tileLayer in
-            pack.files[tileLayer.dataLayer]?.first { $0.role == nil }.map { (tileLayer, $0) }
+        let wanted: [(TileLayer, role: String?)] = [
+            (.basemap, nil), (.landcover, nil), (.terrain, nil), (.terrain, "detail"),
+        ]
+        return wanted.compactMap { tileLayer, role in
+            pack.files[tileLayer.dataLayer]?.first { $0.role == role }.map { (tileLayer, $0) }
         }
     }
 

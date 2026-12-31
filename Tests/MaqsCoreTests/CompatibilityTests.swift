@@ -42,6 +42,14 @@ import MaqsTestSupport
         #expect(onlyUnknown == nil)
     }
 
+    /// A package from before the role does what this one does with a role it doesn't know: it takes the main file.
+    @Test("the terrain's finer file is taken with the main one, and one of an unknown role is not")
+    func detail() {
+        let known = [entry(1), entry(1, role: "detail", file: "y")]
+        let entries = known + [entry(1, role: "finer-still", file: "z")]
+        #expect(ReadableVersions.select(entries, for: .terrain) == .readable(version: 1, files: known))
+    }
+
     @Test("an empty entry list means the layer is not offered")
     func empty() {
         #expect(ReadableVersions.select([], for: .terrainHD) == nil)
