@@ -79,12 +79,12 @@ A run in a month that already has a release deletes and re-uploads that release'
 
 ### Regions with less hill detail
 
-A region's terrain, which gives the hill shading and the heights, goes to zoom 12 or to zoom 11. All regions go to 12 except `croatia`, which goes to 11.
+A region's terrain, which gives the hill shading and the heights, goes to zoom 12 or to zoom 11. All regions go to 12 except `croatia`, which goes to 11 and has a second terrain file, `croatia-terrain-detail.v1.pmtiles`, with zoom 12 over the ground of its box that has a precise survey.
 
 - **Why:** the heights come from [Mapterhorn](https://mapterhorn.com), which has precise surveys for some countries and a world model with one height every 30 m for the rest. Where there is only the world model, zoom 12 is mostly zoom 11 enlarged. North of 60° N zoom 11 is already as fine as zoom 12 at the equator.
 - **What you see:** from about map zoom 11.5 on, hills have less fine detail and their shading is a bit stronger, as MapLibre shades a tile of a lower zoom harder. Where such ground meets ground with zoom 12, that is a step: a faint straight line in steep mountains, from close by. A neighbour with a precise survey keeps zoom 12, so with `croatia` alone Slovenia's hills are as detailed as with `slovenia` installed. In and around Croatia the ground moves by 0.2 m in the median. Peaks and passes move by 0.8 m, and a few pointed summits by up to 30 m or so.
-- **What it saves:** Croatia's terrain is 239 MB instead of 501, and the whole region about 1,105 MB instead of 1,366.
-- **What your code has to do:** nothing. `MaqsUI` and `MaqsTerrain` read the highest zoom from the file. Only a package version from before this came in shows no zoom 12 in such a region, and says of a still picture from about map zoom 11.5 on that it is not complete, though nothing is missing. A reader of your own must do the same ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
+- **What it saves:** Croatia's terrain is 239 MB in the two files (156 and 83) instead of 501, and the whole region about 1,105 MB instead of 1,366.
+- **What your code has to do:** for the map, nothing: `MaqsUI` reads both files. For heights, hand `MaqsTerrain` every file of `pack.files[.terrain]`, not only the first; then they come from zoom 12 where it is there. A package version from before this came in skips the second file, so it shows zoom 11 in the whole box, and says of a still picture from about map zoom 11.5 on that it is not complete, though nothing is missing. A reader of your own takes the zooms from each file's header ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
 - **How to change it:** set `terrain_max_zoom: 12` (or `11`) on the region in `config/regions.yaml` and [build it](#build-a-region-locally). `maqs propose` picks the value for a new region: 12 when a survey covers at least half of its land south of 60° N, else 11. ADR 0049 in [`docs/decisions.md`](docs/decisions.md) has the numbers.
 
 ## Swift package
@@ -122,7 +122,7 @@ for region in catalog.regions {
 try await maqs.install(.region("veneto"))                             // size and SHA-256 checked, then moved into place
 print(maqs.state.packs[.region("veneto")] ?? .notInstalled)           // the state SwiftUI observes
 if let pack = await maqs.installedPack(.region("veneto")) {
-    print(pack.files[.terrain]?.first?.url as Any)                    // a file URL to hand to MaqsTerrain
+    print(pack.files[.terrain, default: []].map(\.url))               // file URLs to hand to MaqsTerrain, all of them
 }
 ```
 
@@ -1055,7 +1055,7 @@ uv run maqs regions
 uv run maqs propose --extract europe/croatia  # a new region's entry for config/regions.yaml, to look over and paste
 ```
 
-Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite`, `<region>-boundaries.v1.sqlite` and `build-report.json`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places, curvature and boundaries layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
+Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite`, `<region>-boundaries.v1.sqlite` and `build-report.json`, and for a region whose terrain ends at zoom 11 `<region>-terrain-detail.v1.pmtiles`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places, curvature and boundaries layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
 
 ## Linting, formatting & checks
 
