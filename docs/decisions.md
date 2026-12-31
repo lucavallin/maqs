@@ -2288,15 +2288,18 @@ The third costs some 25 minutes more, all of them for extracts that regions of t
 - **A scheduled run builds the third of the regions that was built longest ago** (`maqs/schedule.py`), and publishes a manifest that lists all of them. The cron stays monthly. Three runs renew everything. With hundreds of regions the same rule runs more often, 26 times a quarter for instance, with a larger number and a different cron; nothing is undone.
 - **The queue is the latest manifest.** A region's age is the newest `data_date` of its files. No list says which month a region belongs to, so none has to be kept or balanced. The eighteen, all built on 1 January, spread over February, March and April by themselves.
 - **A region the run didn't build keeps its entries as they are,** URL included. Its files stay on the release that has them, so nothing is uploaded again and no checksum changes; clients compare checksums, so no released app needs to change. The format always allowed this, because every entry has a `url` of its own.
-- **A new region doesn't wait:** one no release has is due in any run that publishes, on top of the third.
-- **By hand at any time:** `-f region=<id> -f publish=true` publishes one region out of turn, `-f region=all -f publish=true` all of them. Without `publish` a dispatch with a region only builds, as before.
+- **A new region doesn't wait:** one no release has is due in the next scheduled run, on top of the third, or at once by hand. When it can't be built, the release goes out without it and the run ends red. Every other failed leg still stops the release: leaving out a region that is published would take it from the catalogue.
+- **By hand at any time:** `-f region=<id> -f publish=true` publishes one region out of turn, `-f region=all -f publish=true` all of them, `-f region=base -f publish=true` the base packs. Without `publish` a dispatch with a region only builds, as before.
+- **A kept region is compared with GitHub's digests before it is published again.** While every run built everything, a run that died while it replaced files was repaired by the next. Now its region would stay broken until its turn. `prepare` finds it, any run that publishes builds it again, and the release job stops by name when one is left.
+- **One manifest per run.** When the month's own is gone, the release job takes the copy the plan read, never the month before: the regions it keeps would come back with older files.
 - **An old version of a layer stays until the region's next build,** which is what "one release" meant while every release built every region.
 - **The base packs are built by every run.** It is one leg of under a minute, and usually a copy (0036).
-- **`prepare` stops when it can't read the latest manifest.** Only a 404, no release at all, means that every region is due. Before, any failure was a warning, because the manifest only saved time.
+- **`prepare` stops when it can't read the latest manifest.** Only a 404, no manifest at all, means that every region is due. Before, any failure was a warning, because the manifest only saved time.
 
 **Consequences.**
-- A region's data is up to three months old, and four when its run fails and the next month makes up for it. Two neighbours can be three months apart, so near a shared border one can show a road the other doesn't have yet.
+- A region's data is up to three months old, and four when its run fails and the next month makes up for it. Two neighbours can be three months apart, so near a shared border one can show a road the other doesn't have yet, and where a border was redrawn a position can be in two municipalities, or in none.
 - **An old release can hold files in use.** One may be deleted only when neither the latest manifest nor the one before it names it ([`architecture.md`](architecture.md#data-releases)). The workflow deletes none.
+- **A new region's extract** that can't be downloaded still stops a scheduled run, because one job downloads them all (0013). A run by hand for another region doesn't ask for it.
 - A schema change reaches the regions over a quarter. When it can't wait, `region=all`.
 - A changed box or name in `config/regions.yaml` reaches the manifest with the region's next build, together with the files it describes.
 - **A second run in a month shares the month's release.** Regions that release doesn't have yet are only added. One it already has is replaced file by file, with the short window in which the live manifest names a replaced file, as 0013 describes for a re-run.

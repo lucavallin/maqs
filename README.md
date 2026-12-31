@@ -77,7 +77,7 @@ gh workflow run build-maps.yml -f region=all -f publish=true     # every region;
 gh workflow run build-maps.yml -f region=test                    # one region (or base, or all): uploads the dist-test artifact; publishes nothing
 ```
 
-A run in a month that already has a release adds its regions to that release, and replaces a file of the same name when the content changed, the manifest last. It never touches an older release, and when it succeeds every file the new manifest names is there. **An older release can still hold a region's current files:** one may be deleted only when neither the latest manifest nor the one before it names it. Only a run on `main` publishes. A dispatch with `-f region=…` without `publish`, with `-f layers=…`, or on another branch with `--ref`, only builds, and keeps its outputs as workflow artifacts for 7 days. [`docs/architecture.md`](docs/architecture.md#data-releases) explains the jobs, and ADRs 0013 and 0050 in [`docs/decisions.md`](docs/decisions.md) give the reasons.
+A run in a month that already has a release adds its regions to that release, and replaces a file of the same name when the content changed, the manifest last. It never touches an older release, and when it succeeds every file the new manifest names is there. **An older release can still hold a region's current files:** one may be deleted only when neither the latest manifest nor the one before it names it ([the command](docs/architecture.md#data-releases)). Only a run on `main` publishes. A dispatch with `-f region=…` without `publish`, with `-f layers=…`, or on another branch with `--ref`, only builds, and keeps its outputs as workflow artifacts for 7 days. [`docs/architecture.md`](docs/architecture.md#data-releases) explains the jobs, and ADRs 0013 and 0050 in [`docs/decisions.md`](docs/decisions.md) give the reasons.
 
 ## Swift package
 
@@ -1191,7 +1191,8 @@ then deletes and re-uploads the changed ones, the manifest last; it never touche
 file the new manifest names is there. A dispatch with `-f region=…` and no
 `publish`, with `-f layers=…` or with `--ref` only builds and keeps its outputs
 as artifacts for 7 days. Before an old release is deleted, check that neither the
-latest `manifest.json` nor the one before it has a URL with its tag. Each asset must stay under 1.9 GiB (GitHub's limit is 2 GiB), checked
+latest `manifest.json` nor the one before it has a URL with its tag;
+[`docs/architecture.md`](docs/architecture.md#data-releases) has the command. Each asset must stay under 1.9 GiB (GitHub's limit is 2 GiB), checked
 before anything is uploaded. A tile file whose source and settings have not
 changed is copied from the latest release instead of cut again;
 `-f reuse=false` cuts everything the run builds. ADRs 0013, 0036 and 0050 have

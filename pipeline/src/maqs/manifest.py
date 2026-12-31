@@ -6,7 +6,7 @@ import copy
 import json
 import logging
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -252,7 +252,9 @@ def url_tag(url: str) -> str:
     return url.partition("/releases/download/")[2].partition("/")[0]
 
 
-def carry_over(current: dict, previous: dict) -> dict:
+def carry_over(
+    current: dict, previous: dict, damaged: Mapping[str, Collection[str]] | None = None
+) -> dict:
     """Append each region's lower-version entries from its last build, so old clients keep a file.
 
     Only the files of the last build are carried, the highest version the previous manifest has for
@@ -260,12 +262,17 @@ def carry_over(current: dict, previous: dict) -> dict:
     ends with a region's second build after a bump. A second build in the same release keeps every
     lower entry. Carried entries are copied unchanged, so their URLs name the release that holds
     them. A region this run didn't build has nothing below its own entries.
+
+    A version with a file in `damaged`, the previous manifest's files by dist label that are not on
+    their release any more (`release.damaged_files`), is not carried: no client could install it,
+    and there is nothing left to build it with.
     """
+    lost = damaged or {}
     merged = copy.deepcopy(current)
     prev_regions = {r["id"]: r for r in previous.get("regions", [])}
     prev_base = {b["id"]: b for b in previous.get("base", [])}
-    for doc, prev in [(r, prev_regions.get(r["id"])) for r in merged["regions"]] + [
-        (b, prev_base.get(b["id"])) for b in merged["base"]
+    for label, doc, prev in [(r["id"], r, prev_regions.get(r["id"])) for r in merged["regions"]] + [
+        (BASE_TARGET, b, prev_base.get(b["id"])) for b in merged["base"]
     ]:
         if prev is None:
             continue
@@ -277,10 +284,12 @@ def carry_over(current: dict, previous: dict) -> dict:
                 e["layer_schema_version"] == last and url_tag(e["url"]) == current["release"]
                 for e in before
             )
+            broken = {e["layer_schema_version"] for e in before if e["file"] in lost.get(label, ())}
             older = [
                 e
                 for e in before
                 if e["layer_schema_version"] < floor
+                and e["layer_schema_version"] not in broken
                 and (again or e["layer_schema_version"] == last)
             ]
             doc["layers"][layer] = _sort_entries(entries + copy.deepcopy(older))
@@ -343,6 +352,7 @@ def build_manifest(
     *,
     regions: Sequence[str] | None = None,
     previous: dict | None = None,
+    damaged: Mapping[str, Collection[str]] | None = None,
     now: datetime | None = None,
 ) -> dict:
     """The manifest of `release` from the build reports in `dist`, checked before it is returned.
@@ -353,13 +363,17 @@ def build_manifest(
     dated release no later than this one. A region without a directory in `dist` wasn't built by
     this run and is taken from it as it stands, name, box and files, whose URLs name the releases
     that hold them. For the others the entries `carry_over` picks from it are appended, so old
-    clients keep a file to read.
+    clients keep a file to read. A region that is in neither has never been published and is left
+    out, with a warning, so that one that can't be built doesn't hold up the others; without
+    `previous` it is an error. `damaged` names the files of `previous` that are not on their
+    releases any more, by dist label (`release.damaged_files`): a region with one can't be taken
+    from it and has to be built.
 
-    Raises ManifestError for an unknown region id, a region neither built nor in `previous`, a
-    missing, malformed, failed or foreign report,
-    a `previous` that fails those checks, a `created_at` older than a report, or an entry whose
-    URL does not name its file or, in a dated release, points at `data-ci`; SchemaError when the
-    result fails the schema; ValueError when `now` (default: the clock) is naive.
+    Raises ManifestError for an unknown region id, a region not built that is damaged or, without
+    `previous`, at all, a missing, malformed, failed or foreign report, a `previous` that fails
+    those checks, a `created_at` older than a report, or an entry whose URL does not name its file
+    or, in a dated release, points at `data-ci`; SchemaError when the result fails the schema;
+    ValueError when `now` (default: the clock) is naive.
     """
     moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
@@ -377,6 +391,16 @@ def build_manifest(
         ids = [rid for rid in known if rid in regions]
     published = {r["id"]: r for r in previous["regions"]} if previous else {}
     kept = [rid for rid in ids if rid in published and not (dist / rid).exists()]
+    for rid in kept:
+        if damaged and rid in damaged:
+            raise ManifestError(
+                f"{rid}: {', '.join(damaged[rid])}: not on the release as the previous manifest"
+                " names it; the region has to be built again"
+            )
+    if previous is not None:
+        for rid in [r for r in ids if r not in published and not (dist / r).exists()]:
+            log.warning("%s: no release has it and this run did not build it; left out", rid)
+            ids.remove(rid)
     reports = {rid: read_report(dist, rid) for rid in ids if rid not in kept}
     base = _base_report(config, dist)
     _check_created_at(stamp, reports if base is None else {**reports, BASE_TARGET: base})
@@ -398,7 +422,7 @@ def build_manifest(
     log.info("built %d regions, kept %d from the previous manifest", len(reports), len(kept))
     if previous is not None:
         built = _entry_count(manifest)
-        manifest = carry_over(manifest, previous)
+        manifest = carry_over(manifest, previous, damaged)
         carried = _entry_count(manifest) - built
         log.info("carried %d entries from %s", carried, previous["release"])
     validate(manifest, "manifest")

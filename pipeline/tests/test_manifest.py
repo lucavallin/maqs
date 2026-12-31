@@ -16,8 +16,11 @@ from maqs.manifest import (
     read_report,
     write_manifest,
 )
+from maqs.release import damaged_files
+from maqs.schedule import due_regions
 from maqs.schemas import SchemaError, validate
 from tests.manifest_fixtures import base_report, output, region_report, write_dist
+from tests.test_release import published
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 NOW = datetime(2026, 11, 1, 3, 12, 44, tzinfo=UTC)
@@ -656,12 +659,83 @@ def test_a_second_run_in_a_month_adds_to_the_first(cfg, full_dist, tmp_path):
     assert "/data-2026-11/" in by_id(second)[REGIONS[1]]["layers"]["trails"][0]["url"]
 
 
-def test_a_region_neither_built_nor_published_is_refused(cfg, full_dist, tmp_path):
+def test_a_region_neither_built_nor_published_is_left_out_with_a_warning(
+    cfg, full_dist, tmp_path, caplog
+):
+    """A new region that can't be built doesn't hold up the others."""
     october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
     october["regions"] = [r for r in october["regions"] if r["id"] != "veneto"]
-    others = [rid for rid in REGIONS if rid != "veneto"]
-    with pytest.raises(ManifestError, match="veneto"):
-        build_manifest(cfg, only(tmp_path, "d", *others), "data-2026-11", previous=october, now=NOW)
+    dist = only(tmp_path, "d", "liguria")
+    november = build_manifest(cfg, dist, "data-2026-11", previous=october, now=NOW)
+    assert list(by_id(november)) == [rid for rid in REGIONS if rid != "veneto"]
+    assert "veneto: no release has it" in caplog.text
+
+
+def test_without_a_previous_manifest_every_region_has_to_be_built(cfg, tmp_path):
+    with pytest.raises(ManifestError, match="triveneto"):
+        build_manifest(cfg, only(tmp_path, "d", "veneto"), "data-2026-11", now=NOW)
+
+
+def _replaced(releases, tag, *files):
+    """The releases after a run replaced these files of `tag` and died before its manifest."""
+    for r in releases:
+        for a in r["assets"]:
+            if r["tag_name"] == tag and a["name"] in files:
+                a["digest"] = "sha256:" + "0" * 64
+    return releases
+
+
+def test_a_region_left_half_replaced_is_built_again_by_the_next_run(cfg, full_dist, tmp_path):
+    """Broken on 10 February: a second run of the month replaced one file of liguria and died.
+    Neither the next February run nor March's can publish it as it is, and a build repairs it."""
+    january = build_manifest(cfg, full_dist, "data-2027-01", now=NOW)
+    dist = only(tmp_path, "feb-1", "liguria")
+    february = build_manifest(cfg, dist, "data-2027-02", previous=january, now=NOW)
+    releases = _replaced(published(february), "data-2027-02", "liguria-trails.v1.sqlite")
+    damaged = damaged_files(february, releases)
+    assert damaged == {"liguria": ["liguria-trails.v1.sqlite"]}
+    assert "liguria" in due_regions(REGIONS, february, damaged)
+
+    without = only(tmp_path, "feb-2", "veneto")
+    for month in ("data-2027-02", "data-2027-03"):
+        with pytest.raises(ManifestError, match=r"liguria: liguria-trails.v1.sqlite: not on the"):
+            build_manifest(cfg, without, month, previous=february, damaged=damaged, now=NOW)
+
+    both = only(tmp_path, "feb-3", "veneto", "liguria")
+    repaired = build_manifest(
+        cfg, both, "data-2027-02", previous=february, damaged=damaged, now=NOW
+    )
+    assert damaged_files(repaired, published(repaired)) == {}
+    march = build_manifest(
+        cfg,
+        only(tmp_path, "mar", "toscana"),
+        "data-2027-03",
+        previous=repaired,
+        damaged={},
+        now=NOW,
+    )
+    assert by_id(march)["liguria"] == by_id(repaired)["liguria"]
+
+
+def test_a_damaged_old_version_ends_its_window(cfg, full_dist, bumped_dist):
+    """Nothing can build it again, so it is dropped, both of its files, or it would stop every
+    run."""
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    damaged = {"veneto": ["veneto-trails.v1.sqlite"]}
+    november = build_manifest(
+        cfg, bumped_dist, "data-2026-11", previous=october, damaged=damaged, now=NOW
+    )
+    assert _trails(november) == [(2, "data-2026-11")] * 2
+
+
+def test_a_damaged_current_version_does_not_bring_an_older_one_back(cfg, full_dist, bumped_dist):
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    november = build_manifest(cfg, bumped_dist, "data-2026-11", previous=october, now=NOW)
+    damaged = {"veneto": ["veneto-trails.v2.sqlite"]}
+    december = build_manifest(
+        cfg, bumped_dist, "data-2026-12", previous=november, damaged=damaged, now=NOW
+    )
+    assert _trails(december) == [(2, "data-2026-12")] * 2
 
 
 def test_a_region_that_failed_to_build_is_not_replaced_by_its_last_release(cfg, full_dist):

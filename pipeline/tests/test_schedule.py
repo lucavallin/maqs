@@ -63,6 +63,14 @@ def test_every_region_is_renewed_once_in_a_round_and_none_waits_longer(count):
             assert run - min(built.values()) < RUNS_PER_ROUND
 
 
-def test_todays_regions_go_six_a_run():
+def test_the_configured_regions_are_renewed_in_one_round():
     ids = load_config(REAL).region_ids(include_fixtures=False)
-    assert len(due_regions(ids, manifest(**dict.fromkeys(ids, "2027-01-01")))) == 6
+    built = dict.fromkeys(ids, "2027-01-01")
+    for run in range(RUNS_PER_ROUND):
+        built |= dict.fromkeys(due_regions(ids, manifest(**built)), f"2027-{run + 2:02}-01")
+    assert "2027-01-01" not in built.values()
+
+
+def test_a_damaged_region_does_not_wait_and_takes_nobodys_turn():
+    days = {"a": "2027-01-01", "b": "2027-02-01", "c": "2027-03-01", "d": "2027-03-02"}
+    assert due_regions(list(days), manifest(**days), damaged={"d": ["f"]}) == ["a", "d"]

@@ -92,6 +92,7 @@ def outputs(written: str) -> dict[str, str]:
 # build-maps.yml's plan. The stub `uv` prints the fields of `maqs regions --json` the plan reads
 # (test_cli.py pins the whole document) and the stub `date` a fixed month. Of the three regions a
 # release can have, `alpha` is due, `delta` isn't, and `beta-gamma` is new, so it is due as well.
+# In `DAMAGED`, delta's files are not as the manifest names them.
 
 PLAN = job_steps("build-maps.yml", "prepare")["Plan the run"]
 NORD_EST, AUSTRIA, CROATIA = "europe/italy/nord-est", "europe/austria", "europe/croatia"
@@ -107,13 +108,16 @@ REGIONS = {
             "id": region,
             "fixture": region == "test",
             "extracts": extracts,
-            "published": region in ("alpha", "delta"),
             "due": region in ("alpha", "beta-gamma"),
+            "needed": False,
+            "new": region == "beta-gamma",
         }
         for region, extracts in EXTRACTS.items()
     ],
     "geofabrik_extracts": [NORD_EST, AUSTRIA, CROATIA],
 }
+DAMAGED = json.loads(json.dumps(REGIONS))
+DAMAGED["regions"][3] |= {"due": True, "needed": True}
 EVERY_REGION = ["alpha", "beta-gamma", "delta"]
 DUE = ["alpha", "beta-gamma"]
 
@@ -135,7 +139,7 @@ def run_plan(
     regions.write_text(regions_json or json.dumps(REGIONS), encoding="utf-8")
     args = "run maqs regions --json"
     if published:
-        args += " --previous ../previous/manifest.json"
+        args += " --previous ../previous/manifest.json --releases ../previous/releases.json"
     stub(tmp_path, "uv", args, f"cat {shlex.quote(str(regions))}")
     stub(tmp_path, "date", "-u +%Y-%m", "echo 2026-12")
     root = tmp_path / "repo"
@@ -169,10 +173,7 @@ MAIN = "refs/heads/main"
         pytest.param("refs/heads/main-next", "", "", "", [*DUE, "base"], False, id="a-main-prefix"),
         pytest.param("refs/tags/v1.0.0", "", "", "", [*DUE, "base"], False, id="a-tag"),
         pytest.param(MAIN, "delta", "", "false", ["delta"], False, id="one-region"),
-        # The new region comes along: a manifest lists every region, and this one waits for nothing.
-        pytest.param(
-            MAIN, "delta", "", "true", ["delta", "beta-gamma", "base"], True, id="publish-a-region"
-        ),
+        pytest.param(MAIN, "delta", "", "true", ["delta", "base"], True, id="publish-a-region"),
         pytest.param(
             MAIN, "beta-gamma", "", "true", ["beta-gamma", "base"], True, id="publish-a-new-region"
         ),
@@ -181,7 +182,7 @@ MAIN = "refs/heads/main"
             "alpha",
             "",
             "true",
-            ["alpha", "beta-gamma", "base"],
+            ["alpha", "base"],
             False,
             id="publish-from-another-branch",
         ),
@@ -189,9 +190,7 @@ MAIN = "refs/heads/main"
         pytest.param(MAIN, "all", "", "false", [*EVERY_REGION, "base"], False, id="build-all"),
         pytest.param(MAIN, "test", "", "false", ["test"], False, id="the-fixture-region"),
         pytest.param(MAIN, "base", "", "false", ["base"], False, id="the-base-packs"),
-        pytest.param(
-            MAIN, "base", "", "true", ["beta-gamma", "base"], True, id="publish-the-base-packs"
-        ),
+        pytest.param(MAIN, "base", "", "true", ["base"], True, id="publish-the-base-packs"),
         pytest.param(MAIN, "", "basemap,terrain-hd", "false", EVERY_REGION, False, id="layers"),
         pytest.param(MAIN, "alpha", "trails", "false", ["alpha"], False, id="region-layers"),
     ],
@@ -204,8 +203,8 @@ def test_the_plan_decides_the_targets_and_whether_the_run_publishes(
     result, written = run_plan(tmp_path, ref=ref, region=region, layers=layers, publish=publish)
     assert result.returncode == 0, result.stderr
     planned = outputs(written)
-    expected = [{"id": target, "extracts": EXTRACTS.get(target, [])} for target in targets]
-    assert json.loads(planned["targets"]) == expected
+    expected = [(target, EXTRACTS.get(target, [])) for target in targets]
+    assert [(t["id"], t["extracts"]) for t in json.loads(planned["targets"])] == expected
     assert planned["publish"] == ("true" if publishes else "false")
 
 
@@ -221,6 +220,40 @@ def test_the_plan_refuses_to_publish_what_no_release_can_hold(tmp_path, region, 
     result, written = run_plan(tmp_path, region=region, layers=layers, publish="true")
     assert (result.returncode, written) == (1, "")
     assert message in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("region", "publish", "targets"),
+    [
+        pytest.param("", "", [*EVERY_REGION, "base"], id="the-cron"),
+        pytest.param("alpha", "true", ["alpha", "delta", "base"], id="another-region-by-hand"),
+        pytest.param("base", "true", ["delta", "base"], id="the-base-packs-by-hand"),
+        pytest.param("alpha", "false", ["alpha"], id="not-in-a-run-that-only-builds"),
+    ],
+)
+def test_a_run_that_publishes_builds_a_damaged_region_again(tmp_path, region, publish, targets):
+    result, written = run_plan(
+        tmp_path, region=region, publish=publish, regions_json=json.dumps(DAMAGED)
+    )
+    assert result.returncode == 0, result.stderr
+    planned = json.loads(outputs(written)["targets"])
+    assert [t["id"] for t in planned] == targets
+    assert not any(t["optional"] for t in planned if t["id"] == "delta")
+
+
+@pytest.mark.parametrize(
+    ("region", "optional"),
+    [
+        pytest.param("", ["beta-gamma"], id="the-cron"),
+        pytest.param("all", ["beta-gamma"], id="all"),
+        pytest.param("beta-gamma", [], id="not-when-it-is-the-one-asked-for"),
+    ],
+)
+def test_a_release_can_go_out_without_a_new_region(tmp_path, region, optional):
+    result, written = run_plan(tmp_path, region=region, publish="true" if region else "")
+    assert result.returncode == 0, result.stderr
+    planned = json.loads(outputs(written)["targets"])
+    assert [t["id"] for t in planned if t["optional"]] == optional
 
 
 def test_the_plan_of_a_first_release_asks_for_the_regions_without_a_manifest(tmp_path):
@@ -268,9 +301,9 @@ FOUND = answer("200", '{"release": "data-2026-11"}')
 @pytest.mark.parametrize(
     ("reuse", "handed"),
     [
-        pytest.param("", "reuse=true\n", id="the-cron-has-no-inputs"),
-        pytest.param("true", "reuse=true\n", id="reuse"),
-        pytest.param("false", "", id="cut-everything"),
+        pytest.param("", "release=data-2026-11\nreuse=true\n", id="the-cron-has-no-inputs"),
+        pytest.param("true", "release=data-2026-11\nreuse=true\n", id="reuse"),
+        pytest.param("false", "release=data-2026-11\n", id="cut-everything"),
     ],
 )
 def test_the_plan_gets_the_manifest_and_the_legs_only_when_they_may_reuse(tmp_path, reuse, handed):
@@ -295,6 +328,7 @@ def test_without_a_release_the_run_goes_on_and_says_so(tmp_path):
         pytest.param(answer("503", "busy"), id="an-outage"),
         pytest.param(answer("200", "<html>"), id="not-json"),
         pytest.param(answer("200", "{}"), id="not-a-manifest"),
+        pytest.param(answer("200", '{"release": "data-2026-11\\nreuse=x"}'), id="a-second-line"),
     ],
 )
 def test_a_manifest_that_cannot_be_read_stops_the_run(tmp_path, answers):
@@ -357,7 +391,9 @@ def test_a_region_job_takes_only_its_own_extracts(tmp_path, region, extracts):
     result, written = run_plan(tmp_path, region=region, regions_json=listed.stdout)
     assert result.returncode == 0, result.stderr
     planned = outputs(written)
-    assert json.loads(planned["targets"]) == [{"id": region, "extracts": extracts}]
+    assert json.loads(planned["targets"]) == [
+        {"id": region, "extracts": extracts, "optional": False}
+    ]
     assert json.loads(planned["extracts"]) == sorted(extracts)
 
 
@@ -543,6 +579,94 @@ def test_a_job_says_how_much_disk_is_free_and_stops_below_its_need(tmp_path, job
     assert f"free: {free} GB" in result.stdout
     assert (result.returncode != 0) == bool(short)
     assert (f"less than {needed} GB" in result.stderr) == bool(short)
+
+
+ARRIVED = "Check that every region arrived"
+
+
+@pytest.mark.parametrize(
+    ("dist", "published", "named"),
+    [
+        pytest.param(["alpha", "beta", "base"], True, None, id="all-of-them"),
+        pytest.param(["alpha", "base"], True, "beta is new", id="a-new-region-is-missing"),
+        pytest.param(["beta", "base"], False, "alpha could not", id="another-one-is-missing"),
+        pytest.param(["alpha", "beta"], False, "base could not", id="the-base-packs-are-missing"),
+    ],
+)
+def test_only_a_new_region_may_be_missing_from_a_release(tmp_path, dist, published, named):
+    for target in dist:
+        (tmp_path / "dist" / target).mkdir(parents=True)
+    ids = {"alpha": False, "beta": True, "base": False}
+    targets = [{"id": i, "extracts": [], "optional": optional} for i, optional in ids.items()]
+    summary = tmp_path / "summary"
+    summary.touch()
+    env = environment(tmp_path, TARGETS=json.dumps(targets), GITHUB_STEP_SUMMARY=str(summary))
+    result = run_step(job_steps("build-maps.yml", "release")[ARRIVED], tmp_path, env, tmp_path)
+    assert (result.returncode == 0) == published, result.stderr
+    assert (named or "") in result.stderr and ("::error::" in result.stderr) == bool(named)
+    assert ("beta could not be built" in summary.read_text(encoding="utf-8")) == (
+        named == "beta is new"
+    )
+
+
+@pytest.mark.parametrize(
+    ("planned", "chosen", "saved", "previous"),
+    [
+        pytest.param("data-2026-11", "data-2026-11", True, "the release's", id="the-month-s-own"),
+        pytest.param("data-2026-10", "data-2026-10", True, "the release's", id="a-new-month"),
+        pytest.param("data-2026-10", "data-2026-11", True, "the release's", id="published-since"),
+        pytest.param("data-2026-11", "data-2026-10", True, "the plan's", id="the-month-lost-it"),
+        pytest.param("data-2026-11", "data-2026-10", False, None, id="lost-and-no-copy"),
+        pytest.param("", "data-2026-10", False, "the release's", id="lost-before-the-plan"),
+        pytest.param("", "none", False, "", id="first-release"),
+    ],
+)
+def test_the_release_never_falls_back_to_the_month_before(
+    tmp_path, planned, chosen, saved, previous
+):
+    """The month lost its manifest when a run died in its last upload. Taken from the month before,
+    the regions this run didn't build would come back with older files, as an update."""
+    root = tmp_path / "repo"
+    (root / "pipeline").mkdir(parents=True)
+    if saved:
+        (root / "planned").mkdir()
+        plan = json.dumps({"release": planned, "from": "the plan's"})
+        (root / "planned" / "manifest.json").write_text(plan, encoding="utf-8")
+    stub(
+        tmp_path,
+        "uv",
+        f"run maqs previous-manifest --releases {root}/releases.json --release data-2026-11",
+        f"echo {chosen}",
+    )
+    body = shlex.quote(json.dumps({"release": chosen, "from": "the release's"}))
+    gh = tmp_path / "stubs" / "gh"
+    gh.write_text(
+        f"""#!/bin/sh
+case "$*" in
+  "api repos/owner/maqs/releases --paginate") echo '[]' ;;
+  "release download {chosen} "*) printf '%s' {body} > ../previous/manifest.json ;;
+  *) echo "unexpected call: gh $*" >&2; exit 2 ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    env = environment(
+        tmp_path,
+        GITHUB_WORKSPACE=str(root),
+        GH_TOKEN="token",
+        GH_REPO="owner/maqs",
+        RELEASE="data-2026-11",
+        PLANNED=planned,
+    )
+    step = job_steps("build-maps.yml", "release")["Fetch the latest published manifest"]
+    result = run_step(step, root, env, tmp_path)
+    if previous is None:
+        assert result.returncode != 0 and "::error::data-2026-11 lost" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    found = root / "previous" / "manifest.json"
+    assert (json.loads(found.read_text(encoding="utf-8"))["from"] if previous else "") == previous
 
 
 # build-maps.yml's upload: the step that compares the run's files with the ones on the release and

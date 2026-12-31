@@ -17,7 +17,7 @@ from maqs.tools import ToolStatus
 from tests.helpers import terrain_tile, write_pmtiles
 from tests.manifest_fixtures import base_report, region_report, write_dist
 from tests.step_fixtures import serve
-from tests.test_release import bumped, live_asset, rel, write_assets
+from tests.test_release import bumped, live_asset, published, rel, write_assets
 from tests.test_schemas import MANIFEST
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -617,25 +617,52 @@ def test_regions_json_lists_regions_base_packs_and_extracts():
     assert [r["id"] for r in doc["regions"] if not r["fixture"]] == ids[1:]
 
 
-def test_regions_json_without_a_manifest_has_every_region_due():
+def test_regions_json_without_a_manifest_needs_every_region():
     result = CliRunner().invoke(main, ["--config", str(REAL), "regions", "--json"])
     regions = json.loads(result.output)["regions"]
     assert {r["id"] for r in regions if r["due"]} == set(ALL_REGIONS)
-    assert not any(r["published"] for r in regions)
+    assert {r["id"] for r in regions if r["needed"]} == set(ALL_REGIONS)
+    assert not any(r["new"] for r in regions)  # so a leg that fails stops the release
 
 
-def test_regions_json_reads_what_is_published_and_due_from_the_manifest(tmp_path):
+def test_regions_json_reads_what_is_new_and_due_from_the_manifest(tmp_path):
     previous = tmp_path / "manifest.json"
     previous.write_text(json.dumps(MANIFEST), encoding="utf-8")  # veneto alone
     args = ["--config", str(REAL), "regions", "--json", "--previous", str(previous)]
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
     regions = json.loads(result.output)["regions"]
-    assert [r["id"] for r in regions if r["published"]] == ["veneto"]
+    assert {r["id"] for r in regions if r["new"]} == set(ALL_REGIONS) - {"veneto"}
+    assert not any(r["needed"] for r in regions)
     assert {r["id"] for r in regions if r["due"]} == set(ALL_REGIONS)  # the others are new
     previous.write_text('{"release": "latest"}', encoding="utf-8")
     broken = CliRunner().invoke(main, args)
     assert broken.exit_code != 0 and "--previous" in broken.output
+
+
+def test_regions_json_needs_a_region_whose_files_are_not_as_the_manifest_names_them(tmp_path):
+    previous, releases = tmp_path / "manifest.json", tmp_path / "releases.json"
+    previous.write_text(json.dumps(MANIFEST), encoding="utf-8")
+    live = published(MANIFEST)
+    releases.write_text(json.dumps(live), encoding="utf-8")
+    files = ["--previous", str(previous), "--releases", str(releases)]
+    args = ["--config", str(REAL), "regions", "--json", *files]
+
+    def needed():
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 0, result.output
+        doc = json.loads(result.stdout)
+        return [r["id"] for r in doc["regions"] if r["needed"]], result.stderr
+
+    assert needed() == ([], "")
+    trails = next(a for a in live[0]["assets"] if a["name"] == "veneto-trails.v1.sqlite")
+    trails["digest"] = "sha256:" + "0" * 64
+    releases.write_text(json.dumps(live), encoding="utf-8")
+    regions, warned = needed()
+    assert regions == ["veneto"]
+    assert "::warning::veneto: veneto-trails.v1.sqlite: not as the manifest names it" in warned
+    releases.write_text("{}", encoding="utf-8")
+    assert CliRunner().invoke(main, args).exit_code != 0
 
 
 def test_regions_json_lists_each_regions_extracts():

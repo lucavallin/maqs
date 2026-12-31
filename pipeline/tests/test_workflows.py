@@ -213,8 +213,33 @@ def test_a_failed_extract_stops_the_release():
     assert set(jobs["build"]["needs"]) == {"prepare", "extract"}
     assert "failure" not in jobs["build"]["if"] and "always()" not in jobs["build"]["if"]
     assert "build" in jobs["release"]["needs"]
-    # Without a status function in its `if`, a job runs only when every job it needs succeeded.
-    assert not re.search(r"(always|failure|cancelled)\(\)", jobs["release"]["if"])
+    # `build` is skipped then, and `release` runs only after one that wasn't. After a failed leg it
+    # does, and "Check that every region arrived" decides (test_workflow_steps.py runs it).
+    condition = " ".join(jobs["release"]["if"].split())
+    assert condition.endswith(
+        "&& (needs.build.result == 'success' || needs.build.result == 'failure') }}"
+    )
+
+
+def test_the_regions_are_checked_before_anything_is_published():
+    names = [s.get("name") for s in load("build-maps.yml")["jobs"]["release"]["steps"]]
+    check = names.index("Check that every region arrived")
+    assert names[check - 1] == "Lay out dist/"
+    assert check < names.index("Create the release if the tag is new")
+    env = release_step("Check that every region arrived")["env"]
+    assert env == {"TARGETS": "${{ needs.prepare.outputs.targets }}"}
+
+
+def test_the_plan_and_the_manifest_read_github_s_digests():
+    listing = job_step("prepare", "List the published files")
+    assert listing["if"] == "steps.previous.outputs.release != ''"
+    assert "--paginate | jq -s 'add' > previous/releases.json" in listing["run"]
+    names = [s.get("name") for s in load("build-maps.yml")["jobs"]["prepare"]["steps"]]
+    assert names.index("List the published files") == names.index("Plan the run") - 1
+    assert (
+        '--releases "$GITHUB_WORKSPACE/releases.json"'
+        in (release_step("Assemble the manifest")["run"])
+    )
 
 
 def test_build_legs_are_named_and_stored_by_target_id():
@@ -265,7 +290,8 @@ def test_the_release_job_checks_the_disk_before_it_downloads_every_region():
     downloads = [
         i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/download-artifact@")
     ]
-    assert len(downloads) == 1
+    # The second is the manifest the plan read.
+    assert [steps[i]["with"].get("pattern") for i in downloads] == ["dist-*", None]
     assert steps[downloads[0] - 1].get("name") == "Disk space"
 
 
@@ -295,15 +321,15 @@ def job_step(job: str, name: str) -> dict:
 
 
 def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
-    """`prepare` reads the public URL, so it needs neither a grant nor GH_TOKEN; the file travels
+    """`prepare` reads the public URL, which needs neither a grant nor GH_TOKEN; the file travels
     as an artifact whose name no other download's pattern (`dist-*`) takes."""
     jobs = load("build-maps.yml")["jobs"]
     fetch = job_step("prepare", "Fetch the latest published manifest")
     assert "/releases/latest/download/manifest.json" in fetch["run"]
     assert set(fetch["env"]) == {"REUSE"} and "permissions" not in jobs["prepare"]
     assert jobs["prepare"]["outputs"]["reuse"] == f"${{{{ steps.{fetch['id']}.outputs.reuse }}}}"
-    upload = job_step("prepare", "Hand the manifest to the build legs")
-    assert upload["if"] == f"steps.{fetch['id']}.outputs.reuse == 'true'"
+    upload = job_step("prepare", "Hand on the manifest the plan read")
+    assert upload["if"] == f"steps.{fetch['id']}.outputs.release != ''"
     download = job_step("build", "Take the previous manifest")
     assert download["if"] == "needs.prepare.outputs.reuse == 'true'"
     assert upload["with"]["name"] == download["with"]["name"] == "previous-manifest"
@@ -328,7 +354,7 @@ def test_a_dispatch_can_turn_reuse_off_and_still_publish():
 def test_a_lost_previous_manifest_never_fails_the_run():
     """Reuse only saves time: without the artifact a leg builds everything."""
     for job, name in [
-        ("prepare", "Hand the manifest to the build legs"),
+        ("prepare", "Hand on the manifest the plan read"),
         ("build", "Take the previous manifest"),
     ]:
         assert job_step(job, name)["continue-on-error"] is True
@@ -347,9 +373,12 @@ def test_a_dispatch_publishes_a_region_only_when_told_to():
 
 def test_release_runs_only_for_a_publishing_run_on_main():
     # test_workflow_steps.py runs the plan that sets `publish`; the job checks the ref again.
-    release_if = load("build-maps.yml")["jobs"]["release"]["if"]
-    assert (
-        release_if == "needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main'"
+    # `!cancelled()` because `extract` is skipped when only the base packs are built, and a job
+    # after a skipped one is skipped as well without a status function.
+    release_if = " ".join(load("build-maps.yml")["jobs"]["release"]["if"].split())
+    assert release_if.startswith(
+        "${{ !cancelled() && needs.prepare.outputs.publish == 'true'"
+        " && github.ref == 'refs/heads/main' && "
     )
 
 
