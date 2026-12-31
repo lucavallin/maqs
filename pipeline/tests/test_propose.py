@@ -1,12 +1,13 @@
 import json
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from maqs.cli import main
 from maqs.config import load_config
 from maqs.osm import extract as osm_extract
-from maqs.propose import INDEX_URL, ProposeError, propose, read_index
+from maqs.propose import INDEX_URL, ProposeError, _comment, propose, read_index
 from tests.osm_fixtures import OsmMap, rectangle
 from tests.step_fixtures import serve, stub_tags_filter
 
@@ -157,8 +158,44 @@ def test_an_extract_of_more_than_the_country_whose_code_it_has_is_not_named_afte
     osm.drop_edge((10.00006, 40), (12, 40))
     region, comments = proposed(osm)
     assert region.name == {"it": "Bigland", "en": "Bigland"}
-    assert "the code of Großland and another name" in comments
+    assert r'the code of "Gro\u00dfland" and another name' in comments
     assert "write the names by hand" in comments
+
+
+# What a line break of YAML, or a character that turns the text round, could smuggle into an entry.
+BREAKS = ["\n", "\r", "\r\n", "\x85", "\u2028", "\u2029", "\u202e"]
+
+
+@pytest.mark.parametrize("character", BREAKS)
+@pytest.mark.parametrize("closed", [True, False])
+# YAML quotes a break with spaces after it in another way than a bare one.
+@pytest.mark.parametrize("name", ["Bad|    areas: {}|  - id: evil", "Bad|evil:|x"])
+def test_a_name_cannot_write_yaml_into_the_entry(
+    tmp_path, index, config_path, name, closed, character
+):
+    evil = name.replace("|", character)
+    osm = bigland(**{"name": evil, "name:it": evil, "name:en": evil, "ISO3166-1": "BL"})
+    split(osm, 40, 4, 2)
+    if not closed:
+        osm.drop_edge((10.00006, 40), (12, 40))
+    borders = osm.write(tmp_path / "borders.osm.pbf")
+    text = propose("europe/bigland", index, borders, load_config(config_path))
+    (entry,) = yaml.safe_load(text)
+    keys = ["id", "name", "bbox", "osm", "clip", "places", "areas"]
+    assert list(entry) == keys
+    # As the name of the one relation it is a value; of a country that doesn't close, a comment.
+    assert entry["name"]["en"] == (evil if closed else "Bigland")
+    assert ("the code of" in text) != closed
+    printed = text.splitlines()
+    assert all(line.isprintable() for line in printed)
+    assert len([line for line in printed if not line.startswith("    # ")]) == len(keys)
+
+
+@pytest.mark.parametrize("character", BREAKS[:-1])
+def test_a_note_is_one_line_whatever_it_says(character):
+    text = _comment(f"a note{character}areas: {{}}{character}")
+    assert text == "  # a note areas: {}"
+    assert yaml.safe_load(text) is None
 
 
 def test_a_country_whose_border_is_not_all_in_the_extract_is_its_next_level_down(proposed):
