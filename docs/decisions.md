@@ -2350,6 +2350,21 @@ The tiles are cut by the box, as every region's are, and the country is a cresce
 - The surveys' outlines come from Mapterhorn's own `coverage.pmtiles`, one zoom of it (6), 0.5 MB for the world, cut once with versatiles into `.cache/mapterhorn/` in about 40 seconds.
 - The share is of the land the region's relations hold, cut at the shore. The sea and the neighbours in the box don't count.
 
+**A neighbour keeps its detail.** A region's files fill its box, and inside the box of an installed region the map never goes online. About 90 % of Slovenia lies in Croatia's box, so a plain zoom 11 file would have taken zoom 12 from Slovenia's hills, with signal too. A zoom 11 region's file therefore also holds the zoom 12 tiles that touch better-surveyed ground south of 60° N, 13.5 % of Croatia's box. Its header still says 11, the last zoom that is there for the whole box:
+
+- `MaqsTerrain` and every reader from before this decision go by the header, and read zoom 11 everywhere without a hole. Heights in Slovenia are zoom 11 until `slovenia` is installed too.
+- The gateway asks a terrain archive past its header's last zoom, and gets the finer tile or the answer that there is none.
+- `pmtiles verify` objects that the header doesn't match the deepest tile. That is deliberate.
+- The coverage file's version is part of such a region's build key, so new surveys rebuild it.
+
+| Installed | Slovenia | The rest of Croatia's box |
+|---|---|---|
+| Only `croatia` | zoom 12 where the survey lies, from Croatia's file | zoom 11, but zoom 12 on the surveyed Italian side |
+| Only `slovenia` | zoom 12 | online at zoom 12 with signal; without, what was seen before |
+| Both | zoom 12, from Slovenia's file, for its whole box | as with `croatia` alone |
+
+With `croatia` installed, signal changes nothing inside its box.
+
 **What the rule gives.** For the published regions it was run over Geofabrik's outline inside the box, sea included, so the coastal ones have more on land than the table says.
 
 | Regions | Better survey | Zoom |
@@ -2367,27 +2382,31 @@ The eighteen published regions come out at 12, as they are. Their entries, files
 
 | | Zoom 12 | Zoom 11 |
 |---|---|---|
-| Terrain | 500.5 MB | 156.4 MB |
-| The whole region | 1,366.2 MB | 1,022.1 MB |
+| Terrain | 500.5 MB | 239.0 MB, 156.4 without the neighbours' zoom 12 |
+| The whole region | 1,366.2 MB | 1,104.7 MB, by sum |
 | Height at 6,000 random points in the middle of the box, difference between the two | | 0.2 m in the median, under 0.8 m for 95 % |
 | Height at 5,000 of the box's peaks and passes, difference between the two | | 0.8 m in the median, under 4.7 m for 95 % |
 | Those peaks against the height written in OSM, median difference | 3.2 m | 4.4 m |
 | Ascent of all its hiking trails | 356.6 km | 353.6 km, 0.8 % less |
 
-Pointed summits lose the most, 34 m at the worst of the 5,000. The hills on the map look a little softer from zoom 12 on.
+Pointed summits lose the most, 34 m at the worst of the 5,000. On the map, from about zoom 11.5 on, hills have less fine detail and are shaded a bit stronger.
+
+**The step.** MapLibre's hillshade exaggerates the slopes of a tile more the lower its zoom, by about 1.23 per zoom; the smoother zoom 11 heights take back a part. Slopes came out 16 to 27 % stronger over five places. So there is a step where zoom 11 meets zoom 12. With both regions installed it follows the edge of Slovenia's box, inside Croatia (the row of tiles at 45.40° N, and 16.61° E); with `croatia` alone, the tiles at the edge of the survey, near the border. In drawings of the first with MapLibre GL JS, which shades the same way, it is hard to see at zoom 12 and a faint straight line at 13.5 in the mountains above Rijeka, about 3 of 255 in brightness.
 
 **What readers do.** The archive's header says where its terrain ends, and both products go by it, so the layer's version stays 1.
 
 - `MaqsTerrain` reads the finest zoom an archive has, and the bands of a profile or a look are an upper limit. It doesn't go online for zoom 12 inside such a region.
-- `MaqsUI` has one terrain source for the whole map, up to the provider's zoom 12. For a zoom 12 tile inside such a region the gateway answers 204, never online, and MapLibre draws the zoom 11 tile above it, enlarged. The 204 is the archive's own word that it has no such tile, so a still picture stays complete: until this decision the router called any zoom past an archive's end a hole. A picture of the `test` region with its terrain ended at 11 pins both.
+- `MaqsUI` has one terrain source for the whole map, up to the provider's zoom 12. For a zoom 12 tile inside such a region the gateway answers with the file's own, or 204, never online, and MapLibre then shades with the zoom 11 tile above. That 204 is no hole, so a still picture stays complete. This holds for terrain only: a basemap or land cover tile past its file's end leaves the ground blank, and still counts as missing. A picture of the `test` region with its terrain ended at 11 pins it.
 
 **Consequences.**
 - Changing a region's `terrain_max_zoom` later is safe for clients: the next release has a file of the other size, and the build key changes with it.
 - When Mapterhorn takes in a survey of a country, `maqs propose` gives 12 for it, but an entry doesn't change by itself. Delete the file in `.cache/mapterhorn/` first.
-- Package versions from before this decision draw such a region the same way, but say of every still picture closer than zoom 11 that it is not complete.
+- Package versions from before this decision draw zoom 11 in the whole box, the neighbours' ground included, and say of a still picture from about map zoom 11.5 on that it is not complete.
 - `terrain-hd` is not affected: it exists only where a survey does.
 
 **Rejected.**
 - **Zoom 11 for the published regions too:** they have surveys, and zoom 11 moves the ground there by more.
-- **Zoom 12 only in the surveyed part of a region:** one file with two depths needs a cut by shape, and a reader would have to look for the finer tile first.
+- **A zoom 11 region's terrain cut at its outline:** without signal and without `slovenia`, Slovenia would have no hills at all.
+- **Online tiles for zoom 12 inside a region:** nothing inside a region goes online, and without signal the detail would still be gone.
+- **A header that says 12:** readers would take a missing tile for a hole, and heights would fail there.
 - **The rule at build time:** a region's file would change by itself when Mapterhorn's coverage does. In the entry, a person sees it.
