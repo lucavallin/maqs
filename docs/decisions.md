@@ -2378,11 +2378,12 @@ Pointed summits lose the most, 34 m at the worst of the 5,000. The hills on the 
 **What readers do.** The archive's header says where its terrain ends, and both products go by it, so the layer's version stays 1.
 
 - `MaqsTerrain` reads the finest zoom an archive has, and the bands of a profile or a look are an upper limit. It doesn't go online for zoom 12 inside such a region.
-- `MaqsUI` has one terrain source for the whole map, up to the provider's zoom 12. For a zoom 12 tile inside such a region the gateway answers 204, never online, and MapLibre draws the zoom 11 tile above it, enlarged. A picture of the `test` region with its terrain ended at 11 pins that.
+- `MaqsUI` has one terrain source for the whole map, up to the provider's zoom 12. For a zoom 12 tile inside such a region the gateway answers 204, never online, and MapLibre draws the zoom 11 tile above it, enlarged. The 204 is the archive's own word that it has no such tile, so a still picture stays complete: until this decision the router called any zoom past an archive's end a hole. A picture of the `test` region with its terrain ended at 11 pins both.
 
 **Consequences.**
 - Changing a region's `terrain_max_zoom` later is safe for clients: the next release has a file of the other size, and the build key changes with it.
 - When Mapterhorn takes in a survey of a country, `maqs propose` gives 12 for it, but an entry doesn't change by itself. Delete the file in `.cache/mapterhorn/` first.
+- Package versions from before this decision draw such a region the same way, but say of every still picture closer than zoom 11 that it is not complete.
 - `terrain-hd` is not affected: it exists only where a survey does.
 
 **Rejected.**

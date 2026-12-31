@@ -27,9 +27,9 @@ struct RoutingTable: Sendable, Equatable {
 
 /// Where a tile request is answered.
 enum Route: Sendable, Equatable {
-    /// From this archive.
+    /// From this archive, or by its word that it has no such tile.
     case local(URL)
-    /// An installed region covers the tile but has nothing for it: answer with no tile, never online.
+    /// An installed region covers the tile but has no archive to ask: answer with no tile, never online.
     case empty
     /// Outside every installed region.
     case online
@@ -42,7 +42,11 @@ enum TileRouter {
     static func route(_ request: TileRequest, in table: RoutingTable) -> Route {
         let covering = table.regions.filter { covers($0, request) }
         guard !covering.isEmpty else { return .online }
-        let candidates = covering.flatMap(\.archives).filter { holds($0, request) }
+        // Past its last zoom an archive still answers, that it has no such tile: the map then draws the tile above it, and
+        // a still picture counts nothing as missing. One that has the zoom ranks before it.
+        let candidates = covering.flatMap(\.archives).filter { archive in
+            archive.layer == request.layer && archive.minZoom <= request.z && intersects(tileBox(request), archive.bounds)
+        }
         guard let best = candidates.min(by: ranksBefore) else { return .empty }
         return .local(best.url)
     }

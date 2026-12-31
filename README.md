@@ -84,7 +84,7 @@ A region's terrain, which gives the hill shading and the heights, goes to zoom 1
 - **Why:** the heights come from [Mapterhorn](https://mapterhorn.com), which has precise surveys for some countries and a world model with one height every 30 m for the rest. Where there is only the world model, zoom 12 is mostly zoom 11 enlarged. North of 60° N zoom 11 is already as fine as zoom 12 at the equator.
 - **What you see:** hills look a little softer when you zoom in close. In and around Croatia the ground moves by 0.2 m in the median. Peaks and passes move by 0.8 m, and a few pointed summits by up to 30 m or so.
 - **What it saves:** Croatia's terrain is 156 MB instead of 501, and the whole region 1,022 MB instead of 1,366.
-- **What your code has to do:** nothing. `MaqsUI` and `MaqsTerrain` read the highest zoom from the file. A reader of your own must do the same ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
+- **What your code has to do:** nothing. `MaqsUI` and `MaqsTerrain` read the highest zoom from the file. Only a package version from before this came in says that a close still picture of such a region is not complete, though it is. A reader of your own must do the same ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
 - **How to change it:** set `terrain_max_zoom: 12` (or `11`) on the region in `config/regions.yaml` and [build it](#build-a-region-locally). `maqs propose` picks the value for a new region: 12 when a survey covers at least half of its land south of 60° N, else 11. ADR 0049 in [`docs/decisions.md`](docs/decisions.md) has the numbers.
 
 ## Swift package

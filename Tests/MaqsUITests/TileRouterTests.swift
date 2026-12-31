@@ -96,10 +96,20 @@ import Testing
         #expect(route == .empty)
     }
 
-    @Test func aZoomAboveTheArchiveRangeInsideItsRegionIsEmpty() {
+    /// The archive says itself that it has no such tile, which is an answer, not a hole in the map.
+    @Test func aZoomAboveTheArchiveRangeInsideItsRegionAsksThatArchive() {
         let table = RoutingTable(
             regions: [region("veneto", [archive(.region("veneto"), name: "v", zooms: 0...12)])], basePacks: [])
-        #expect(TileRouter.route(tile(z: 13, lon: inside.lon, lat: inside.lat), in: table) == .empty)
+        #expect(url(TileRouter.route(tile(z: 13, lon: inside.lon, lat: inside.lat), in: table)) == "v.pmtiles")
+    }
+
+    @Test func anArchiveWithTheZoomBeatsANewerOneThatEndsBeforeIt() {
+        let table = RoutingTable(
+            regions: [
+                region("aaa", [archive(.region("aaa"), .terrain, name: "coarse", zooms: 0...11, date: Date(timeIntervalSince1970: 2))]),
+                region("zzz", [archive(.region("zzz"), .terrain, name: "fine", zooms: 0...12, date: Date(timeIntervalSince1970: 1))]),
+            ], basePacks: [])
+        #expect(url(TileRouter.route(tile(.terrain, z: 12, lon: inside.lon, lat: inside.lat), in: table)) == "fine.pmtiles")
     }
 
     @Test func aZoomBelowTheArchiveRangeInsideItsRegionIsEmpty() {

@@ -69,10 +69,9 @@ private final class GatedProvider: TileProvider {
     /// Where the only heights are a 30 m model's, a region's terrain ends at zoom 11. Every call reads its finest zoom,
     /// and none goes online for the zoom 12 the region lacks.
     @Test func terrainThatEndsAtZoom11AnswersFromItsOwnFinestZoom() async throws {
-        let fixture = try Data(contentsOf: Fixtures.url(Self.fixture))
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "coarse.pmtiles")
-        try Fixtures.archive(fixture, endingAtZoom: 11).write(to: url)
+        try Fixtures.cutTerrain(Fixtures.url(Self.fixture), toZoom: 11, at: url)
         let coarse = try LocalTileProvider(url: url)
         #expect(coarse.zoomRange == 0...11)
         let online = SyntheticTerrain(tileSize: 512, zoomRange: 0...12, isOnline: true, elevation: { _, _ in -400 })
