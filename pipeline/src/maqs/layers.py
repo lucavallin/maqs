@@ -30,8 +30,9 @@ LAYER_ORDER: tuple[str, ...] = (
 # forward-compatible with the styles of the one before, so it keeps the number); landcover is
 # VersaTiles' `versatiles/landcover@1.0` gzip MVT z0-10; terrain is terrarium WebP 512 px z0-12, or
 # z0-11 where regions.yaml's terrain_max_zoom says so, with z12 over surveyed ground alone (a reader
-# takes the range from the header, so both are version 1); terrain-hd is terrarium z13 to hd_max_zoom (regions.yaml), WebP or PNG as
-# Mapterhorn stores it. A change in encoding, zoom range or schema bumps the number
+# takes the range from the header, so both are version 1); terrain-hd is terrarium z13 to
+# hd_max_zoom (regions.yaml), WebP or PNG as Mapterhorn stores it. A change in encoding, zoom range
+# or schema bumps the number
 # (docs/data-format.md).
 TILE_SCHEMA_VERSION: dict[str, int] = {"basemap": 1, "landcover": 1, "terrain": 1, "terrain-hd": 1}
 
