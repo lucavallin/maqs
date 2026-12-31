@@ -2268,3 +2268,42 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **`line-sort-key` in one layer:** it reads no state, so it costs the same layout, and dashes need layers anyway.
 - **An app's lines for the borders:** the shape twice in memory, above the roads, with VoiceOver and taps of a line.
 
+## 0050 — Each region is renewed once a quarter, a third of them a month
+
+**Date:** 2026-12-31 · **Status:** accepted (owner decision: every three months instead of every month); not yet run on GitHub. Amends 0012 (when the window of an old version ends), 0013 (a run publishes some regions, not all) and 0036 (a manifest may name files of older releases). 0048 and 0049 are in pull requests of their own.
+
+**Context.** Every run built all eighteen regions, every month, and published 13.6 GB of which hardly anything a user notices had changed. The regions are to grow to hundreds, and there is one release job. A run of everything meets limits one after another: by the sizes and times measured on 23 December 2026 (0.75 GB and 0.33 GB of extracts a region) the 45 minutes of the extract job end at about 50 regions, the release job's disk (82 to 87 GB seen free) at about 90 and GitHub's 1,000 files a release at about 110. All three are estimates.
+
+Minutes and storage of a quarter, eighteen regions, from the run of 23 December 2026 (185 runner minutes, 163 of them in the regions' legs):
+
+| | Runner minutes | Published | Extracts downloaded | Largest run |
+|---|---|---|---|---|
+| Every region every month, until now | 555 | 41 GB | 39 | 185 min, 13.6 GB |
+| Every region once a quarter | 185 | 13.6 GB | 13 | 185 min, 13.6 GB |
+| **A third every month** | about 210 | 13.6 GB, and the base pack three times | 30 | about 85 min, 5.8 GB |
+
+The third costs some 25 minutes more, all of them for extracts that regions of two months share. Standard runners are free on a public repository, so what counts is the size of a run, not the sum.
+
+**Decision.**
+- **A scheduled run builds the third of the regions that was built longest ago** (`maqs/schedule.py`), and publishes a manifest that lists all of them. The cron stays monthly. Three runs renew everything. With hundreds of regions the same rule runs more often, 26 times a quarter for instance, with a larger number and a different cron; nothing is undone.
+- **The queue is the latest manifest.** A region's age is the newest `data_date` of its files. No list says which month a region belongs to, so none has to be kept or balanced. The eighteen, all built on 1 January, spread over February, March and April by themselves.
+- **A region the run didn't build keeps its entries as they are,** URL included. Its files stay on the release that has them, so nothing is uploaded again and no checksum changes; clients compare checksums, so no released app needs to change. The format always allowed this, because every entry has a `url` of its own.
+- **A new region doesn't wait:** one no release has is due in any run that publishes, on top of the third.
+- **By hand at any time:** `-f region=<id> -f publish=true` publishes one region out of turn, `-f region=all -f publish=true` all of them. Without `publish` a dispatch with a region only builds, as before.
+- **An old version of a layer stays until the region's next build,** which is what "one release" meant while every release built every region.
+- **The base packs are built by every run.** It is one leg of under a minute, and usually a copy (0036).
+- **`prepare` stops when it can't read the latest manifest.** Only a 404, no release at all, means that every region is due. Before, any failure was a warning, because the manifest only saved time.
+
+**Consequences.**
+- A region's data is up to three months old, and four when its run fails and the next month makes up for it. Two neighbours can be three months apart, so near a shared border one can show a road the other doesn't have yet.
+- **An old release can hold files in use.** One may be deleted only when neither the latest manifest nor the one before it names it ([`architecture.md`](architecture.md#data-releases)). The workflow deletes none.
+- A schema change reaches the regions over a quarter. When it can't wait, `region=all`.
+- A changed box or name in `config/regions.yaml` reaches the manifest with the region's next build, together with the files it describes.
+- **A second run in a month shares the month's release.** Regions that release doesn't have yet are only added. One it already has is replaced file by file, with the short window in which the live manifest names a replaced file, as 0013 describes for a re-run.
+- That is why more runs a month need a tag for each run first: nine runs a month in one release would pass 1,000 files. It takes the tag's pattern in the manifest's schema, the workflow's tag and `maqs previous-manifest`, and is left for when the regions need it. So is skipping a region in which almost nothing changed.
+- **Rollback:** dispatch `region=all` with `publish`, then revert. From a manifest that names several releases the old code would build every region anyway, but it carries an old version only from the release before.
+
+**Rejected.**
+- **Every region once a quarter:** the simplest today, a changed cron and nothing else, and the fewest minutes. It keeps the run that breaks first as regions are added, one failure costs the quarter, and it would have to be undone.
+- **A fixed third by position or by a hash of the id:** a region added in the middle moves the others, or the thirds become uneven, and a failed run is lost for a quarter.
+- **Copying the unchanged files into each release (0036):** each release would be complete and could outlive the others, for 13.6 GB and a whole download on the release job's disk every month. The two reasons 0036 gave against links are answered here: the window no longer depends on the tag, and which releases are in use can be read from the manifest.

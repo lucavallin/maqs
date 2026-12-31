@@ -610,3 +610,88 @@ def test_land_cover_carries_both_credits_and_older_basemaps_keep_esa():
     layers = {a["text"]: a["layers"] for a in ATTRIBUTION}
     assert "landcover" in layers["© OpenStreetMap contributors"]
     assert layers["ESA WorldCover 2021 (CC BY 4.0)"] == ["basemap", "landcover"]
+
+
+def only(tmp_path, name, *regions, reports=None):
+    """A dist of one run that built these regions and the base packs."""
+    reports = reports or {r: region_report(r) for r in regions}
+    return write_dist(tmp_path / name, reports | {"base": base_report(["triveneto"])})
+
+
+def by_id(manifest):
+    return {r["id"]: r for r in manifest["regions"]}
+
+
+def test_a_region_this_run_did_not_build_stays_as_it_was(cfg, full_dist, tmp_path):
+    """Files, checksums, dates and URLs: a client that has it installed sees no update."""
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    dist = only(tmp_path, "november", "veneto")
+    november = build_manifest(cfg, dist, "data-2026-11", previous=october, now=NOW)
+    old, new = by_id(october), by_id(november)
+    assert list(new) == list(old) == list(REGIONS)
+    assert [rid for rid in REGIONS if new[rid] != old[rid]] == ["veneto"]
+    tags = {e["url"].split("/")[-2] for es in new["veneto"]["layers"].values() for e in es}
+    assert tags == {"data-2026-11"}
+
+
+def test_a_region_is_kept_through_several_releases(cfg, full_dist, tmp_path):
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    manifest = october
+    for month in ("11", "12"):
+        dist = only(tmp_path, month, "veneto")
+        manifest = build_manifest(cfg, dist, f"data-2026-{month}", previous=manifest, now=NOW)
+    kept = [rid for rid in REGIONS if rid != "veneto"]
+    assert all(by_id(manifest)[rid] == by_id(october)[rid] for rid in kept)
+
+
+def test_a_second_run_in_a_month_adds_to_the_first(cfg, full_dist, tmp_path):
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    first = build_manifest(
+        cfg, only(tmp_path, "first", REGIONS[0]), "data-2026-11", previous=october, now=NOW
+    )
+    second = build_manifest(
+        cfg, only(tmp_path, "second", REGIONS[1]), "data-2026-11", previous=first, now=NOW
+    )
+    assert by_id(second)[REGIONS[0]] == by_id(first)[REGIONS[0]]
+    assert "/data-2026-11/" in by_id(second)[REGIONS[1]]["layers"]["trails"][0]["url"]
+
+
+def test_a_region_neither_built_nor_published_is_refused(cfg, full_dist, tmp_path):
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    october["regions"] = [r for r in october["regions"] if r["id"] != "veneto"]
+    others = [rid for rid in REGIONS if rid != "veneto"]
+    with pytest.raises(ManifestError, match="veneto"):
+        build_manifest(cfg, only(tmp_path, "d", *others), "data-2026-11", previous=october, now=NOW)
+
+
+def test_a_region_that_failed_to_build_is_not_replaced_by_its_last_release(cfg, full_dist):
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    (full_dist / "veneto" / "build-report.json").unlink()
+    with pytest.raises(ManifestError, match="veneto"):
+        build_manifest(cfg, full_dist, "data-2026-11", previous=october, now=NOW)
+
+
+def test_the_window_lasts_until_the_regions_next_build(cfg, tmp_path, full_dist, bumped_dist):
+    """Veneto goes to v2 in November, isn't built in December and is again in January."""
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    november = build_manifest(cfg, bumped_dist, "data-2026-11", previous=october, now=NOW)
+    window = [(2, "data-2026-11")] * 2 + [(1, "data-2026-10")] * 2
+    assert _trails(november) == window
+    other = next(rid for rid in REGIONS if rid != "veneto")
+    december = build_manifest(
+        cfg, only(tmp_path, "december", other), "data-2026-12", previous=november, now=NOW
+    )
+    assert _trails(december) == window
+    january = build_manifest(cfg, bumped_dist, "data-2027-01", previous=december, now=NOW)
+    assert _trails(january) == [(2, "data-2027-01")] * 2
+
+
+def test_a_bump_carries_files_older_than_the_release_before(cfg, tmp_path, full_dist, bumped_dist):
+    """Veneto's v1 is October's; November's release only lists it, and December builds v2."""
+    october = build_manifest(cfg, full_dist, "data-2026-10", now=NOW)
+    other = next(rid for rid in REGIONS if rid != "veneto")
+    november = build_manifest(
+        cfg, only(tmp_path, "november", other), "data-2026-11", previous=october, now=NOW
+    )
+    december = build_manifest(cfg, bumped_dist, "data-2026-12", previous=november, now=NOW)
+    assert _trails(december) == [(2, "data-2026-12")] * 2 + [(1, "data-2026-10")] * 2

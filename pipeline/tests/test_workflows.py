@@ -97,13 +97,13 @@ def test_no_workflow_runs_on_a_privileged_trigger(name):
     assert not events & {"pull_request_target", "workflow_run"}
 
 
-def test_build_maps_never_cancels_and_publishes_only_full_runs():
+def test_build_maps_never_cancels_and_publishes_only_when_the_plan_says_so():
     doc = load("build-maps.yml")
     assert doc["concurrency"] == {"group": "build-maps", "cancel-in-progress": False}
     on = triggers(doc)
     assert "schedule" in on and "workflow_dispatch" in on
     release = doc["jobs"]["release"]
-    assert "needs.prepare.outputs.full == 'true'" in release["if"]
+    assert "needs.prepare.outputs.publish == 'true'" in release["if"]
     assert set(release["needs"]) == {"prepare", "build"}
     run_text = "\n".join(s.get("run", "") for s in release["steps"])
     assert "manifest.json --clobber" in run_text and "--latest" in run_text
@@ -301,11 +301,11 @@ def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
     fetch = job_step("prepare", "Fetch the latest published manifest")
     assert "/releases/latest/download/manifest.json" in fetch["run"]
     assert set(fetch["env"]) == {"REUSE"} and "permissions" not in jobs["prepare"]
-    assert jobs["prepare"]["outputs"]["previous"] == f"${{{{ steps.{fetch['id']}.outputs.found }}}}"
+    assert jobs["prepare"]["outputs"]["reuse"] == f"${{{{ steps.{fetch['id']}.outputs.reuse }}}}"
     upload = job_step("prepare", "Hand the manifest to the build legs")
-    assert upload["if"] == f"steps.{fetch['id']}.outputs.found == 'true'"
+    assert upload["if"] == f"steps.{fetch['id']}.outputs.reuse == 'true'"
     download = job_step("build", "Take the previous manifest")
-    assert download["if"] == "needs.prepare.outputs.previous == 'true'"
+    assert download["if"] == "needs.prepare.outputs.reuse == 'true'"
     assert upload["with"]["name"] == download["with"]["name"] == "previous-manifest"
     assert upload["with"]["path"] == "previous/manifest.json"
     assert download["with"]["path"] == "previous"
@@ -313,7 +313,7 @@ def test_the_build_legs_get_the_manifest_every_client_reads_without_a_token():
 
 def test_a_dispatch_can_turn_reuse_off_and_still_publish():
     """`reuse` is on unless a dispatch says otherwise, and only the manifest's fetch reads it: the
-    plan, which decides whether a run is full, doesn't. No leg passes `--force`, which would fetch
+    plan, which decides whether a run publishes, doesn't. No leg passes `--force`, which would fetch
     and merge the extracts again (ADR 0036)."""
     doc = load("build-maps.yml")
     reuse = triggers(doc)["workflow_dispatch"]["inputs"]["reuse"]
@@ -334,10 +334,23 @@ def test_a_lost_previous_manifest_never_fails_the_run():
         assert job_step(job, name)["continue-on-error"] is True
 
 
-def test_release_runs_only_for_a_full_run_on_main():
-    # test_workflow_steps.py runs the plan that sets `full`; the release job checks the ref again.
+def test_the_plan_reads_the_manifest_fetched_before_it():
+    names = [s.get("name") for s in load("build-maps.yml")["jobs"]["prepare"]["steps"]]
+    assert names.index("Fetch the latest published manifest") < names.index("Plan the run")
+
+
+def test_a_dispatch_publishes_a_region_only_when_told_to():
+    publish = triggers(load("build-maps.yml"))["workflow_dispatch"]["inputs"]["publish"]
+    assert (publish["type"], publish["default"]) == ("boolean", False)
+    assert job_step("prepare", "Plan the run")["env"]["PUBLISH"] == "${{ inputs.publish }}"
+
+
+def test_release_runs_only_for_a_publishing_run_on_main():
+    # test_workflow_steps.py runs the plan that sets `publish`; the job checks the ref again.
     release_if = load("build-maps.yml")["jobs"]["release"]["if"]
-    assert release_if == "needs.prepare.outputs.full == 'true' && github.ref == 'refs/heads/main'"
+    assert (
+        release_if == "needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main'"
+    )
 
 
 def test_release_job_has_an_hour():

@@ -24,6 +24,7 @@ from maqs.release import (
     plan_uploads,
     release_notes,
 )
+from maqs.schedule import due_regions
 from maqs.schemas import SchemaError, validate
 from maqs.tools import check_tools
 
@@ -105,8 +106,14 @@ def _join(values: Iterable[object]) -> str:
     return ",".join(str(v) for v in values)
 
 
-def _regions_json(cfg: Config) -> dict:
-    """The machine-readable region list the release workflow builds its matrix from."""
+def _regions_json(cfg: Config, previous: dict | None) -> dict:
+    """The machine-readable region list the release workflow builds its matrix from.
+
+    `published` says whether the manifest `previous` has the region and `due` whether the next
+    scheduled run builds it (`maqs.schedule`); a fixture is neither.
+    """
+    published = {r["id"] for r in previous["regions"]} if previous else set()
+    due = due_regions(cfg.region_ids(include_fixtures=False), previous)
     return {
         "regions": [
             {
@@ -115,6 +122,8 @@ def _regions_json(cfg: Config) -> dict:
                 "name": {"it": r.name["it"], "en": r.name["en"]},
                 "bbox": list(r.bbox),
                 "extracts": [*r.extracts, *r.places_neighbours],
+                "published": r.id in published,
+                "due": r.id in due,
             }
             for r in cfg.regions
         ],
@@ -127,12 +136,19 @@ def _regions_json(cfg: Config) -> dict:
 
 @main.command()
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable output for the workflows.")
+@click.option(
+    "--previous",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="The latest published manifest, for --json to say which regions are due.",
+)
 @click.pass_context
-def regions(ctx: click.Context, as_json: bool) -> None:
+def regions(ctx: click.Context, as_json: bool, previous: Path | None) -> None:
     """List configured regions, their OSM extracts, and the base packs."""
     cfg = _load(_config_path(ctx))
     if as_json:
-        click.echo(json.dumps(_regions_json(cfg), ensure_ascii=False))
+        manifest = previous and _load_document(previous, "manifest", label=f"--previous {previous}")
+        click.echo(json.dumps(_regions_json(cfg, manifest), ensure_ascii=False))
         return
     for r in cfg.regions:
         flag = " (fixture)" if r.fixture else ""
@@ -360,7 +376,8 @@ def check_config(ctx: click.Context, manifest_file: Path | None) -> None:
     "--previous",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     default=None,
-    help="The latest published manifest; its lower schema versions are carried over.",
+    help="The latest published manifest; the regions not in dist/ and the lower schema versions of"
+    " those that are come from it.",
 )
 @click.option(
     "--regions",

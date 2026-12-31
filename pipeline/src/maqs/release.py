@@ -53,9 +53,9 @@ def local_assets(manifest: dict, dist: Path, previous: dict | None = None) -> li
 
     An entry under this release's tag whose file is not in `dist` passes only when `previous`,
     the manifest this run carried over from, names the same file with the same sha256 under
-    this tag: an earlier run of the month uploaded it (a same-month re-run after a schema bump
-    carries the old version without rebuilding it). It is not uploaded again. File names must
-    be unique in the release, which is one flat list of assets.
+    this tag: an earlier run of the month uploaded it (that run built the region and this one
+    didn't, or this one carries the old version after a schema bump). It is not uploaded again.
+    File names must be unique in the release, which is one flat list of assets.
     """
     release = manifest["release"]
     on_release = _already_on(release, previous)
@@ -155,7 +155,8 @@ def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
 def release_notes(manifest: dict, carried: int) -> str:
     """The release notes, in Markdown.
 
-    Each region's layers with their OSM timestamps, the base packs, the number of carried entries
+    Each region's layers with their OSM timestamps and, for one kept from an earlier release, that
+    release, the base packs, the number of carried entries
     and the attribution.
     """
     month = manifest["release"].removeprefix("data-")
@@ -165,7 +166,10 @@ def release_notes(manifest: dict, carried: int) -> str:
         for layer, entries in region["layers"].items():
             stamp = entries[0]["osm_timestamp"] or "n/a"
             parts.append(f"{layer} {stamp}")
-        lines.append(f"- {region['id']}: " + ", ".join(parts))
+        # A region this run didn't build says which release has its files.
+        tag = max(url_tag(e["url"]) for entries in region["layers"].values() for e in entries)
+        since = "" if tag == manifest["release"] else f" (files of {tag})"
+        lines.append(f"- {region['id']}{since}: " + ", ".join(parts))
     if manifest["base"]:
         lines += ["", "## Base packs", ""]
         lines += [

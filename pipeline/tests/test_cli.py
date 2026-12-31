@@ -617,6 +617,27 @@ def test_regions_json_lists_regions_base_packs_and_extracts():
     assert [r["id"] for r in doc["regions"] if not r["fixture"]] == ids[1:]
 
 
+def test_regions_json_without_a_manifest_has_every_region_due():
+    result = CliRunner().invoke(main, ["--config", str(REAL), "regions", "--json"])
+    regions = json.loads(result.output)["regions"]
+    assert {r["id"] for r in regions if r["due"]} == set(ALL_REGIONS)
+    assert not any(r["published"] for r in regions)
+
+
+def test_regions_json_reads_what_is_published_and_due_from_the_manifest(tmp_path):
+    previous = tmp_path / "manifest.json"
+    previous.write_text(json.dumps(MANIFEST), encoding="utf-8")  # veneto alone
+    args = ["--config", str(REAL), "regions", "--json", "--previous", str(previous)]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    regions = json.loads(result.output)["regions"]
+    assert [r["id"] for r in regions if r["published"]] == ["veneto"]
+    assert {r["id"] for r in regions if r["due"]} == set(ALL_REGIONS)  # the others are new
+    previous.write_text('{"release": "latest"}', encoding="utf-8")
+    broken = CliRunner().invoke(main, args)
+    assert broken.exit_code != 0 and "--previous" in broken.output
+
+
 def test_regions_json_lists_each_regions_extracts():
     result = CliRunner().invoke(main, ["--config", str(REAL), "regions", "--json"])
     assert result.exit_code == 0, result.output

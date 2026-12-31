@@ -253,15 +253,14 @@ def url_tag(url: str) -> str:
 
 
 def carry_over(current: dict, previous: dict) -> dict:
-    """Append the previous release's lower-version entries so old clients keep a file to read.
+    """Append each region's lower-version entries from its last build, so old clients keep a file.
 
-    An entry is carried only when its URL names `previous["release"]`, that is, when it was
-    built for the previous release. An entry the previous manifest had itself carried names an
-    older tag and is dropped, so the window ends after one release. A same-month re-run
-    (`previous["release"] == current["release"]`) keeps every lower entry. Carried entries are
-    copied unchanged; rewriting a URL's tag would keep the window open forever.
+    Only the files of the last build are carried, the highest version the previous manifest has for
+    the layer. The lower ones beside them were carried by that build and are dropped, so the window
+    ends with a region's second build after a bump. A second build in the same release keeps every
+    lower entry. Carried entries are copied unchanged, so their URLs name the release that holds
+    them. A region this run didn't build has nothing below its own entries.
     """
-    rerun = previous["release"] == current["release"]
     merged = copy.deepcopy(current)
     prev_regions = {r["id"]: r for r in previous.get("regions", [])}
     prev_base = {b["id"]: b for b in previous.get("base", [])}
@@ -272,11 +271,17 @@ def carry_over(current: dict, previous: dict) -> dict:
             continue
         for layer, entries in doc["layers"].items():
             floor = min(e["layer_schema_version"] for e in entries)
+            before = prev["layers"].get(layer, [])
+            last = max((e["layer_schema_version"] for e in before), default=0)
+            again = any(
+                e["layer_schema_version"] == last and url_tag(e["url"]) == current["release"]
+                for e in before
+            )
             older = [
                 e
-                for e in prev["layers"].get(layer, [])
+                for e in before
                 if e["layer_schema_version"] < floor
-                and (rerun or url_tag(e["url"]) == previous["release"])
+                and (again or e["layer_schema_version"] == last)
             ]
             doc["layers"][layer] = _sort_entries(entries + copy.deepcopy(older))
     return merged
@@ -343,12 +348,15 @@ def build_manifest(
     """The manifest of `release` from the build reports in `dist`, checked before it is returned.
 
     `regions` limits it to those ids, fixtures allowed (the `data-ci` manifest); otherwise it lists
-    every non-fixture region. Each region needs every standard layer and each configured base pack
-    a built `base-<id>` step. `previous` must pass the schema and, for a dated release, be a dated
-    release no later than this one; the entries `carry_over` picks from it are appended, so old
+    every non-fixture region. Each region built needs every standard layer and each configured base
+    pack a built `base-<id>` step. `previous` must pass the schema and, for a dated release, be a
+    dated release no later than this one. A region without a directory in `dist` wasn't built by
+    this run and is taken from it as it stands, name, box and files, whose URLs name the releases
+    that hold them. For the others the entries `carry_over` picks from it are appended, so old
     clients keep a file to read.
 
-    Raises ManifestError for an unknown region id, a missing, malformed, failed or foreign report,
+    Raises ManifestError for an unknown region id, a region neither built nor in `previous`, a
+    missing, malformed, failed or foreign report,
     a `previous` that fails those checks, a `created_at` older than a report, or an entry whose
     URL does not name its file or, in a dated release, points at `data-ci`; SchemaError when the
     result fails the schema; ValueError when `now` (default: the clock) is naive.
@@ -367,10 +375,17 @@ def build_manifest(
             if rid not in known:
                 raise ManifestError(f"unknown region '{rid}'")
         ids = [rid for rid in known if rid in regions]
-    reports = {rid: read_report(dist, rid) for rid in ids}
+    published = {r["id"]: r for r in previous["regions"]} if previous else {}
+    kept = [rid for rid in ids if rid in published and not (dist / rid).exists()]
+    reports = {rid: read_report(dist, rid) for rid in ids if rid not in kept}
     base = _base_report(config, dist)
     _check_created_at(stamp, reports if base is None else {**reports, BASE_TARGET: base})
-    region_docs = [_region_doc(config.region(rid), reports[rid], release) for rid in ids]
+    region_docs = [
+        copy.deepcopy(published[rid])
+        if rid in kept
+        else _region_doc(config.region(rid), reports[rid], release)
+        for rid in ids
+    ]
     manifest = {
         "manifest_version": MANIFEST_VERSION,
         "created_at": stamp,
@@ -380,6 +395,7 @@ def build_manifest(
         "regions": region_docs,
         "base": _base_docs(config, base, release),
     }
+    log.info("built %d regions, kept %d from the previous manifest", len(reports), len(kept))
     if previous is not None:
         built = _entry_count(manifest)
         manifest = carry_over(manifest, previous)
