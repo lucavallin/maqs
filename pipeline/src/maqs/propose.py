@@ -44,9 +44,9 @@ REGION_SHARE = 0.9
 LEFT_OUT_SHARE = 0.01
 # A level is what the region's people live in when it covers this much of the land.
 MUNICIPALITY_SHARE = 0.85
-# From this much on, a level is worth a look: in Serbia the cities are one level, the other
-# municipalities the next, and neither covers the land.
-PARTLY_SHARE = 0.5
+# From this much on, a level is worth a look: in Serbia the cities are one level (34 % of the land)
+# and the other municipalities the next (74 %), and an entry can name both as the municipality.
+PARTLY_SHARE = 0.25
 # Of the levels that cover it, the municipality is one Wikidata knows: where the areas of a deeper
 # level mostly are not there, they are its settlements.
 WIKIDATA_SHARE = 0.5
@@ -185,6 +185,13 @@ def propose(
     else:
         name = {"it": found.name, "en": found.name}
         notes.append(f"{len(chosen)} relations have no name together: write the names by hand")
+    if named is not None and len(chosen) > 1 and found.name.casefold() not in _names(named):
+        # `ireland-and-northern-ireland` has Ireland's code and holds more than Ireland.
+        name = {"it": found.name, "en": found.name}
+        notes.append(
+            f"the extract has the code of {named['name']} and another name, so it may hold more"
+            " than that: write the names by hand"
+        )
     region_id = found.slug.replace("/", "-")
     if len(admin) == 1:
         region_id = _slug(chosen[0].names["name"] or "") or _slug(name["en"]) or region_id
@@ -227,6 +234,11 @@ def _by_code(
     keys = ("ISO3166-1:alpha2", "ISO3166-1", "ISO3166-2")
     found = [t for t in tags.values() if "name" in t and codes[0] in map(t.get, keys)]
     return min(found, key=lambda t: t.get("admin_level", ""), default=None)
+
+
+def _names(tags: Mapping[str, str]) -> set[str]:
+    """The names a relation has in any language, for a comparison."""
+    return {value.casefold() for key, value in tags.items() if re.fullmatch(r"name(:.+)?", key)}
 
 
 def _named(areas: Sequence[Area], admin: Sequence[int], extract_id: str) -> list[Area]:

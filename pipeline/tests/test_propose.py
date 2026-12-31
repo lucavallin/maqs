@@ -150,6 +150,17 @@ def test_a_country_whose_border_does_not_close_keeps_its_relations_names(propose
     assert ("write the names by hand" in comments) == (name["it"] == "Bigland")
 
 
+def test_an_extract_of_more_than_the_country_whose_code_it_has_is_not_named_after_it(proposed):
+    # Ireland and Northern Ireland are one extract, with Ireland's code alone.
+    osm = bigland(**{"name:en": "Little Bigland", "ISO3166-1": "BL"})
+    split(osm, 40, 4, 2)
+    osm.drop_edge((10.00006, 40), (12, 40))
+    region, comments = proposed(osm)
+    assert region.name == {"it": "Bigland", "en": "Bigland"}
+    assert "the code of Großland and another name" in comments
+    assert "write the names by hand" in comments
+
+
 def test_a_country_whose_border_is_not_all_in_the_extract_is_its_next_level_down(proposed):
     osm = bigland()
     split(osm, 40, 4, 2)
@@ -284,15 +295,27 @@ def test_every_level_that_covers_the_land_is_named_when_there_are_two(proposed):
     assert "check that level 8 is the municipality" in comments
 
 
-@pytest.mark.parametrize(("east", "asked"), [(11.02, True), (10.98, False)])
-def test_a_deeper_level_on_half_the_land_asks_for_a_check(proposed, east, asked):
-    # Serbia: its cities are level 7 and its other municipalities level 8, so neither covers it.
+def test_two_levels_that_share_the_land_are_both_shown(proposed):
+    # Serbia: the cities are level 7 and the other municipalities level 8. A person joins them.
+    osm = bigland()
+    split(osm, 600, 6, 3)
+    split(osm, 700, 7, 2, east=10.68, wikidata=2)
+    split(osm, 800, 8, 5, west=10.52, wikidata=5)
+    region, comments = proposed(osm)
+    assert region.area_levels == {4: "region", 6: "municipality"}
+    assert "level 7: 2 areas, 34% of the land, 100% of them on Wikidata" in comments
+    assert "level 8: 5 areas, 74% of the land, 100% of them on Wikidata" in comments
+    assert "check that level 6 is the municipality" in comments
+
+
+@pytest.mark.parametrize(("east", "asked"), [(10.52, True), (10.48, False)])
+def test_a_deeper_level_on_a_quarter_of_the_land_asks_for_a_check(proposed, east, asked):
     osm = bigland()
     split(osm, 600, 6, 3)
     split(osm, 800, 8, 4, east=east)
     region, comments = proposed(osm)
     assert region.area_levels == {4: "region", 6: "municipality"}
-    assert ("level 8: 4 areas, 51% of the land" in comments) == asked
+    assert ("level 8: 4 areas, 26% of the land" in comments) == asked
     assert ("check that level 6 is the municipality" in comments) == asked
 
 
