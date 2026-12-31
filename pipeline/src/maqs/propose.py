@@ -200,8 +200,9 @@ def propose(
         # `ireland-and-northern-ireland` has Ireland's code and holds more than Ireland.
         name = {"it": found.name, "en": found.name}
         notes.append(
-            f"the extract has the code of {named['name']} and another name, so it may hold more"
-            " than that: write the names by hand"
+            # Anybody can write a name in OpenStreetMap, so it goes into a comment escaped.
+            f"the extract has the code of {json.dumps(named['name'])} and another name, so it may"
+            " hold more than that: write the names by hand"
         )
     region_id = found.slug.replace("/", "-")
     if len(admin) == 1:
@@ -231,10 +232,10 @@ def propose(
             f" lies south of {SURVEYED_NORTH} N"
         )
         lines.append(f"  terrain_max_zoom: {COARSE_TERRAIN_MAX_ZOOM}")
-    lines += [f"  # {note}" for note in level_notes]
+    lines += [_comment(note) for note in level_notes]
     if levels != DEFAULT_AREA_LEVELS:
         lines.append(f"  areas: {_flow(levels)}")
-    lines += [f"  # {note}" for note in notes]
+    lines += [_comment(note) for note in notes]
     if expect:
         lines.append(f"  expect: {_flow(expect)}")
     return "".join(f"  {line}\n" for line in lines)
@@ -411,9 +412,21 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
 
 
+def _comment(note: str) -> str:
+    """The note as one comment line: what follows a line break would be read as YAML."""
+    return f"  # {' '.join(note.split())}"
+
+
 def _flow(value: Mapping[Any, Any]) -> str:
-    """A mapping on one line, as regions.yaml writes them; YAML quotes what needs it."""
+    """A mapping on one line, as regions.yaml writes them; YAML quotes what needs it. A name with
+    a line break or a character nobody sees is escaped, as YAML would print it as it is."""
+    plain = all(str(text).isprintable() for text in value.values())
     text = yaml.safe_dump(
-        dict(value), default_flow_style=True, sort_keys=False, allow_unicode=True, width=math.inf
+        dict(value),
+        default_flow_style=True,
+        default_style=None if plain else '"',
+        sort_keys=False,
+        allow_unicode=plain,
+        width=math.inf,
     )
     return f"{{ {text.strip()[1:-1]} }}"
