@@ -29,7 +29,7 @@ struct RoutingTable: Sendable, Equatable {
 enum Route: Sendable, Equatable {
     /// From this archive, or by its word that it has no such tile.
     case local(URL)
-    /// An installed region covers the tile but has no archive to ask: answer with no tile, never online.
+    /// An installed region covers the tile but has no archive for it: answer with no tile, never online.
     case empty
     /// Outside every installed region.
     case online
@@ -42,10 +42,11 @@ enum TileRouter {
     static func route(_ request: TileRequest, in table: RoutingTable) -> Route {
         let covering = table.regions.filter { covers($0, request) }
         guard !covering.isEmpty else { return .online }
-        // Past its last zoom an archive still answers, that it has no such tile: the map then draws the tile above it, and
-        // a still picture counts nothing as missing. One that has the zoom ranks before it.
-        let candidates = covering.flatMap(\.archives).filter { archive in
-            archive.layer == request.layer && archive.minZoom <= request.z && intersects(tileBox(request), archive.bounds)
+        // Past its last zoom a terrain archive still answers: with a finer tile, which it holds over better surveys, or
+        // that it has none, and MapLibre shades with the tile above, so nothing is missing (ADR 0049). An archive that
+        // has the zoom everywhere ranks before it. Of the other layers nothing would be drawn, so there it is a hole.
+        let candidates = covering.flatMap(\.archives).filter {
+            holds($0, request) || request.layer == .terrain && holds($0, request, anyFinerZoom: true)
         }
         guard let best = candidates.min(by: ranksBefore) else { return .empty }
         return .local(best.url)
@@ -69,8 +70,10 @@ enum TileRouter {
     }
 
     /// Whether the archive has the tile's layer and zoom, and its box touches the tile or one at most `ring` tiles away.
-    private static func holds(_ archive: LocalArchive, _ request: TileRequest, ring: Int = 0) -> Bool {
-        archive.layer == request.layer && archive.minZoom <= request.z && request.z <= archive.maxZoom
+    /// With `anyFinerZoom`, a zoom past its last counts too.
+    private static func holds(_ archive: LocalArchive, _ request: TileRequest, ring: Int = 0,
+                              anyFinerZoom: Bool = false) -> Bool {
+        archive.layer == request.layer && archive.minZoom <= request.z && (request.z <= archive.maxZoom || anyFinerZoom)
             && intersects(tileBox(request, ring: ring), archive.bounds)
     }
 

@@ -348,7 +348,9 @@ extension SharedGatewaySuite {
             let fine = try await picture(hillshade: true, endingAt: 12, "zoom-12").meanDifference(from: flat)
             let coarse = try await picture(hillshade: true, endingAt: 11, "zoom-11").meanDifference(from: flat)
             #expect(fine > 1)
+            // MapLibre shades a zoom 11 tile a little harder than the zoom 12 ones of the same slopes, not much.
             #expect(coarse > fine / 2)
+            #expect(coarse < fine * 1.5)
             #expect(NetworkTripwire.requests.isEmpty)
         }
 

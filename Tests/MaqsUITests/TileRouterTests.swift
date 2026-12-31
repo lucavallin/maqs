@@ -96,11 +96,21 @@ import Testing
         #expect(route == .empty)
     }
 
-    /// The archive says itself that it has no such tile, which is an answer, not a hole in the map.
-    @Test func aZoomAboveTheArchiveRangeInsideItsRegionAsksThatArchive() {
+    @Test func aZoomAboveTheArchiveRangeInsideItsRegionIsEmpty() {
         let table = RoutingTable(
             regions: [region("veneto", [archive(.region("veneto"), name: "v", zooms: 0...12)])], basePacks: [])
-        #expect(url(TileRouter.route(tile(z: 13, lon: inside.lon, lat: inside.lat), in: table)) == "v.pmtiles")
+        #expect(TileRouter.route(tile(z: 13, lon: inside.lon, lat: inside.lat), in: table) == .empty)
+    }
+
+    /// Terrain past its archive's last zoom is that archive's to answer, as MapLibre shades with the tile above it. A
+    /// basemap or land cover tile that isn't there leaves the ground blank, so that is a hole.
+    @Test(arguments: [(TileLayer.terrain, true), (.basemap, false), (.landcover, false)])
+    func onlyTerrainIsAskedPastItsLastZoom(_ layer: TileLayer, _ isAsked: Bool) {
+        let table = RoutingTable(
+            regions: [region("veneto", [archive(.region("veneto"), layer, name: "v", zooms: 0...11)])], basePacks: [])
+        let route = TileRouter.route(tile(layer, z: 12, lon: inside.lon, lat: inside.lat), in: table)
+        #expect(url(route) == (isAsked ? "v.pmtiles" : nil))
+        #expect((route == .empty) == !isAsked)
     }
 
     @Test func anArchiveWithTheZoomBeatsANewerOneThatEndsBeforeIt() {

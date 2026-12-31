@@ -204,6 +204,21 @@ extension SharedGatewaySuite {
             #expect(server.requests.isEmpty)
         }
 
+        /// A region whose terrain ends at zoom 11 holds zoom 12 tiles over a neighbour's survey (ADR 0049).
+        @Test func terrainAnswersWithTheFinerTilesItHoldsPastItsLastZoom() async throws {
+            let surveyed = Self.tile(.terrain, z: 12, lon: 12.20, lat: 46.07)
+            let other = TileRequest(layer: .terrain, z: 12, x: surveyed.x + 1, y: surveyed.y)
+            let url = try writeArchive("terrain.pmtiles", [(surveyed, Data("fine".utf8))])
+            var archive = Self.archive(.region("test"), url, layer: .terrain, bounds: Self.regionBox)
+            archive.maxZoom = 11
+            configure()
+            GatewayState.shared.setTable(RoutingTable(
+                regions: [InstalledRegion(id: "test", bbox: Self.regionBox, archives: [archive])], basePacks: []))
+            #expect(try await get(surveyed).0 == Data("fine".utf8))
+            #expect(try await get(other).1.statusCode == 204)
+            #expect(server.requests.isEmpty)
+        }
+
         @Test func anUnreadableArchiveAnswersEmptyAndCountsAFailure() async throws {
             let url = directory.url.appending(path: "corrupt.pmtiles")
             try Data(repeating: 7, count: 300).write(to: url)
