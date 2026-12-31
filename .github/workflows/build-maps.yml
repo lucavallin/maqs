@@ -368,11 +368,19 @@ jobs:
         with:
           pattern: dist-*
           path: artifacts
+      # The action gives each artifact a folder of its name, but unpacks a single one, as of a run
+      # for `base` alone or one whose other legs failed, straight into `path`. Its build report says
+      # which target it is.
       - name: Lay out dist/
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           mkdir -p dist
+          if [[ -f artifacts/build-report.json ]]; then
+            target=$(jq -er '.region' artifacts/build-report.json)
+            mv artifacts "dist/$target"
+          fi
           for d in artifacts/dist-*; do mv "$d" "dist/${d#artifacts/dist-}"; done
           ls dist
       # A leg hands over its files only when it built and checked all of them. A missing one stops the

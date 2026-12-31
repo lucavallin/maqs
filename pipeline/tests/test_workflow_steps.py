@@ -581,7 +581,45 @@ def test_a_job_says_how_much_disk_is_free_and_stops_below_its_need(tmp_path, job
     assert (f"less than {needed} GB" in result.stderr) == bool(short)
 
 
-ARRIVED = "Check that every region arrived"
+LAY_OUT, ARRIVED = "Lay out dist/", "Check that every region arrived"
+
+
+@pytest.mark.parametrize(
+    ("planned", "arrived", "published"),
+    [
+        pytest.param(["base"], ["base"], True, id="the-base-packs-alone"),
+        pytest.param(["alpha", "base"], ["alpha", "base"], True, id="a-region-by-hand"),
+        pytest.param(["alpha", "base"], ["base"], False, id="the-region-failed"),
+        pytest.param(["alpha", "base"], ["alpha"], False, id="the-base-packs-failed"),
+        pytest.param(["alpha", "base"], [], False, id="both-failed"),
+        pytest.param(["new", "base"], ["base"], True, id="only-a-new-region-failed"),
+    ],
+)
+def test_the_files_are_laid_out_however_many_artifacts_arrive(
+    tmp_path, planned, arrived, published
+):
+    """actions/download-artifact unpacks a single artifact into `path` itself, several each into a
+    folder of its name, and makes no folder for none."""
+    for target in arrived:
+        folder = tmp_path / "artifacts" / ("" if len(arrived) == 1 else f"dist-{target}")
+        folder.mkdir(parents=True)
+        report = json.dumps({"region": target})
+        (folder / "build-report.json").write_text(report, encoding="utf-8")
+        (folder / f"{target}.pmtiles").write_text(target, encoding="utf-8")
+    steps = job_steps("build-maps.yml", "release")
+    result = run_step(steps[LAY_OUT], tmp_path, environment(tmp_path), tmp_path)
+    assert result.returncode == 0, result.stderr
+    dist = tmp_path / "dist"
+    files = {str(f.relative_to(dist)) for f in dist.rglob("*") if f.is_file()}
+    assert files == {
+        f"{t}/{name}" for t in arrived for name in ("build-report.json", f"{t}.pmtiles")
+    }
+
+    targets = [{"id": t, "extracts": [], "optional": t == "new"} for t in planned]
+    summary = str(tmp_path / "summary")
+    env = environment(tmp_path, TARGETS=json.dumps(targets), GITHUB_STEP_SUMMARY=summary)
+    result = run_step(steps[ARRIVED], tmp_path, env, tmp_path)
+    assert (result.returncode == 0) == published, result.stderr
 
 
 @pytest.mark.parametrize(
