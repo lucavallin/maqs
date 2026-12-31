@@ -1,6 +1,5 @@
 import dataclasses
 from pathlib import Path
-from unittest.mock import ANY
 
 import pytest
 import shapely
@@ -10,11 +9,19 @@ from maqs.config import load_config
 from maqs.context import BuildContext
 from maqs.places.step import PlacesStep
 from maqs.pmtiles_header import read_header
+from maqs.pmtiles_reader import zxy_to_tile_id
 from maqs.steps import tiles
 from maqs.steps.base import run_step
 from maqs.steps.terrain_hd import TerrainHDStep
-from maqs.steps.tiles import BasemapStep, BasePackStep, LandcoverStep, TerrainStep, format_bbox
-from tests.helpers import write_coverage, write_pmtiles
+from maqs.steps.tiles import (
+    BasemapStep,
+    BasePackStep,
+    LandcoverStep,
+    TerrainDetailStep,
+    TerrainStep,
+    format_bbox,
+)
+from tests.helpers import terrain_tile, write_coverage, write_pmtiles
 from tests.step_fixtures import serve
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -157,9 +164,8 @@ def coarse(veneto):
 
 @pytest.fixture
 def terrain_tools(monkeypatch):
-    """Stands in for versatiles and pmtiles: each command writes an archive to the last zoom it is
-    asked for, or zoom 12 where it is asked for none, and is recorded without the folder. The
-    outline a cut is made by is read before it is deleted."""
+    """Stands in for versatiles and pmtiles: each command writes a zoom 12 archive and is recorded
+    without the folder. The outline a cut is made by is read before it is deleted."""
     ran, outlines = [], []
 
     def fake_run(argv, **kw):
@@ -172,11 +178,14 @@ def terrain_tools(monkeypatch):
                     shapely.from_geojson(Path(arg.partition("=")[2]).read_text("utf-8"))
                 )
         out = argv[3] if argv[1] == "extract" else argv[-1]
-        zoom = int(argv[argv.index("--max-zoom") + 1]) if "--max-zoom" in argv else 12
-        write_pmtiles(Path(out), tile_type=4, tile_compression=1, max_zoom=zoom)
+        tile = (zxy_to_tile_id(12, 2196, 1450), terrain_tile(512))
+        write_pmtiles(
+            Path(out), tile_type=4, tile_compression=1, min_zoom=12, max_zoom=12, tiles=[tile]
+        )
 
     monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/usr/bin/{name}"))
     monkeypatch.setattr(tools, "run", fake_run)
+    monkeypatch.setattr(reuse, "source_version", lambda url: None)
     return ran, outlines
 
 
@@ -186,52 +195,79 @@ def survey(ctx, **boxes):
     write_coverage(path, **boxes)
 
 
-def test_a_zoom_11_region_keeps_zoom_12_over_a_neighbours_survey(coarse, terrain_tools):
+def test_a_zoom_11_region_gets_zoom_12_over_a_neighbours_survey_as_a_second_file(
+    coarse, terrain_tools
+):
     ran, outlines = terrain_tools
     survey(coarse, neighbour=(12, 46, 14, 48))
-    out = TerrainStep().outputs(coarse)[0]
-    out.parent.mkdir(parents=True)
-    TerrainStep().build(coarse)
-    name = "veneto-terrain.v1.part"
-    cut, boxed, kept, merged = ran
-    assert cut[-1] == f"{name}.pmtiles" and cut[cut.index("--max-zoom") + 1] == "11"
-    assert boxed[4:] == ["--min-zoom", "12", "--max-zoom", "12", ANY, f"{name}.box.pmtiles"]
+    result = run_step(TerrainDetailStep(), coarse)
+    assert (result.status, result.error) == ("built", None)
+    name = "veneto-terrain-detail.v1"
+    boxed, kept = ran
+    zoom_12 = ["--min-zoom", "12", "--max-zoom", "12"]
+    assert boxed[4:] == [*zoom_12, tiles.ELEVATION_SOURCE, f"{name}.part.box.pmtiles"]
     west, south, east, north = (float(v) for v in boxed[3].split(","))
     assert (west, south) == pytest.approx((12, 46), abs=0.002)
     assert (east, north) == (13.1021, 46.6806)
-    assert kept == ["pmtiles", "extract", f"{name}.box.pmtiles", f"{name}.kept.pmtiles"]
-    assert merged == ["pmtiles", "merge", *(f"{name}{s}.pmtiles" for s in ("", ".kept", ".merged"))]
+    assert kept == ["pmtiles", "extract", f"{name}.part.box.pmtiles", f"{name}.part.pmtiles"]
     assert outlines[0].bounds == pytest.approx((west, south, east, north))
-    # The header names the last zoom that is there everywhere.
-    header = read_header(out)
-    assert (header.max_zoom, header.bbox) == (11, coarse.region.bbox)
-    assert list(out.parent.iterdir()) == [out]
+    (info,) = result.outputs
+    assert (info.file, info.layer, info.min_zoom, info.max_zoom) == (
+        f"{name}.pmtiles",
+        "terrain",
+        12,
+        12,
+    )
+    # The box of the surveyed ground, not of the region: outside it the file has nothing to say.
+    out = coarse.out_dir / info.file
+    assert read_header(out).bbox == pytest.approx((west, south, east, north))
+    assert list(coarse.out_dir.iterdir()) == [out]
 
 
 @pytest.mark.parametrize("boxes", [{}, {"beside": (13.2, 45, 14, 46)}])
-def test_a_zoom_11_region_without_a_survey_in_its_box_is_one_cut(coarse, terrain_tools, boxes):
+def test_without_a_survey_in_the_box_there_is_no_second_file(coarse, terrain_tools, boxes):
     survey(coarse, **boxes)
-    TerrainStep().outputs(coarse)[0].parent.mkdir(parents=True)
-    TerrainStep().build(coarse)
-    assert len(terrain_tools[0]) == 1
+    result = run_step(TerrainDetailStep(), coarse)
+    assert (result.status, result.outputs, result.anomalies) == ("omitted", [], [])
+    assert terrain_tools[0] == []
 
 
-def test_a_zoom_12_region_asks_for_no_surveys(veneto, terrain_tools):
-    TerrainStep().outputs(veneto)[0].parent.mkdir(parents=True)
-    TerrainStep().build(veneto)
-    assert len(terrain_tools[0]) == 1
-    assert not veneto.cache.exists()
+@pytest.mark.parametrize("trouble", ["down", "garbage"])
+def test_a_region_is_built_without_its_detail_while_mapterhorn_is_down(
+    coarse, terrain_tools, monkeypatch, trouble
+):
+    def fetch(argv, **kw):
+        if trouble == "down":
+            raise tools.ToolError([str(arg) for arg in argv], 1, "connection refused")
+        Path(argv[-1]).write_bytes(b"<html>")
+
+    monkeypatch.setattr(tools, "run", fetch)
+    result = run_step(TerrainDetailStep(), coarse)
+    assert (result.status, result.outputs, result.error) == ("omitted", [], None)
+    assert result.anomalies[0].message.startswith("left out: no outlines of Mapterhorn's surveys")
 
 
-def test_new_surveys_change_the_key_of_a_zoom_11_region_alone(coarse, veneto, monkeypatch):
+def test_versatiles_failing_on_the_elevations_is_a_failure(coarse, terrain_tools, monkeypatch):
+    """The region's other terrain comes from the same host, so nothing is saved by going on."""
+    survey(coarse, neighbour=(12, 46, 14, 48))
+
+    def fail(argv, **kw):
+        raise tools.ToolError([str(arg) for arg in argv], 1, "HTTP 503")
+
+    monkeypatch.setattr(tools, "run", fail)
+    assert run_step(TerrainDetailStep(), coarse).status == "failed"
+    assert list(coarse.out_dir.iterdir()) == []
+
+
+def test_new_surveys_change_the_key_of_the_detail_alone(coarse, veneto, monkeypatch):
     def keys(surveys):
         versions = {tiles.ELEVATION_SOURCE: "e", tiles.COVERAGE_URL: surveys}
         monkeypatch.setattr(reuse, "source_version", versions.get)
-        return TerrainStep().build_key(veneto), TerrainStep().build_key(coarse)
+        return TerrainStep().build_key(coarse), TerrainDetailStep().build_key(coarse)
 
-    (fine, first), (same, second), (_, unknown) = keys("a"), keys("b"), keys(None)
-    assert fine == same
-    assert len({fine, first, second}) == 3
+    (main, first), (same, second), (still, unknown) = keys("a"), keys("b"), keys(None)
+    assert main == same == still
+    assert len({main, first, second}) == 3
     assert unknown is None
 
 

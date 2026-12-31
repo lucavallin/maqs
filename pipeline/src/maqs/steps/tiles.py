@@ -14,9 +14,9 @@ import shapely
 from maqs import reuse, tools
 from maqs.config import DEFAULT_TERRAIN_MAX_ZOOM, BasePack, Bbox, Region
 from maqs.context import BuildContext
-from maqs.layers import LAYER_SCHEMA_VERSION, output_name
-from maqs.pmtiles_header import PMTilesError, write_bounds, write_max_zoom
-from maqs.steps.base import Step, StepError, StepOutcome
+from maqs.layers import DETAIL_ROLE, LAYER_SCHEMA_VERSION, output_name
+from maqs.pmtiles_header import PMTilesError, write_bounds
+from maqs.steps.base import SourceDownError, Step, StepError, StepOutcome
 from maqs.surveys import COVERAGE_URL, fetch_coverage, finer_ground
 from maqs.validate import BASE_PACK_CAP, SIZE_CAP, Expectation
 
@@ -25,6 +25,7 @@ LANDCOVER_SOURCE = "https://download.versatiles.org/landcover-vector/landcover-v
 ELEVATION_SOURCE = "https://download.versatiles.org/elevation-raster/elevation-raster.versatiles"
 BASEMAP_MAX_ZOOM = 14
 LANDCOVER_MAX_ZOOM = 10
+TERRAIN_TILE_TYPES = frozenset({"webp", "png"})
 
 
 def format_bbox(bbox: Bbox) -> str:
@@ -96,17 +97,9 @@ class _VersatilesStep(Step):
             str(out or self.outputs(ctx)[0]),
         ]
 
-    def _more_settings(self, ctx: BuildContext) -> list[str] | None:
-        """What `_complete` adds to the build key; None when it can't be known."""
-        return []
-
-    def _complete(self, ctx: BuildContext, part: Path) -> None:
-        """Changes the cut before its box is written; most layers leave it as it is."""
-
     def build_key(self, ctx: BuildContext) -> str | None:
         version = reuse.source_version(self.source)
-        more = self._more_settings(ctx)
-        if version is None or more is None:
+        if version is None:
             return None
         return reuse.build_key(
             layer=self.layer,
@@ -119,7 +112,6 @@ class _VersatilesStep(Step):
                 *self._arguments(ctx),
                 f"versatiles {tools.PINS['versatiles']}",
                 "header bounds: the box",
-                *more,
             ],
         )
 
@@ -142,7 +134,6 @@ class _VersatilesStep(Step):
         part = out.with_name(f"{out.stem}.part{out.suffix}")
         try:
             tools.run(self.argv(ctx, part))
-            self._complete(ctx, part)
             write_bounds(part, self._box(ctx))
             part.replace(out)
         except PMTilesError as exc:
@@ -171,16 +162,11 @@ class LandcoverStep(_VersatilesStep):
 
 class TerrainStep(_VersatilesStep):
     """Terrarium tiles from VersaTiles' elevation container, not recompressed, up to the region's
-    `terrain_max_zoom` (ADR 0049).
-
-    Where that is 11, the zoom 12 tiles over better-surveyed ground go in as well: the box of a
-    region without a survey holds a part of a neighbour that has one, and an installed region
-    answers for its whole box. The header still says 11, the last zoom that is there everywhere.
-    """
+    `terrain_max_zoom` (ADR 0049)."""
 
     name = layer = "terrain"
     source = ELEVATION_SOURCE
-    tile_types = frozenset({"webp", "png"})
+    tile_types = TERRAIN_TILE_TYPES
     cap_zoom = True
     recompress = False
     terrarium = True
@@ -188,40 +174,80 @@ class TerrainStep(_VersatilesStep):
     def _max_zoom(self, ctx: BuildContext) -> int:
         return ctx.require_region().terrain_max_zoom
 
-    def _is_coarse(self, ctx: BuildContext) -> bool:
-        return self._max_zoom(ctx) < DEFAULT_TERRAIN_MAX_ZOOM
 
-    def _more_settings(self, ctx: BuildContext) -> list[str] | None:
-        if not self._is_coarse(ctx):
-            return []
-        version = reuse.source_version(COVERAGE_URL)
-        if version is None:
+class TerrainDetailStep(Step):
+    """The zoom 12 tiles over better-surveyed ground, for a region whose terrain ends at zoom 11.
+
+    The box of a region without a survey holds a part of a neighbour that has one, and an installed
+    region answers for its whole box, so without this file it would take the neighbour's detail
+    (ADR 0049). Its header has the box of that ground. The outlines are Mapterhorn's, and a region
+    can do without this file: while that host is down it goes on with its last one, or without.
+    """
+
+    name = f"terrain-{DETAIL_ROLE}"
+    layer = "terrain"
+
+    def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The one file of role `DETAIL_ROLE`."""
+        return [ctx.out_dir / output_name(ctx.label, self.layer, "pmtiles", DETAIL_ROLE)]
+
+    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
+        """Zoom 12 alone, somewhere in the region's box."""
+        return Expectation(
+            DEFAULT_TERRAIN_MAX_ZOOM,
+            DEFAULT_TERRAIN_MAX_ZOOM,
+            TERRAIN_TILE_TYPES,
+            source=ELEVATION_SOURCE,
+            terrarium=True,
+            within=ctx.require_region().bbox,
+        )
+
+    def build_key(self, ctx: BuildContext) -> str | None:
+        """New elevations, new outlines or another box cut the file again."""
+        version = reuse.source_version(ELEVATION_SOURCE)
+        surveys = reuse.source_version(COVERAGE_URL)
+        if version is None or surveys is None:
             return None
-        return [f"zoom 12 over the surveys of {version}", f"pmtiles {tools.PINS['pmtiles']}"]
+        return reuse.build_key(
+            layer=self.layer,
+            schema_version=LAYER_SCHEMA_VERSION[self.layer],
+            source=ELEVATION_SOURCE,
+            version=version,
+            settings=[
+                f"zoom {DEFAULT_TERRAIN_MAX_ZOOM} over the surveys of {surveys}",
+                format_bbox(ctx.require_region().bbox),
+                *(f"{tool} {tools.PINS[tool]}" for tool in ("versatiles", "pmtiles")),
+            ],
+        )
 
-    def _complete(self, ctx: BuildContext, part: Path) -> None:
-        if not self._is_coarse(ctx):
-            return
-        ground = finer_ground(fetch_coverage(ctx.cache), self._box(ctx))
+    def build(self, ctx: BuildContext) -> StepOutcome:
+        """Cut the ground's box and then its outline; nothing where no survey reaches the box."""
+        try:
+            ground = finer_ground(fetch_coverage(ctx.cache), ctx.require_region().bbox)
+        except (tools.ToolError, PMTilesError) as exc:
+            raise SourceDownError(f"no outlines of Mapterhorn's surveys: {exc}") from exc
         if ground.is_empty:
-            return
-        zoom = str(DEFAULT_TERRAIN_MAX_ZOOM)
-        outline = part.with_suffix(".geojson")
+            return StepOutcome(omitted=True)
+        out = self.outputs(ctx)[0]
+        part = out.with_name(f"{out.stem}.part{out.suffix}")
         # versatiles cuts by a box only, and pmtiles by an outline, but not from a .versatiles file.
-        boxed, kept, merged = (part.with_suffix(f".{n}.pmtiles") for n in ("box", "kept", "merged"))
+        boxed, outline = part.with_suffix(".box.pmtiles"), part.with_suffix(".geojson")
+        zoom = str(DEFAULT_TERRAIN_MAX_ZOOM)
+        box, zooms = format_bbox(ground.bounds), ["--min-zoom", zoom, "--max-zoom", zoom]
+        versatiles, pmtiles = (str(tools.find_tool(name)) for name in ("versatiles", "pmtiles"))
+        command = [versatiles, "convert", "--bbox", box, *zooms, ELEVATION_SOURCE, str(boxed)]
         try:
             outline.write_text(shapely.to_geojson(ground), encoding="utf-8")
-            box = format_bbox(ground.bounds)
-            zooms = ["--min-zoom", zoom, "--max-zoom", zoom]
-            versatiles, pmtiles = tools.find_tool("versatiles"), tools.find_tool("pmtiles")
-            tools.run([versatiles, "convert", "--bbox", box, *zooms, self.source, boxed])
-            tools.run([pmtiles, "extract", boxed, kept, f"--region={outline}"])
-            tools.run([pmtiles, "merge", part, kept, merged])
-            write_max_zoom(merged, self._max_zoom(ctx))
-            merged.replace(part)
+            tools.run(command)
+            tools.run([pmtiles, "extract", boxed, part, f"--region={outline}"])
+            write_bounds(part, ground.bounds)
+            part.replace(out)
+        except PMTilesError as exc:
+            raise StepError(f"pmtiles wrote no readable archive: {exc}") from exc
         finally:
-            for path in (outline, boxed, kept, merged):
+            for path in (outline, boxed, part):
                 path.unlink(missing_ok=True)
+        return StepOutcome(command)
 
 
 class BasePackStep(_VersatilesStep):

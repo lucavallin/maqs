@@ -6,7 +6,7 @@ import pytest
 from maqs import build
 from maqs.build import BuildTargetError, resolve_targets, run_build
 from maqs.config import load_config
-from maqs.steps.base import StepResult
+from maqs.steps.base import Anomaly, StepResult
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 
@@ -57,3 +57,33 @@ def test_each_target_is_reported_before_the_next_one_runs(cfg, tmp_path, monkeyp
     report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert report == first.report and report["tools"] == {"pmtiles": "1"}
     assert [b.label for b in built] == [c.label for c in contexts[1:]]
+
+
+@pytest.mark.parametrize(
+    "region, layers, steps",
+    [
+        ("croatia", ["terrain", "trails"], ["terrain", "terrain-detail", "trails"]),
+        ("croatia", ["basemap"], ["basemap"]),
+        ("slovenia", ["terrain", "trails"], ["terrain", "trails"]),
+    ],
+)
+def test_terrain_that_ends_at_zoom_11_has_a_step_for_its_finer_part(
+    cfg, tmp_path, monkeypatch, region, layers, steps
+):
+    monkeypatch.setattr(build, "run_step", lambda step, ctx: StepResult(step.name, "built", 0.0))
+    contexts = resolve_targets(cfg, region, dist=tmp_path, cache=tmp_path, force=False)
+    (built,) = run_build(contexts, layers=layers, tool_versions={})
+    assert [r.name for r in built.results] == steps
+
+
+def test_a_region_that_goes_without_its_finer_part_passes_and_says_so(cfg, tmp_path, monkeypatch):
+    """One host that is down must not hold back the release of every region."""
+    why = Anomaly("source_down", "terrain-detail", "left out: the host is down")
+    result = StepResult("terrain-detail", "omitted", 1.0, anomalies=[why], anomaly_count=1)
+    monkeypatch.setattr(build, "run_step", lambda step, ctx: result)
+    contexts = resolve_targets(cfg, "croatia", dist=tmp_path, cache=tmp_path, force=False)
+    (built,) = run_build(contexts, layers=["terrain"], tool_versions={})
+    assert built.report["validation"] == {"ok": True, "failures": []}
+    step = built.report["steps"][-1]
+    assert (step["status"], step["outputs"]) == ("omitted", [])
+    assert step["anomalies"][0]["message"] == "left out: the host is down"

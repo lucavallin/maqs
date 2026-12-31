@@ -8,7 +8,7 @@ import pytest
 from maqs.config import RowRange, load_config
 from maqs.context import BuildContext
 from maqs.sqlite_out import COUNT_TABLES, TABLES, Metadata, write_sqlite
-from maqs.steps.base import Anomaly, Step, StepError, StepOutcome, run_step
+from maqs.steps.base import Anomaly, SourceDownError, Step, StepError, StepOutcome, run_step
 from maqs.tools import ToolError, ToolMissing
 from maqs.validate import Expectation, SqliteExpectation
 from tests.helpers import write_pmtiles
@@ -489,3 +489,49 @@ def test_a_refused_previous_file_is_gone_when_the_build_fails_too(ctx, tmp_path,
     ctx.previous = previous_with(body)
     assert run_step(KeyedStep(fail=True), ctx).status == "failed"
     assert list(ctx.out_dir.iterdir()) == []
+
+
+class DownStep(KeyedStep):
+    """A step whose source is down, for a file the region can do without."""
+
+    def build(self, ctx):
+        raise SourceDownError("the host is down")
+
+
+def test_with_its_source_down_a_step_takes_the_last_release_whatever_it_was_made_from(
+    ctx, tmp_path, monkeypatch
+):
+    body = archive(tmp_path)
+    serve(monkeypatch, files={PREVIOUS_URL: body})
+    ctx.previous = previous_with(body, build_key="cd" * 32)
+    # A source that doesn't answer gives no key either.
+    result = run_step(DownStep(key=None), ctx)
+    assert (result.status, result.error) == ("reused", None)
+    info = result.outputs[0]
+    # Its own key and day, so that the next build cuts it again if something changed.
+    assert (info.build_key, info.data_date) == ("cd" * 32, "2026-11-01")
+    assert result.anomaly_kinds == {"source_down": 1}
+    assert result.anomalies[0].message == "taken from the last release: the host is down"
+
+
+@pytest.mark.parametrize("published", ["never", "with other zooms", "out of reach"])
+def test_with_its_source_down_and_no_file_to_take_a_step_is_left_out(
+    ctx, tmp_path, monkeypatch, published
+):
+    if published != "never":
+        body = archive(tmp_path, max_zoom=13 if published == "with other zooms" else 14)
+        serve(monkeypatch, files={PREVIOUS_URL: body} if published == "with other zooms" else {})
+        ctx.previous = previous_with(body)
+    result = run_step(DownStep(key=None), ctx)
+    assert (result.status, result.outputs, result.error) == ("omitted", [], None)
+    assert result.anomalies[0].message == "left out: the host is down"
+    assert list(ctx.out_dir.iterdir()) == []
+
+
+def test_a_step_the_region_does_not_need_is_omitted_without_a_word(ctx):
+    class Needless(KeyedStep):
+        def build(self, ctx):
+            return StepOutcome(omitted=True)
+
+    result = run_step(Needless(), ctx)
+    assert (result.status, result.outputs, result.anomalies) == ("omitted", [], [])

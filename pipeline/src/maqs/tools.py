@@ -62,9 +62,14 @@ def find_tool(name: str) -> Path:
 
 
 def run(
-    argv: Sequence[str | Path], *, cwd: Path | None = None, capture: bool = True
+    argv: Sequence[str | Path],
+    *,
+    cwd: Path | None = None,
+    capture: bool = True,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command without a shell; raise ToolError on non-zero exit."""
+    """Run a command without a shell; raise ToolError on non-zero exit, or once it has run for
+    `timeout` seconds and is stopped."""
     command = [str(a) for a in argv]
     log.info("run: %s", shlex.join(command))
     try:
@@ -79,8 +84,9 @@ def run(
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=timeout,
         )
-    except OSError as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise ToolError(command, -1, str(exc)) from exc
     if result.returncode != 0:
         tail = (result.stderr or "")[-4000:]

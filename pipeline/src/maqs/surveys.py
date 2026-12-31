@@ -22,6 +22,8 @@ COVERAGE_URL = "https://download.mapterhorn.com/coverage.pmtiles"
 # One zoom of it, the whole world in 0.5 MB. A unit of a tile is about 100 m at 46 N there.
 COVERAGE_ZOOM = 6
 WORLD_MODEL = "glo30"
+# The cut takes about 40 seconds; a host that hangs counts as down.
+CUT_TIMEOUT_S = 600
 # North of it a zoom 11 pixel is as small as a zoom 12 one at the equator, under 20 m.
 FINER_SOUTH_OF = 60
 
@@ -49,7 +51,8 @@ def fetch_coverage(cache: Path) -> Path:
                     zoom,
                     COVERAGE_URL,
                     part,
-                ]
+                ],
+                timeout=CUT_TIMEOUT_S,
             )
             part.replace(path)
         finally:

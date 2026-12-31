@@ -37,6 +37,12 @@ class StepError(RuntimeError):
     """A step cannot build its output for a reason no tool reported; the message says what to do."""
 
 
+class SourceDownError(RuntimeError):
+    """A host doesn't answer, or not with what a step reads, and the region can do without the
+    step's files. They are taken from the last release or left out, so that one host being down
+    doesn't hold back every region's release."""
+
+
 @dataclass(frozen=True)
 class Anomaly:
     """A data problem (broken relation, missing tag) the build records and carries on past."""
@@ -48,10 +54,12 @@ class Anomaly:
 
 @dataclass
 class StepOutcome:
-    """What a build returns besides its files: the command it ran and the anomalies it found."""
+    """What a build returns besides its files: the command it ran and the anomalies it found.
+    `omitted` when the region needs none of the step's files, and it wrote none."""
 
     command: list[str] = field(default_factory=list)
     anomalies: list[Anomaly] = field(default_factory=list)
+    omitted: bool = False
 
 
 class Step(Protocol):
@@ -61,8 +69,9 @@ class Step(Protocol):
     previous release when their `build_key` is unchanged and otherwise calls `build`; then it
     validates each output against its `expectation`. `build` raises ToolError, ToolMissing,
     StepError, OSError or a SQLite I/O error for an expected failure, which fails the step but not
-    the run, and returns data problems as anomalies instead of raising. A step inherits from this
-    class, so one without a `build_key` of its own is always built.
+    the run, and returns data problems as anomalies instead of raising. It raises SourceDownError
+    for files the region can do without. A step inherits from this class, so one without a
+    `build_key` of its own is always built.
     """
 
     name: str
@@ -87,12 +96,13 @@ class Step(Protocol):
 class StepResult:
     """One step's entry in build-report.json: status, time, command, validated outputs and error.
 
-    A `reused` step's outputs came from the previous release, so it ran no command.
+    A `reused` step's outputs came from the previous release, so it ran no command. An `omitted`
+    step has none: the region needs none, or an anomaly says why it goes without.
     `anomalies` is capped at MAX_REPORTED_ANOMALIES; `anomaly_count` and `anomaly_kinds` stay exact.
     """
 
     name: str
-    status: Literal["built", "reused", "skipped", "failed"]
+    status: Literal["built", "reused", "omitted", "skipped", "failed"]
     seconds: float
     command: list[str] = field(default_factory=list)
     outputs: list[OutputInfo] = field(default_factory=list)
@@ -135,29 +145,52 @@ def _validated(
 def _reused(
     step: Step, ctx: BuildContext, key: str | None, outputs: list[Path]
 ) -> list[OutputInfo] | None:
-    """The outputs taken from the previous release, or None when the step has to build them.
+    """The outputs taken from the previous release, or None when the step has to build them. With
+    no `key`, whatever they were made from.
 
-    Each keeps its previous entry's `data_date`, the day it was cut. A file that cannot be fetched
-    or no longer passes its expectation is a warning, and is not left in place.
+    Each keeps its previous entry's `data_date`, the day it was cut, and its build key. A file that
+    cannot be fetched or no longer passes its expectation is a warning, and is not left in place.
     """
-    if ctx.previous is None or key is None:
+    if ctx.previous is None:
         return None
     infos: list[OutputInfo] = []
     for path in outputs:
         entry = previous_entry(ctx.previous, path.name, key)
         if entry is None:
-            log.info("%s: no file with the same build key in the previous release", step.name)
+            log.info("%s: no such file in the previous release", step.name)
             return None
         if not fetch_previous(entry, path):
             return None
         try:
-            infos.append(_validated(step, ctx, path, data_date=entry["data_date"], key=key))
+            made_from = entry.get("build_key")
+            info = _validated(step, ctx, path, data_date=entry["data_date"], key=made_from)
+            infos.append(info)
         except (ValidationError, OSError) as exc:
             log.warning("%s: the previous release's file is not reused: %s", step.name, exc)
             discard(path)
             return None
     log.info("%s: reused from the previous release", step.name)
     return infos
+
+
+def _source_down(
+    step: Step, ctx: BuildContext, outputs: list[Path], started: float, error: SourceDownError
+) -> StepResult:
+    """The result of a step whose source is down: the last release's files, else none, and an
+    anomaly that says so."""
+    infos = _reused(step, ctx, None, outputs)
+    what = "left out" if infos is None else "taken from the last release"
+    log.warning("%s: %s: %s", step.name, what, error)
+    anomaly = Anomaly("source_down", step.name, f"{what}: {error}")
+    return StepResult(
+        step.name,
+        "omitted" if infos is None else "reused",
+        time.monotonic() - started,
+        outputs=infos or [],
+        anomalies=[anomaly],
+        anomaly_count=1,
+        anomaly_kinds=_kind_counts([anomaly]),
+    )
 
 
 def run_step(step: Step, ctx: BuildContext) -> StepResult:
@@ -177,12 +210,14 @@ def run_step(step: Step, ctx: BuildContext) -> StepResult:
     else:
         # Read before the build, so a source replaced meanwhile leaves the old version's key.
         key = step.build_key(ctx)
-        reused = None if ctx.force else _reused(step, ctx, key, outputs)
+        reused = None if ctx.force or key is None else _reused(step, ctx, key, outputs)
         if reused is not None:
             return StepResult(step.name, "reused", time.monotonic() - started, outputs=reused)
         try:
             ctx.out_dir.mkdir(parents=True, exist_ok=True)
             outcome = step.build(ctx)
+        except SourceDownError as exc:
+            return _source_down(step, ctx, outputs, started, exc)
         except (ToolError, ToolMissing, StepError, OSError) as exc:
             log.error("%s: %s", step.name, exc)
             argv = list(exc.argv) if isinstance(exc, ToolError) else []
@@ -192,6 +227,8 @@ def run_step(step: Step, ctx: BuildContext) -> StepResult:
                 raise
             log.error("%s: %s", step.name, exc)
             return _failed(StepResult(step.name, "failed", 0.0), started, str(exc))
+        if outcome.omitted:
+            return StepResult(step.name, "omitted", time.monotonic() - started)
         partial = StepResult(
             step.name,
             "built",

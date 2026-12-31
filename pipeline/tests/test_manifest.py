@@ -17,7 +17,7 @@ from maqs.manifest import (
     write_manifest,
 )
 from maqs.schemas import SchemaError, validate
-from tests.manifest_fixtures import base_report, output, region_report, write_dist
+from tests.manifest_fixtures import base_report, output, region_report, step, write_dist
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
 NOW = datetime(2026, 11, 1, 3, 12, 44, tzinfo=UTC)
@@ -610,3 +610,33 @@ def test_land_cover_carries_both_credits_and_older_basemaps_keep_esa():
     layers = {a["text"]: a["layers"] for a in ATTRIBUTION}
     assert "landcover" in layers["© OpenStreetMap contributors"]
     assert layers["ESA WorldCover 2021 (CC BY 4.0)"] == ["basemap", "landcover"]
+
+
+def test_the_finer_part_of_the_terrain_is_listed_after_it_with_its_role(cfg, tmp_path):
+    """Readers from before the role skip the entry, and any reader finds the main file first."""
+    dist = tmp_path / "dist"
+    reports = _reports()
+    main = output("croatia", "terrain", "pmtiles", ts=None)
+    detail = {**main, "file": "croatia-terrain-detail.v1.pmtiles", "build_key": "ab" * 32}
+    for one in reports["croatia"]["steps"]:
+        if one["name"] == "terrain":
+            one["outputs"] = [detail, main]
+    write_dist(dist, reports)
+    manifest = build_manifest(cfg, dist, "data-2026-11", now=NOW)
+    (croatia,) = [r for r in manifest["regions"] if r["id"] == "croatia"]
+    entries = croatia["layers"]["terrain"]
+    assert [(e["file"], e.get("role")) for e in entries] == [
+        ("croatia-terrain.v1.pmtiles", None),
+        ("croatia-terrain-detail.v1.pmtiles", "detail"),
+    ]
+    assert entries[1]["url"].endswith("/data-2026-11/croatia-terrain-detail.v1.pmtiles")
+
+
+def test_a_region_built_without_its_finer_part_is_published(cfg, tmp_path):
+    dist = tmp_path / "dist"
+    reports = _reports()
+    reports["croatia"]["steps"].append(step("terrain-detail", [], status="omitted"))
+    write_dist(dist, reports)
+    manifest = build_manifest(cfg, dist, "data-2026-11", now=NOW)
+    (croatia,) = [r for r in manifest["regions"] if r["id"] == "croatia"]
+    assert len(croatia["layers"]["terrain"]) == 1

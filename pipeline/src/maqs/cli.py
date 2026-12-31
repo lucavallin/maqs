@@ -333,7 +333,8 @@ def build(
     failed: list[str] = []
     for built in run_build(contexts, layers=layer_names, tool_versions=versions):
         for r in built.results:
-            detail = f" — {r.error}" if r.error else ""
+            down = [a.message for a in r.anomalies if a.kind == "source_down"]
+            detail = "".join(f" — {text}" for text in [r.error, *down] if text)
             click.echo(f"{built.label}: {r.name} {r.status} in {r.seconds:.1f}s{detail}")
         if built.warning:
             click.echo(f"warning: {built.warning}")
