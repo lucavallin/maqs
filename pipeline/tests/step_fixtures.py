@@ -58,6 +58,9 @@ def stub_tippecanoe(
     monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/usr/bin/{name}"))
     calls: dict[str, Any] = {}
 
+    def write(out: Path, metadata: dict[str, Any]) -> None:
+        write_pmtiles(out, tile_type=1, min_zoom=min_zoom, max_zoom=max_zoom, metadata=metadata)
+
     def fake_run(argv: list[Any], **kw: Any) -> subprocess.CompletedProcess[str]:
         argv = [str(a) for a in argv]
         folder = kw.get("cwd") or Path()
@@ -66,14 +69,14 @@ def stub_tippecanoe(
             calls["metadata"] = json.loads(
                 (folder / argv[-1].removeprefix("--metadata=")).read_text(encoding="utf-8")
             )
+            write(folder / argv[2], calls["metadata"])
             return subprocess.CompletedProcess(argv, 0, "", "")
         calls["argv"] = argv
         calls["cwd"] = kw.get("cwd")
         lines = (folder / argv[-1]).read_text(encoding="utf-8").splitlines()
         calls["features"] = [json.loads(line) for line in lines if line.strip()]
         out = folder / argv[argv.index("-o") + 1]
-        metadata = {"generator": "tippecanoe"}
-        write_pmtiles(out, tile_type=1, min_zoom=min_zoom, max_zoom=max_zoom, metadata=metadata)
+        write(out, {"generator": "tippecanoe"})
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr(tools, "run", fake_run)

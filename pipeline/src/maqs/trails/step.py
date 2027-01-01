@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 from maqs.context import BuildContext
@@ -134,7 +135,7 @@ class TrailsStep(Step):
             return SqliteExpectation(
                 "trails", region.id, TABLES["trails"], COUNT_TABLES["trails"], ranges
             )
-        return Expectation(TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, frozenset({"mvt"}))
+        return Expectation(TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, frozenset({"mvt"}), credits=True)
 
     def build(self, ctx: BuildContext) -> StepOutcome:
         """Merge the configured sources' trails, add ascent and descent, and write both outputs.
@@ -146,7 +147,7 @@ class TrailsStep(Step):
         credits = overlay_credits(ctx, self.layer)
         anomalies: list[Anomaly] = []
         hiking = extract.region_hiking_pbf(ctx)
-        meta = metadata_for(ctx, "trails")
+        meta = replace(metadata_for(ctx, "trails"), credits=credits["credits"])
         per_source: list[tuple[str, list[TrailRecord]]] = []
         for source in region.trail_sources:
             if source == "osm":

@@ -9,6 +9,7 @@ from maqs.credits import credits_section
 from maqs.overlay import build_overlay, overlay_credits
 from maqs.steps.base import StepError
 from maqs.tools import ToolError
+from tests.helpers import write_pmtiles
 from tests.step_fixtures import REGIONS_YAML, region_ctx, stub_tippecanoe
 
 OSM = '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
@@ -51,6 +52,23 @@ def test_an_archive_that_did_not_get_its_credits_is_not_left_behind(monkeypatch,
     monkeypatch.setattr(tools, "run", failing)
     with pytest.raises(ToolError):
         build_overlay([], tmp_path / "x.pmtiles", "trails", 6, 14, {})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_metadata_the_apps_may_not_read_fails_the_step(monkeypatch, tmp_path: Path):
+    # tippecanoe lists the values it saw in the metadata, so one `ele` of 95 digits lands there.
+    stub_tippecanoe(monkeypatch, min_zoom=8, max_zoom=14)
+    run = tools.run
+
+    def with_a_long_number(argv, **kw):
+        done = run(argv, **kw)
+        raw = b'{"max": ' + b"9" * 95 + b"}"
+        write_pmtiles(tmp_path / "x.pmtiles", min_zoom=8, max_zoom=14, raw_metadata=raw)
+        return done
+
+    monkeypatch.setattr(tools, "run", with_a_long_number)
+    with pytest.raises(StepError, match=r"x\.pmtiles: metadata has the number 9+\.\.\. \(95"):
+        build_overlay([], tmp_path / "x.pmtiles", "places", 8, 14, {})
     assert list(tmp_path.iterdir()) == []
 
 

@@ -13,6 +13,11 @@ ATTRIBUTION = (
     "© OpenStreetMap contributors (ODbL), https://www.openstreetmap.org/copyright."
     " This database is under the ODbL too, and free at https://github.com/lucavallin/maqs/releases."
 )
+# `ascent_m` and `descent_m` are measured on the terrain.
+TRAILS_ATTRIBUTION = (
+    f"{ATTRIBUTION} Ascent and descent: © Mapterhorn, https://mapterhorn.com/attribution,"
+    " from the height models listed in https://github.com/lucavallin/maqs/blob/main/DATA_LICENSE.md."
+)
 SCHEMA_VERSION: dict[str, int] = {
     "trails": 1,
     "places": 1,
@@ -141,12 +146,14 @@ FTS_TABLES: dict[str, tuple[str, ...]] = {
 
 @dataclass(frozen=True)
 class Metadata:
-    """A layer database's per-run metadata; write_sqlite adds the schema version and attribution."""
+    """A layer database's per-run metadata; write_sqlite adds the schema version and the layer's
+    short credit. `credits`, when given, follows it after an empty line."""
 
     layer: str
     region: str
     data_date: str
     osm_timestamp: str | None
+    credits: str | None = None
 
 
 def write_sqlite(
@@ -157,6 +164,9 @@ def write_sqlite(
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.unlink(missing_ok=True)
     path.parent.mkdir(parents=True, exist_ok=True)
+    attribution = TRAILS_ATTRIBUTION if layer == "trails" else ATTRIBUTION
+    if meta.credits:
+        attribution = f"{attribution}\n\n{meta.credits}"
     conn = sqlite3.connect(tmp)
     try:
         conn.executescript(SCHEMAS[layer])
@@ -169,7 +179,7 @@ def write_sqlite(
                 meta.region,
                 meta.data_date,
                 meta.osm_timestamp,
-                ATTRIBUTION,
+                attribution,
             ),
         )
         for fts in FTS_TABLES[layer]:

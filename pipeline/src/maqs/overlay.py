@@ -11,7 +11,7 @@ from maqs import tools
 from maqs.context import BuildContext
 from maqs.credits import CreditsError, credits_section
 from maqs.manifest import ATTRIBUTION
-from maqs.pmtiles_header import read_header, read_metadata
+from maqs.pmtiles_header import PMTilesError, read_header, read_metadata
 from maqs.steps.base import StepError
 
 
@@ -84,8 +84,11 @@ def _write_geojsonseq(features: Iterable[dict], path: Path) -> int:
 
 def _add_metadata(archive: Path, added: Mapping[str, str]) -> None:
     """Add keys to the metadata tippecanoe wrote. Its own --attribution would do for one of them,
-    but repeats the text in `generator_options`."""
-    metadata = {**read_metadata(archive, read_header(archive)), **added}
+    but repeats the text in `generator_options`. StepError for metadata the apps may not read."""
+    try:
+        metadata = {**read_metadata(archive, read_header(archive)), **added}
+    except PMTilesError as exc:
+        raise StepError(str(exc)) from exc
     path = archive.with_suffix(".metadata.json")
     try:
         path.write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")

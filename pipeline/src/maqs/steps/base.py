@@ -130,11 +130,21 @@ def _failed(partial: StepResult, started: float, error: str) -> StepResult:
 
 
 def _validated(
-    step: Step, ctx: BuildContext, path: Path, *, data_date: str, key: str | None
+    step: Step,
+    ctx: BuildContext,
+    path: Path,
+    *,
+    data_date: str,
+    key: str | None,
+    released: bool = False,
 ) -> OutputInfo:
-    """The report entry of an output that passes its expectation; ValidationError or OSError."""
+    """The report entry of an output that passes its expectation; ValidationError or OSError.
+    A `released` file may be older than the credits in its metadata, and is taken without them."""
+    expect = step.expectation(ctx, path)
+    if released and isinstance(expect, Expectation):
+        expect = replace(expect, credits=False)
     return replace(
-        validate_output(path, step.expectation(ctx, path)),
+        validate_output(path, expect),
         layer=step.layer,
         layer_schema_version=LAYER_SCHEMA_VERSION[step.layer],
         data_date=data_date,
@@ -163,7 +173,9 @@ def _reused(
             return None
         try:
             made_from = entry.get("build_key")
-            info = _validated(step, ctx, path, data_date=entry["data_date"], key=made_from)
+            info = _validated(
+                step, ctx, path, data_date=entry["data_date"], key=made_from, released=True
+            )
             infos.append(info)
         except (ValidationError, OSError) as exc:
             log.warning("%s: the previous release's file is not reused: %s", step.name, exc)
