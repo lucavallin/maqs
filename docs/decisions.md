@@ -2468,3 +2468,27 @@ The third costs some 25 minutes more, all of them for extracts that regions of t
 - **Every region once a quarter:** the simplest today, a changed cron and nothing else, and the fewest minutes. It keeps the run that breaks first as regions are added, one failure costs the quarter, and it would have to be undone.
 - **A fixed third by position or by a hash of the id:** a region added in the middle moves the others, or the thirds become uneven, and a failed run is lost for a quarter.
 - **Copying the unchanged files into each release (0036):** each release would be complete and could outlive the others, for 13.6 GB and a whole download on the release job's disk every month. The two reasons 0036 gave against links are answered here: the window no longer depends on the tag, and which releases are in use can be read from the manifest.
+
+## 0051 — A trail's path leaves out lifts and ferries
+
+**Date:** 2027-01-01 · **Status:** accepted (owner decision); not yet in a data release. Amends 0006 and the brief's item 4, under which every member way was kept.
+
+**Context.** An OSM hiking relation lists every way of the route, and a long route can ride a part of it. The assembly chained those ways like paths. So the E5 had the cable car up to Kohlern as 1.4 km of trail graded T, the E7 had the one from Malcesine to Monte Baldo, and the path from Munich to Venice crossed the lagoon. The geometry has no mark for a ride, and the length and the ascent counted it, so an app that leads someone along the path, or adds up how far and how high it goes, was wrong there.
+
+Counted on the north-east Italy extract of 24 November 2026: 13 ways in 8 of 11,560 relations. Six are ferries, six are cable cars and gondolas, and one is a cable car closed for rebuilding (`disused:aerialway`). Two more ways have an `aerialway` tag and are walked: the zip lines of a via ferrata, tagged `highway=via_ferrata` too.
+
+**Decision.**
+- **A member way that is a lift or a ferry is left out before the legs are chained:** one without `highway` that has `route=ferry` or an `aerialway`, whatever prefix either key has. `aerialway=station` stays, because it is a building.
+- **The trail has a gap there,** as where a way was never mapped, and an `ordered` trail becomes `gaps`. An `incomplete` one stays that. A ride at the very start or end of a route only makes it shorter, and the trail stays `ordered`: of the eight, the one that starts with the ferry from Barbana.
+- **The build report names each one** with a `ride` anomaly.
+- **`layer_schema_version` stays 1.** No column, value or encoding changes, and a reader has always had to expect gaps. The length, the ascent and the box of these trails get smaller, as after any edit in OpenStreetMap.
+
+**Rejected.**
+- **Marking the stretch instead,** with a column or a leg of its own. It would tell a ride from an unmapped gap, which an app may want one day. It is a format change, every reader would have to skip the stretch itself, and the ones already released would go on counting it.
+- **Keeping only ways with `highway`.** It would also take out the huts, car parks and chapels some relations list, and with them tracks tagged only `abandoned:highway` or `assisted_trail`, which people do walk.
+
+**Consequences.**
+- A region gets this with its next build, so for up to three months some regions have it and some don't (0050), unless it is published by hand.
+- **Not covered:** railways. The five relations of this extract with a `railway` way that is no `highway` walk a platform or a line that is gone, so nothing there rides. A funicular in another region would still be drawn.
+- The committed fixture is from before: its one affected trail, Munich to Venice, keeps the rides until the fixtures are next rebuilt.
+- **Rollback:** revert, then publish the affected regions again.

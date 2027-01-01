@@ -2,7 +2,8 @@
 
 osmium export cannot assemble route relations, so the ordering is done here: ways are chained
 by shared end nodes, reversed when needed, and every irregularity becomes an anomaly in the
-build report. Nothing is dropped (brief item 4, ADR 0006).
+build report. No relation is dropped (brief item 4, ADR 0006); of its ways, only the lifts and
+ferries are, which nobody walks (ADR 0051).
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ SAC_SCALE: dict[str, int] = {
     "difficult_alpine_hiking": 6,
 }
 FLAGGED_ROLES = frozenset({"alternative", "excursion", "connection"})
+RIDE_MESSAGE = "lift or ferry left out of the geometry"
 _AVS_RE = re.compile(r"alpenverein\s*s(ü|ue|u)dtirol|^avs$", re.IGNORECASE)
 
 
@@ -78,6 +80,21 @@ def normalise_operator(value: str | None) -> str | None:
     if not text:
         return None
     return "Alpenverein Südtirol" if _AVS_RE.search(text) else text
+
+
+def is_ride(tags: dict[str, str]) -> bool:
+    """Whether a way is a lift or a ferry, working or not, and nothing that is walked.
+
+    `highway` decides first: a via ferrata is also tagged as a zip line, and a path can follow an
+    old lift. A prefix such as `disused:` changes nothing, because a closed cable car is no path
+    either. A lift's station is a building, not a ride.
+    """
+    if "highway" in tags:
+        return False
+    plain = [(key.rpartition(":")[2], value) for key, value in tags.items()]
+    return ("route", "ferry") in plain or any(
+        key == "aerialway" and value != "station" for key, value in plain
+    )
 
 
 @dataclass
@@ -254,14 +271,20 @@ def read_osm_trails(hiking_pbf: Path, *, source_date: str | None) -> list[TrailR
                 )
     records: list[TrailRecord] = []
     for rid in sorted(relations):
-        tags, members, relation_members = relations[rid]
+        tags, all_members, relation_members = relations[rid]
+        rides = {wid for wid, _ in all_members if wid in ways and is_ride(ways[wid].tags)}
+        members = [(wid, role) for wid, role in all_members if wid not in rides]
         legs, status, anomalies = assemble(members, ways)
         anomalies = _collapse_reversed(anomalies, rid, members, ways)
+        anomalies = [
+            Anomaly("ride", f"way/{wid}", RIDE_MESSAGE) for wid in sorted(rides)
+        ] + anomalies
         if relation_members:
             message = f"relation members ignored (superroute): {relation_members}"
             anomalies.append(Anomaly("relation_member", f"relation/{rid}", message))
         if not legs:
-            message = "relation has no way members in the extract"
+            walked = "walked way" if rides else "way members"
+            message = f"relation has no {walked} in the extract"
             anomalies.append(Anomaly("no_geometry", f"relation/{rid}", message))
         way_sacs = [
             ways[wid].tags["sac_scale"]

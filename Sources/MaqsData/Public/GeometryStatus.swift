@@ -2,7 +2,7 @@
 ///
 /// A later version can add a case, also a minor one: give a `switch` over it a `default`.
 public enum GeometryStatus: Sendable, Equatable {
-    /// One continuous leg that uses every member way.
+    /// One continuous leg that uses every member way that is walked: lifts and ferries are left out.
     case ordered
     /// Several legs, separated by gaps; no member way is missing.
     case gaps
