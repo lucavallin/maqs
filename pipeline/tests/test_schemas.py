@@ -298,7 +298,7 @@ def test_min_zoom_above_max_zoom_is_rejected():
 URL_PATHS = {"tiles": "/{z}/{x}/{y}", "tilejson": "/tiles.json"}
 
 
-# What the client refuses: any host but the ones it knows (ADR 0051), and what would turn into one
+# What the client refuses: any host but the ones it knows (ADR 0052), and what would turn into one
 # only once {z}, {x} and {y} are replaced (ADR 0031).
 @pytest.mark.parametrize("field", ["tiles", "tilejson"])
 @pytest.mark.parametrize(
@@ -347,7 +347,7 @@ def test_a_url_on_another_host_than_the_clients_know_is_rejected(field, authorit
 
 @pytest.mark.parametrize("host", ["tiles.mapterhorn.com", "vector.openstreetmap.org"])
 def test_the_servers_to_fall_back_on_are_accepted(host):
-    # A provider can be replaced by an edit of sources.json alone only on these hosts (ADR 0051).
+    # A provider can be replaced by an edit of sources.json alone only on these hosts (ADR 0052).
     # `tiles` may go on after {y}, here with a file extension.
     doc = broken(
         SOURCES, ["layers", "terrain", 0, "tiles"], f"https://{host}/v1/{{z}}/{{x}}/{{y}}.webp"
@@ -365,7 +365,7 @@ def test_a_tilejson_url_may_have_a_query_or_fragment_after_its_path(rest):
 
 @pytest.mark.parametrize("rest", ["?v=2", "#t.json", "?@t.example/tiles.json", ""])
 def test_a_tilejson_url_needs_a_path_after_its_host(rest):
-    # The client reads the host up to the first `/` (ADR 0051).
+    # The client reads the host up to the first `/` (ADR 0052).
     doc = broken(
         SOURCES, ["layers", "terrain", 0, "tilejson"], f"https://tiles.versatiles.org{rest}"
     )

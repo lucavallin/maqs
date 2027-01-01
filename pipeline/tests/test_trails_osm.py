@@ -340,3 +340,80 @@ def test_a_member_with_one_located_node_is_missing_and_not_counted_as_used(tmp_p
         Anomaly("missing_member", "way/12", "member way not in the extract"),
         Anomaly("reversed", "relation/100", "1 of 2 member ways reversed"),
     ]
+
+
+def ride_between_two_paths(path, tags):
+    """A relation that walks 1-2, rides or walks 2-3 on way 11, whose tags are `tags`, and walks
+    3-4."""
+    return one_relation_pbf(
+        path,
+        {1: P[1], 2: P[2], 3: P[3], 4: P[4]},
+        {
+            10: ([1, 2], {"highway": "path"}),
+            11: ([2, 3], tags),
+            12: ([3, 4], {"highway": "path"}),
+        },
+        {},
+    )
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        {"aerialway": "cable_car"},
+        {"aerialway": "gondola", "bicycle": "yes"},
+        {"disused:aerialway": "cable_car"},
+        {"route": "ferry", "foot": "yes"},
+        {"disused:route": "ferry"},
+    ],
+    ids=["cable car", "gondola", "disused cable car", "ferry", "disused ferry"],
+)
+def test_a_lift_or_a_ferry_leaves_a_gap_in_the_trail(tmp_path, tags):
+    pbf = ride_between_two_paths(tmp_path / "r.osm.pbf", tags)
+    (record,) = read_osm_trails(pbf, source_date=None)
+    assert record.legs == [[P[1], P[2]], [P[3], P[4]]]
+    assert record.geometry_status == "gaps"
+    assert record.length_m == pytest.approx(271, abs=5)  # two of the three ways
+    assert [(a.kind, a.id) for a in record.anomalies] == [("ride", "way/11"), ("gap", "way/12")]
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        {"highway": "via_ferrata", "aerialway": "zip_line"},
+        {"highway": "path", "abandoned:aerialway": "chair_lift"},
+        {"highway": "footway", "route": "ferry"},
+        {"route": "hiking"},
+        {"aerialway": "station", "building": "yes"},
+        {"disused:aerialway": "station"},
+        {"aerialway:capacity": "465"},
+    ],
+    ids=[
+        "via ferrata",
+        "path under an old lift",
+        "walkway to a ferry",
+        "another route",
+        "station",
+        "disused station",
+        "detail only",
+    ],
+)
+def test_a_way_that_can_be_walked_stays_whatever_else_it_is(tmp_path, tags):
+    pbf = ride_between_two_paths(tmp_path / "r.osm.pbf", tags)
+    (record,) = read_osm_trails(pbf, source_date=None)
+    assert record.legs == [[P[1], P[2], P[3], P[4]]]
+    assert record.geometry_status == "ordered"
+    assert record.anomalies == []
+
+
+def test_a_trail_that_only_rides_has_no_geometry(tmp_path):
+    pbf = one_relation_pbf(
+        tmp_path / "r.osm.pbf", {1: P[1], 2: P[2]}, {10: ([1, 2], {"aerialway": "cable_car"})}, {}
+    )
+    (record,) = read_osm_trails(pbf, source_date=None)
+    assert record.legs == []
+    assert record.geometry_status == "incomplete"
+    assert [(a.kind, a.id) for a in record.anomalies] == [
+        ("ride", "way/10"),
+        ("no_geometry", "relation/100"),
+    ]

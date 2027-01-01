@@ -3,7 +3,7 @@ import Foundation
 /// Strict decoding of `sources.json` (`sources_version` 1). Unknown fields pass; wrong types, non-HTTPS URLs
 /// and the other promises of `config/schemas/sources.schema.json` that clients rely on fail. So does a host the app does
 /// not know: whoever can change the file on GitHub must not be able to send every map's requests to a server of theirs
-/// (ADR 0051).
+/// (ADR 0052).
 enum SourcesDocument {
     static let supportedVersion = 1
 

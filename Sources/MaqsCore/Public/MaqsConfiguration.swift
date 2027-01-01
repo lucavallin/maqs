@@ -33,7 +33,7 @@ public struct MaqsConfiguration: Sendable {
     var now: @Sendable () -> Date = { Date() }
 
     /// The server in use, and one each for the basemap and the terrain that the file can move every app to without an
-    /// update, should that one fail (ADR 0051). Only hosts where nobody else can publish files belong here.
+    /// update, should that one fail (ADR 0052). Only hosts where nobody else can publish files belong here.
     /// `config/schemas/sources.schema.json` has the same list.
     public static let defaultTileHosts: Set<String> = ["tiles.versatiles.org", "vector.openstreetmap.org", "tiles.mapterhorn.com"]
 

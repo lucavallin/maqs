@@ -364,7 +364,7 @@ import MaqsTestSupport
         #expect(throws: SourcesError.invalid(testCase.message)) { try SourcesDocument.decode(data, hosts: hosts) }
     }
 
-    // MARK: Hosts (ADR 0051)
+    // MARK: Hosts (ADR 0052)
 
     @Test("tiles from a host that is not on the list are refused, however close its name comes", arguments: [
         "t.example", "tiles.versatiles.org.t.example", "xtiles.versatiles.org", "versatiles.org", "tiles.versatiles.org.",
