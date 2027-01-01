@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 Only `build-maps.yml` publishes data; a release is never uploaded, edited or deleted by hand.
 
-1. Don't start a run shortly before about 23:30 UTC, when Geofabrik publishes its daily update: extracts downloaded across it have two dates, and the regions that merge extracts refuse the mix. Choose the run. A subset run never publishes and uploads `dist-<target>` artifacts:
+1. Don't start a run shortly before about 23:30 UTC, when Geofabrik publishes its daily update, nor in the five hours before it when Geofabrik has been slow: extracts downloaded across it have two dates, and the regions that merge extracts refuse the mix. Choose the run. A subset run never publishes and uploads `dist-<target>` artifacts:
    ```sh
    gh workflow run build-maps.yml -f region=<id>      # or -f layers=basemap,terrain
    ```
