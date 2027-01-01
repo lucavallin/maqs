@@ -1025,7 +1025,7 @@ xcodebuild -scheme Maqs-Package -destination 'platform=iOS Simulator,name=iPhone
 cd pipeline
 uv run pytest -q                                   # unit tests, no network
 uv run pytest --run-network -q                     # plus the live test-region build
-uv run maqs check-config                           # regions.yaml (loaded and checked) and sources.json, each against its schema
+uv run maqs check-config                           # regions.yaml (loaded and checked) and sources.json, each against its schema, and every region's credits
 uv run maqs manifest --release data-ci --regions test  # a CI manifest from the test and base builds
 ```
 

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from maqs import __version__, cli, reuse, tools
@@ -491,6 +492,23 @@ def test_check_config_rejects_a_bad_regions_file_with_a_message(tmp_path):
     result = CliRunner().invoke(main, ["--config", str(bad), "check-config"])
     assert result.exit_code == 1
     assert "invalid configuration:" in result.output and "invalid YAML" in result.output
+
+
+def test_check_config_names_a_region_without_credits_before_anything_is_built(tmp_path):
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir()
+    sources = (REAL.parent / "sources.json").read_text(encoding="utf-8")
+    (cfg_dir / "sources.json").write_text(sources, encoding="utf-8")
+    config = yaml.safe_load(REAL.read_text(encoding="utf-8"))
+    region = next(r for r in config["regions"] if r["id"] == "veneto")
+    config["regions"] += [
+        region | {"id": "atlantis"},
+        region | {"id": "test-atlantis", "fixture": True},  # never published, so it needs none
+    ]
+    (cfg_dir / "regions.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    result = CliRunner().invoke(main, ["--config", str(cfg_dir / "regions.yaml"), "check-config"])
+    assert result.exit_code == 1
+    assert "DATA_LICENSE.md names no height model for atlantis;" in result.output
 
 
 def test_check_config_validates_a_manifest(tmp_path):
