@@ -11,7 +11,7 @@ from maqs.geometry import encode_polyline
 from maqs.layers import output_name
 from maqs.osm import extract
 from maqs.osm.terrain_sampler import TerrainSampler, ascent_descent
-from maqs.overlay import build_overlay
+from maqs.overlay import build_overlay, overlay_credits
 from maqs.pmtiles_header import PMTilesError
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
 from maqs.steps.base import Anomaly, Step, StepOutcome
@@ -143,6 +143,7 @@ class TrailsStep(Step):
         the step. The overlay draws only primaries with geometry.
         """
         region = ctx.require_region()
+        credits = overlay_credits(ctx, self.layer)
         anomalies: list[Anomaly] = []
         hiking = extract.region_hiking_pbf(ctx)
         meta = metadata_for(ctx, "trails")
@@ -186,5 +187,7 @@ class TrailsStep(Step):
 
         write_sqlite(sqlite_path, "trails", meta, fill)
         features = (_trail_feature(r, i) for i, r in primaries if r.legs)
-        argv = build_overlay(features, overlay_path, "trails", TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM)
+        argv = build_overlay(
+            features, overlay_path, "trails", TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, credits
+        )
         return StepOutcome(argv, anomalies)
