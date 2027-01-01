@@ -2,7 +2,7 @@
 
 The data maqs publishes is derived from the sources below. Anyone who redistributes or displays it must carry these notices; [Using the data](#using-the-data) says how. The Swift package's `MapAttributionView` shows the ones for the sources the map draws.
 
-The section *Credits*, between the two comments that mark it, is also printed on the page of every data release, with the rows and region ids of that release (`pipeline/src/maqs/credits.py`), and written into the metadata of the trails and places tile files, with those of their region. It is the one place to change a credit.
+The section *Credits*, between the two comments that mark it, is also printed on the page of every data release, with the rows and region ids of that release (`pipeline/src/maqs/credits.py`), and written into the metadata of the trails and places tile files and of the trails database, with those of their region. It is the one place to change a credit.
 
 <!-- credits:start -->
 ## Credits
@@ -90,7 +90,7 @@ The credits above end with what their licences ask of somebody who shows the dat
 
 ### OpenStreetMap
 
-Required display text: **© OpenStreetMap contributors**, linking to https://www.openstreetmap.org/copyright. The trails and places archives carry it in their metadata. The SQLite files say it in their `metadata` table, with the address where the database is free: https://github.com/lucavallin/maqs/releases.
+Required display text: **© OpenStreetMap contributors**, linking to https://www.openstreetmap.org/copyright. The trails and places archives carry it in their metadata. The SQLite files say it in their `metadata` table, with the address where the database is free: https://github.com/lucavallin/maqs/releases. The trails database adds `© Mapterhorn` for its ascent and descent, then the region's full credits.
 
 ### ESA WorldCover 2021
 

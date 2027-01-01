@@ -168,7 +168,7 @@ class PlacesStep(Step):
             return SqliteExpectation(
                 "places", region.id, TABLES["places"], COUNT_TABLES["places"], ranges
             )
-        return Expectation(PLACES_MIN_ZOOM, PLACES_MAX_ZOOM, frozenset({"mvt"}))
+        return Expectation(PLACES_MIN_ZOOM, PLACES_MAX_ZOOM, frozenset({"mvt"}), credits=True)
 
     def build(self, ctx: BuildContext) -> StepOutcome:
         """Read the region's places input and write both outputs; a bad `ele` is an anomaly."""

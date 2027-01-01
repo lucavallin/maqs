@@ -514,6 +514,36 @@ def test_with_its_source_down_a_step_takes_the_last_release_whatever_it_was_made
     assert result.anomalies[0].message == "taken from the last release: the host is down"
 
 
+@pytest.mark.parametrize("why", ["same build key", "source down"])
+def test_a_released_overlay_from_before_the_credits_can_still_be_taken(
+    ctx, tmp_path, monkeypatch, why
+):
+    def expectation(self, ctx, output):
+        return Expectation(0, 14, frozenset({"mvt"}), credits=True)
+
+    step = KeyedStep() if why == "same build key" else DownStep(key=None)
+    monkeypatch.setattr(type(step), "expectation", expectation)
+    body = archive(tmp_path)
+    serve(monkeypatch, files={PREVIOUS_URL: body})
+    ctx.previous = previous_with(body)
+    assert run_step(step, ctx).status == "reused"
+
+
+def test_an_overlay_of_an_earlier_local_build_without_credits_is_not_skipped(ctx):
+    class Overlay(FakeStep):
+        def expectation(self, ctx, output):
+            return Expectation(0, 14, frozenset({"mvt"}), credits=True)
+
+    step = Overlay()
+    ctx.out_dir.mkdir(parents=True)
+    write_pmtiles(step.outputs(ctx)[0], max_zoom=14)
+    result = run_step(step, ctx)
+    assert (result.status, step.calls) == ("failed", 0)
+    assert result.error.endswith(
+        "metadata has no attribution, credits Rerun with --force to rebuild it."
+    )
+
+
 @pytest.mark.parametrize("published", ["never", "with other zooms", "out of reach"])
 def test_with_its_source_down_and_no_file_to_take_a_step_is_left_out(
     ctx, tmp_path, monkeypatch, published

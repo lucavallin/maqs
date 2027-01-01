@@ -3,12 +3,14 @@ import sqlite3
 import pytest
 
 from maqs.config import RowRange
+from maqs.manifest import ATTRIBUTION as MANIFEST_ATTRIBUTION
 from maqs.manifest import REPO
 from maqs.sqlite_out import (
     ATTRIBUTION,
     COUNT_TABLES,
     SCHEMA_VERSION,
     TABLES,
+    TRAILS_ATTRIBUTION,
     Metadata,
     open_readonly,
     table_names,
@@ -46,7 +48,7 @@ def test_write_sqlite_creates_schema_metadata_and_indexes(tmp_path):
         "test",
         "2026-10-15",
         "2026-10-06T20:21:06Z",
-        ATTRIBUTION,
+        TRAILS_ATTRIBUTION,
     )
     assert row == [expected]
     fts = "SELECT rowid FROM trails_fts WHERE trails_fts MATCH 'cima grande'"
@@ -66,6 +68,22 @@ def test_write_sqlite_creates_schema_metadata_and_indexes(tmp_path):
 def test_the_attribution_says_where_the_database_is_free():
     assert ATTRIBUTION.startswith("© OpenStreetMap contributors (ODbL)")
     assert f"https://github.com/{REPO}/releases" in ATTRIBUTION
+
+
+def test_the_trails_credit_the_height_models_their_ascent_comes_from():
+    assert TRAILS_ATTRIBUTION.startswith(ATTRIBUTION)
+    mapterhorn = next(a for a in MANIFEST_ATTRIBUTION if "terrain" in a["layers"])
+    assert mapterhorn["text"] in TRAILS_ATTRIBUTION and mapterhorn["url"] in TRAILS_ATTRIBUTION
+    assert f"https://github.com/{REPO}/blob/main/DATA_LICENSE.md" in TRAILS_ATTRIBUTION
+
+
+@pytest.mark.parametrize("layer", ["places", "curvature", "boundaries"])
+def test_a_layer_without_heights_credits_openstreetmap_alone(tmp_path, layer):
+    path = tmp_path / f"{layer}.sqlite"
+    write_sqlite(path, layer, Metadata(layer, "x", "2027-01-02", None), lambda conn: None)
+    conn = open_readonly(path)
+    assert conn.execute("SELECT attribution FROM metadata").fetchall() == [(ATTRIBUTION,)]
+    conn.close()
 
 
 @pytest.mark.parametrize("layer", ["trails", "places", "curvature", "boundaries"])
@@ -94,7 +112,9 @@ def test_validate_sqlite_reports_rows_and_metadata(tmp_path):
     write_sqlite(path, "trails", META, fill_one_trail)
     info = validate_output(path, expectation(row_ranges={"trails": RowRange(1, 10)}))
     assert info.rows == {"trails": 1} and info.tile_type is None and info.tiles is None
-    assert info.attribution == ATTRIBUTION and info.source_data_date == "2026-10-06T20:21:06Z"
+    assert (
+        info.attribution == TRAILS_ATTRIBUTION and info.source_data_date == "2026-10-06T20:21:06Z"
+    )
     assert info.file == "test-trails.sqlite" and info.bytes == path.stat().st_size
 
 
