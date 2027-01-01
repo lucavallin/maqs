@@ -30,7 +30,11 @@ from tests.step_fixtures import stub_tags_filter, stub_tippecanoe
         ({"amenity": "shelter"}, "shelter"),
         ({"place": "village", "name": "Nevegal"}, "village"),
         ({"place": "hamlet", "name": "X"}, "hamlet"),
-        ({"place": "isolated_dwelling", "name": "X"}, "isolated_dwelling"),
+        # one or two households: a name with an exact position says where somebody lives
+        ({"place": "isolated_dwelling", "name": "X"}, None),
+        ({"place": "farm", "name": "X"}, None),
+        ({"place": "isolated_dwelling", "name": "X", "tourism": "alpine_hut"}, "alpine_hut"),
+        ({"place": "isolated_dwelling", "name": "X", "natural": "peak"}, "peak"),
         ({"place": "village"}, None),  # unnamed settlements are skipped
         ({"place": "town", "name": "Belluno"}, "town"),
         ({"place": "city", "name": "Treviso"}, "city"),
@@ -40,7 +44,7 @@ from tests.step_fixtures import stub_tags_filter, stub_tippecanoe
         ({"highway": "bus_stop"}, None),
     ],
 )
-def test_listed_kinds_are_kept_and_settlements_only_when_named(tags, kind):
+def test_listed_kinds_are_kept_settlements_only_when_named_and_single_homes_never(tags, kind):
     assert place_kind(tags) == kind
 
 
@@ -77,13 +81,13 @@ def test_a_non_empty_wikidata_tag_counts_as_1000_m_of_elevation(wikidata, ele, e
     assert rank_score(wikidata, ele) == expected
 
 
-def test_place_filters_cover_the_brief():
+def test_place_filters_cover_the_kinds_that_are_kept():
     assert PLACE_FILTERS == (
         "n/natural=peak,volcano,saddle",
         "n/mountain_pass=yes",
         "n/tourism=alpine_hut,wilderness_hut",
         "n/amenity=shelter",
-        "n/place=city,town,village,hamlet,isolated_dwelling",
+        "n/place=city,town,village,hamlet",
     )
 
 

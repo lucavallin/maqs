@@ -1196,7 +1196,7 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 
 ## 0019 — Towns and cities in the places layer
 
-**Date:** 2026-11-25 · **Status:** accepted (owner decision, 2026-11-25); amends the brief's locked place tag set (*Locked decisions*, 5)
+**Date:** 2026-11-25 · **Status:** accepted (owner decision, 2026-11-25); amends the brief's locked place tag set (*Locked decisions*, 5); amended 2027-01-01: isolated dwellings are left out (*Amendment*, below)
 
 **Context.** The brief keeps named villages, hamlets and isolated dwellings, and no towns or cities. A sight-line app lists the towns along a bearing and names where the viewer stands after the settlement around them, and a city like Treviso or Belluno has no row today. The basemap already labels towns and cities, but its labels carry no id a query can return, so `Places` cannot find them.
 
@@ -1214,6 +1214,25 @@ The full circle needed sorting on number keys and skipping the repeat check acro
 **Rejected.**
 - **`place=suburb` and `place=quarter`:** they name parts of a city, not the place a viewer would say they stand in, and there are many more of them.
 - **Leaving towns to the apps:** an app cannot query the basemap's labels, and a gazetteer of its own would duplicate the places layer.
+
+**Amendment (2027-01-01): isolated dwellings are left out.** OpenStreetMap defines `place=isolated_dwelling` as one or two households. A named row of that kind, with its exact position and a text search over it, says where somebody lives, and no feature of the package needs it. A hamlet is a settlement of several households and stays.
+
+- **What goes:** the kind `isolated_dwelling`. `place=farm`, the other tag for a single home, was never in the layer and stays out. A node that carries one of these tags and is also a hut, a shelter, a pass or a peak is kept as that.
+- **How many:** 149,368 of the 750,629 rows in the nineteen regions of `data-2027-01`, 20 %. Regions overlap, so these are 86,207 different places. It is half of the rows in Emilia-Romagna and Tuscany, 14 % in Triveneto and 4 % in Croatia.
+
+  | `kind` | Rows in `data-2027-01` | From now on |
+  |---|---|---|
+  | `hamlet` | 223,216 | kept |
+  | `peak`, `volcano`, `saddle` | 205,926, 104, 29,180 | kept |
+  | `isolated_dwelling` | 149,368 | left out |
+  | `village`, `town`, `city` | 84,069, 3,618, 208 | kept |
+  | `shelter`, `alpine_hut`, `wilderness_hut` | 33,318, 2,323, 1,087 | kept |
+  | `pass` | 18,212 | kept |
+
+- **No exception for a dwelling with a `wikidata` tag** (8,011 of the rows) or a tag such as `tourism=guest_house` (5 of 21,446 in the north-east Italy extract of 2026-11-24). Either can still be somebody's home, and a rule of one tag is easy to check.
+- **`expect.places`** is measured again for every region, 0.6 to 2 times the new count. The old minimum would have refused Emilia-Romagna and Tuscany.
+- **The version stays 1:** rows go, no column changes. `PlaceKind.isolatedDwelling` and the map's treatment of it stay, because installed files still have such rows. A published release isn't edited, so a region loses them with its next build.
+- **Not covered:** the basemap is VersaTiles' build of OpenStreetMap, cut as it is, and its own label layer can name such places too.
 
 ## 0020 — A region's places cover its box
 

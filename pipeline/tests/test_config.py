@@ -576,7 +576,7 @@ def test_real_config_expects_a_count_of_every_layer_of_every_region():
 def test_real_config_has_veneto_expectations():
     cfg = load_config(REAL)
     assert cfg.region("veneto").expect["trails"] == RowRange(1500, 3000)
-    assert cfg.region("veneto").expect["places"] == RowRange(14700, 49000)
+    assert cfg.region("veneto").expect["places"] == RowRange(12000, 42000)
     assert cfg.region("test").expect == {}
 
 

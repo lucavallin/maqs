@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Ask for an entry to be removed from the data
+    url: https://github.com/lucavallin/maqs#ask-for-an-entry-to-be-removed
+    about: Something in the map data that shouldn't be public, such as your home. Please don't open a public issue for it.
   - name: Project documentation
     url: https://github.com/lucavallin/maqs/blob/main/README.md
     about: Using the data and the package, the architecture and the developer overview.
