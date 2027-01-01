@@ -89,6 +89,15 @@ A region's terrain, which gives the hill shading and the heights, goes to zoom 1
 - **What your code has to do:** for the map, nothing: `MaqsUI` reads both files. For heights, hand `MaqsTerrain` every file of `pack.files[.terrain]`, not only the first; then they come from zoom 12 where it is there. A package version from before this came in skips the second file, so it shows zoom 11 in the whole box, and says of a still picture from about map zoom 11.5 on that it is not complete, though nothing is missing. A reader of your own takes the zooms from each file's header ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
 - **How to change it:** set `terrain_max_zoom: 12` (or `11`) on the region in `config/regions.yaml` and [build it](#build-a-region-locally). `maqs propose` picks the value for a new region: 12 when a survey covers at least half of its land south of 60° N, else 11. ADR 0049 in [`docs/decisions.md`](docs/decisions.md) has the numbers.
 
+### Ask for an entry to be removed
+
+The trails and places come from [OpenStreetMap](https://www.openstreetmap.org). Single homes are left out of the places (ADR 0019), but a mistake in the source can still put a name where it doesn't belong. If one of our files names something that shouldn't be public, such as your home:
+
+1. **Correct it in OpenStreetMap,** or [leave a note](https://www.openstreetmap.org/note/new) there for somebody else to do it. Every build reads OpenStreetMap again, so what is only removed here comes back.
+2. **Tell us in private** with ["Report a vulnerability"](https://github.com/lucavallin/maqs/security/advisories/new), never in a public issue. The link of the OpenStreetMap entry, or its position, is enough; you don't have to say who you are or why.
+
+The entry is gone with the region's next build. That is at most about three months away, and we can build a region earlier for such a request. The files of older releases are not changed, and an app shows the new ones once it has updated the region.
+
 ## Swift package
 
 The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. It has four products, so an app links only what it uses:

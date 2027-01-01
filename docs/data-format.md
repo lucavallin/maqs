@@ -170,9 +170,11 @@ One row per OSM node of a kind below, by ascending node id; `osm_type` is always
 | `natural=peak`, `natural=volcano`, `natural=saddle` | `peak`, `volcano`, `saddle` |
 | `tourism=alpine_hut`, `tourism=wilderness_hut` | `alpine_hut`, `wilderness_hut` |
 | `amenity=shelter` | `shelter` |
-| `place=city`, `place=town`, `place=village`, `place=hamlet`, `place=isolated_dwelling`, with a `name` tag | `city`, `town`, `village`, `hamlet`, `isolated_dwelling` (towns and cities since ADR 0019) |
+| `place=city`, `place=town`, `place=village`, `place=hamlet`, with a `name` tag | `city`, `town`, `village`, `hamlet` (towns and cities since ADR 0019) |
 
-A city, town, village, hamlet or isolated dwelling without a `name` tag is skipped (a `name:*` tag alone does not count); every other kind is kept with or without a name. A node without a location is skipped. `name`, `name_it`, `name_de`, `name_fur`, `name_sl` and `name_fr` are the `name`, `name:it`, `name:de`, `name:fur`, `name:sl` and `name:fr` tags; `wikidata` is the tag as written; `lon` and `lat` are the node's position.
+A city, town, village or hamlet without a `name` tag is skipped (a `name:*` tag alone does not count); every other kind is kept with or without a name. A node without a location is skipped. `name`, `name_it`, `name_de`, `name_fur`, `name_sl` and `name_fr` are the `name`, `name:it`, `name:de`, `name:fur`, `name:sl` and `name:fr` tags; `wikidata` is the tag as written; `lon` and `lat` are the node's position.
+
+**No single homes.** `place=isolated_dwelling` (one or two households) and `place=farm` are left out: their name and position would say where somebody lives ([ADR 0019](decisions.md), amendment of 2027-01-01). A node that is also one of the kinds above, such as a hut or a peak, is kept as that. Files built before this, up to `data-2027-01`, have rows of the kind `isolated_dwelling`, and a region has none from its first build after it. Columns and their meaning are the same, so `layer_schema_version` stays 1 and a reader still has to take the old kind.
 
 **`ele`** is the `ele` tag in metres: an optional minus sign, digits, an optional decimal part, an optional unit `m`, `meters` or `metres` (any case), spaces around allowed. A comma followed by exactly three digits groups thousands (`1,763` is 1763); any other comma is a decimal comma (`1,5` is 1.5); a dot is always decimal. Anything else, such as `ca. 1700` or `5000 ft`, is null with an `ele` anomaly.
 

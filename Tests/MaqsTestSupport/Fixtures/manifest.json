@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "created_at": "2026-12-24T04:39:51Z",
+  "created_at": "2027-01-01T22:05:32Z",
   "release": "data-ci",
   "shortbread_version": "1.1",
   "attribution": [
@@ -113,17 +113,17 @@
             "file": "test-places.v1.sqlite",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-places.v1.sqlite",
             "bytes": 40960,
-            "sha256": "b55d70f259bb804d1529188cf1251861e96aade6b70b06673b94cbcd7018e844",
-            "data_date": "2026-12-24",
-            "osm_timestamp": "2026-12-22T21:21:12Z"
+            "sha256": "cd0247e9fe63df3c48e6b006ec0d734b0bc6ac508939c770e9c8a4e57fd68475",
+            "data_date": "2027-01-01",
+            "osm_timestamp": "2026-12-31T21:24:20Z"
           },
           {
             "layer_schema_version": 1,
             "file": "test-places.v1.pmtiles",
             "url": "https://github.com/lucavallin/maqs/releases/download/data-ci/test-places.v1.pmtiles",
-            "bytes": 9723,
-            "sha256": "0c78ab23e1367e595924eb6ade6a800850e501317ad48836f3b7e1efc54472dc",
-            "data_date": "2026-12-24",
+            "bytes": 8058,
+            "sha256": "5fa51f74faf9870772ab34a1540b09262660decb321118c67ea85c6b677ee868",
+            "data_date": "2027-01-01",
             "osm_timestamp": null,
             "role": "overlay"
           }
