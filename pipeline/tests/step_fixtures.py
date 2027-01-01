@@ -64,7 +64,7 @@ def stub_tippecanoe(
         if Path(argv[0]).name == "pmtiles":
             calls["edit"] = argv
             calls["metadata"] = json.loads(
-                (folder / argv[-1].removeprefix("--metadata=")).read_text()
+                (folder / argv[-1].removeprefix("--metadata=")).read_text(encoding="utf-8")
             )
             return subprocess.CompletedProcess(argv, 0, "", "")
         calls["argv"] = argv
