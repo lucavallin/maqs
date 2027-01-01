@@ -161,3 +161,13 @@ regions:
     clip: { admin: [8654] }
     places: { extent: bbox, neighbours: [europe/france/rhone-alpes, europe/italy/nord-ovest] }
     expect: { trails: [3600, 12000], places: [19000, 64000], curvature_segments: [89000, 300000], areas: [570, 1900], road_pieces: [93000, 310000] }
+  - id: croatia
+    name: { it: Croazia, en: Croatia }
+    bbox: [13.2125, 42.1765, 19.4473, 46.5551]
+    osm: { geofabrik: europe/croatia }
+    clip: { admin: [214885] }
+    places: { extent: bbox, neighbours: [europe/italy/nord-est, europe/austria, europe/slovenia, europe/italy/centro] }
+    # level 7: 555 areas, 99% of the land, 83% of them on Wikidata
+    # level 8: 6,754 areas, 100% of the land, 5% of them on Wikidata
+    areas: { 4: region, 7: municipality }
+    expect: { trails: [650, 2200], places: [38000, 130000], curvature_segments: [53000, 180000], areas: [350, 1200], road_pieces: [55000, 180000] }

@@ -610,7 +610,7 @@ The accepted failure mode stays, for fewer files and a shorter time. Tile files 
 
 Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have a `digest`, `size` and the state `uploaded`; and `gh release upload --help` ("existing assets are deleted before new assets are uploaded"). The first run on GitHub, 51468429290, replaced 33 files and added 112.
 
-**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads.
+**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads. (27 GB since `croatia`, ADR 0048.)
 
 - **Why 25:** the files are on the disk once. `download-artifact` unpacks while it reads and writes no zip, *Lay out dist/* moves the folders within one disk, and `gh` uploads the files from where they are. So the need is the upper estimate, and the rest is room for growth. The figure goes up when regions are added.
 - **Rejected:** the exact size, from the run's artifact list. That endpoint asks for `actions: read`, which the job doesn't have.
@@ -2274,3 +2274,70 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **`line-sort-key` in one layer:** it reads no state, so it costs the same layout, and dashes need layers anyway.
 - **An app's lines for the borders:** the shape twice in memory, above the roads, with VoiceOver and taps of a line.
 
+## 0048 — A region's entry is proposed from the data
+
+**Date:** 2026-12-30 · **Status:** accepted; compared with the eighteen published regions, one region made with it
+
+**Context.** An entry in `regions.yaml` was written by hand: relation ids looked up, bounds rounded, neighbouring extracts picked off a map, row counts multiplied. Of the fourteen of ADR 0037 one was wrong in a way only a trial build showed. Hundreds of regions can't be made like that, and the rules were already written down.
+
+**Decision.** `maqs propose --extract <id>` prints the entry. It reads two things: Geofabrik's index (3.5 MB, kept in `.cache/`) for the extract's id, name and outline, and the administrative borders in the extract. It changes no file; a person reads the entry, settles its comments and pastes it.
+
+| Field | Rule |
+|---|---|
+| `id` | the extract's own id in Geofabrik's index, dashes for slashes, so `georgia` and `us-georgia` differ |
+| `name` | the relation's `name:it` and `name:en`, else its `name`. A country or state whose own border isn't complete is found by the index's ISO code, when the extract has that name too. Else Geofabrik's name, and a comment, where several relations have none together |
+| `bbox` | the relations' bounds, rounded outward to four decimals (ADR 0037) |
+| `clip.admin` | the relations of the highest level that hold 90 % of what the extract's areas hold: the country, or its regions where the country's border isn't complete in the extract. What they leave out is said from 1 % on |
+| `places` | the whole box, with the extracts that another region needs anyway and whose outline meets it (ADRs 0020, 0037) |
+| `areas` | the municipality is one of the `admin_level`s from 5 to 8 that cover 85 % of the land: the deepest where at least half the areas have a `wikidata` tag, else the deepest. Without one there are only the regions of level 4. Left out where it is 8, the default |
+| `expect` | with `--report`, 0.6 and 2 times the build's counts, to two digits |
+
+`--admin <relation>` makes a region of a part of an extract, with the id from the relation's name.
+
+**Compared with the published regions.** Each was proposed again from the extracts of 2026-12-29 (`nord-est`: 2026-11-24), and with `--admin` where an extract holds several regions, so there the relations were given and not found. The eighteen entries stay as they are.
+
+| Regions | What differs, and why |
+|---|---|
+| `lombardia`, `liguria`, `toscana`, `slovenia`, `baden-wuerttemberg`, `rheinland-pfalz`, `provence-alpes-cote-d-azur` | nothing |
+| `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige` | up to 0.0001° at a side: their boxes were rounded to the nearest, before ADR 0037. `expect` differs in the second digit, and `veneto`'s `trails` range was drawn narrower |
+| `friuli-venezia-giulia`, `trentino-alto-adige` | the names, which OpenStreetMap spells its own way ("Friuli – Venezia Giulia"), and the second one's id, which its name gives as `trentino-alto-adige-suedtirol` |
+| `triveneto`, `piemonte-valle-d-aosta`, `austria-west`, `austria-east` | id and names: several relations have no name together, so a person gives them one |
+| `veneto`, `friuli-venezia-giulia`, `piemonte-valle-d-aosta`, `austria-east`, `bayern` | one more neighbour, whose outline meets a corner of the box |
+| `rhone-alpes` | nine relations instead of eight, the same land: the Rhône without Lyon and the Lyon metropolis, where the hand-made list has one relation that holds both. Geofabrik writes the name without its accents |
+| `switzerland` | proposed without Liechtenstein, which is an extract of its own; the box is the same |
+| `emilia-romagna` | refused: neither of the two extracts it is made from has its whole border |
+
+For the fourteen regions of ADR 0037 `expect` came out the same to the digit, for the three counts their build report has.
+
+**Consequences.**
+- A person still decides three things, and the comments name them: the name of several relations together, land that no relation holds, and which level is the municipality.
+- That last one is asked wherever two levels cover the land, or one does and another covers a quarter of it, so for nearly every region here but Slovenia. The comment gives each level's count, its share of the land and its share on Wikidata.
+- Coverage alone can't tell a municipality from a settlement: in Croatia level 7 is 555 municipalities and level 8 is 6,754 settlements, and both cover the land. Size can't either: a municipality in Rhineland-Palatinate and a settlement in Croatia are both 8 to 9 km² on average. Wikidata can: it has 83 % of the first and 5 % of the second.
+- The rule was tried on the regions here and on eleven countries, islands and states elsewhere. Croatia, Poland, Portugal, Serbia and the regions in Italy, Austria and Slovenia went through the command; for the others the shares were counted by hand:
+
+| Where | The rule takes | Right? |
+|---|---|---|
+| The published regions, `piemonte-valle-d-aosta`, `emilia-romagna` and `toscana` among them | 8, with 96 to 100 % on Wikidata | yes |
+| Croatia; Poland (2,480 gminas); Shikoku | 7 | yes |
+| Laos, Colorado, Kyrgyzstan, Ecuador; Morocco; Namibia | 6; 8; none | yes |
+| Portugal | 8, the 3,258 parishes, all on Wikidata | no: the 308 municipalities are level 7 |
+| Serbia | 6, the 25 districts | no: the cities are level 7 (34 % of the land) and the other municipalities level 8 (74 %). A person joins them: `areas: { 4: region, 6: district, 7: municipality, 8: municipality }` |
+
+- In the last two the comment asks, and shows every level that covers a quarter of the land, so both of Serbia's. Portugal needs a person's look: nothing in the data tells its parishes from municipalities. A look at the largest names of each level is enough.
+- An extract with one country's code may hold more than the country, as `ireland-and-northern-ireland` does. Where its name is not one of the country's, the entry takes the extract's name and the comment asks for the names.
+- Asked for all of `europe/italy/nord-est`, it lists twenty provinces and says that 5 % of the land is in none: Modena and Rimini miss the border ways of ADR 0037. So an extract of several regions is better proposed region by region.
+- A region over the antimeridian, a whole continent and an extract without a complete border are refused, with the reason.
+- The extract is downloaded whole, as a build needs it anyway. Asking for one that no region uses is one more file from Geofabrik.
+
+**The first region made with it: `croatia`.** Its extract is one every run downloads already, for the places of `triveneto` and `slovenia`. The entry is the command's, without a change: `areas: { 4: region, 7: municipality }` gives 21 counties and 555 municipalities. Zagreb is a county and has no municipality of its own, so a position there has only the county. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
+
+| Basemap | Land cover | Terrain | Trails | Places | Curvature | Boundaries | Total |
+|---|---|---|---|---|---|---|---|
+| 745.9 MB | 13.3 | 500.5 | 6.7 | 24.4 | 63.5 | 11.9 | 1,366.2 |
+
+The tiles are cut by the box, as every region's are, and the country is a crescent: most of Bosnia and Herzegovina is in the file too, without places, roads or areas of its own.
+
+**Rejected.**
+- **Geofabrik's outline as the clip:** it always closes, but a clip is a list of relations today, and the outline runs beyond the border. It is a decision of its own.
+- **The border by ISO code:** the index has codes for countries and American states only, not for the parts of Italy, Germany or France.
+- **Writing into `regions.yaml`:** an id is permanent once released, so a person puts it there.

@@ -35,7 +35,7 @@ behind it.
 | **Map rendering** | iOS only; on macOS `MaqsUI` builds without MapLibre (ADR 0003) |
 | **Warnings** | errors, from the CI commands (`-Xswiftc -warnings-as-errors`), not from `Package.swift` (ADR 0018) |
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |
-| **Regions** | eighteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes` and `provence-alpes-cote-d-azur`; and the `test` fixture, which is never published |
+| **Regions** | nineteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes`, `provence-alpes-cote-d-azur` and `croatia`, which comes with the next release; and the `test` fixture, which is never published |
 | **Data releases** | `data-YYYY-MM`, monthly, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
 | **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
 
@@ -875,12 +875,13 @@ pipeline/
 │                                  #   checked by SHA-256 and each source clone by commit; --check installs
 │                                  #   nothing and prints each tool's version; maqs check-tools checks the pins
 ├── src/maqs/
-│   ├── cli.py                     # maqs build, regions, fetch, check-tools, check-config, manifest,
+│   ├── cli.py                     # maqs build, regions, fetch, propose, check-tools, check-config, manifest,
 │   │                              #   previous-manifest, release-check, release-uploads: options, messages,
 │   │                              #   exit codes
 │   ├── build.py                   # a build run: --region resolved into targets, their steps run in
 │   │                              #   layer order, one build report per target
 │   ├── config.py                  # loads and validates config/regions.yaml
+│   ├── propose.py                 # a new region's entry for regions.yaml, from the extract's own borders
 │   ├── context.py                 # what every step knows about the current build
 │   ├── layers.py                  # layer names, schema versions, versioned output names
 │   ├── tools.py                   # the only way external CLIs run: logged, pinned, shell-free
@@ -1039,6 +1040,7 @@ uv run maqs build --region veneto
 uv run maqs build --region veneto --layers basemap,terrain  # only some layers
 uv run maqs build --region base  # the base packs, in dist/base/
 uv run maqs regions
+uv run maqs propose --extract europe/croatia  # a new region's entry for config/regions.yaml, to look over and paste
 ```
 
 Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite`, `<region>-boundaries.v1.sqlite` and `build-report.json`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places, curvature and boundaries layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
