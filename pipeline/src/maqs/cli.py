@@ -12,7 +12,7 @@ import click
 
 from maqs.build import LAYER_STEPS, BuildTargetError, resolve_targets, run_build
 from maqs.config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
-from maqs.credits import CreditsError
+from maqs.credits import CreditsError, credits_section
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.manifest import CI_RELEASE, RELEASE_TAG, ManifestError, build_manifest, write_manifest
 from maqs.osm import extract
@@ -447,9 +447,10 @@ def _load_document(
 )
 @click.pass_context
 def check_config(ctx: click.Context, manifest_file: Path | None) -> None:
-    """Validate regions.yaml, config/sources.json and, optionally, a manifest."""
+    """Validate regions.yaml, config/sources.json, the credits of every published region and,
+    optionally, a manifest."""
     config_path = _config_path(ctx)
-    _load(config_path)
+    config = _load(config_path)
     click.echo(f"ok: {config_path.name}")
     documents = [(config_path.parent / "sources.json", "sources")]
     if manifest_file is not None:
@@ -457,6 +458,12 @@ def check_config(ctx: click.Context, manifest_file: Path | None) -> None:
     for path, schema in documents:
         _load_document(path, schema, label=path.name, error=click.UsageError)
         click.echo(f"ok: {path.name}")
+    # The release page prints them, and refuses a region without any; say so before its builds.
+    try:
+        credits_section([region.id for region in config.regions if not region.fixture])
+    except CreditsError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo("ok: DATA_LICENSE.md")
 
 
 @main.command()
