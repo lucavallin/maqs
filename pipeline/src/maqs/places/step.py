@@ -15,7 +15,7 @@ import osmium
 from maqs.context import BuildContext
 from maqs.layers import output_name
 from maqs.osm import extract
-from maqs.overlay import build_overlay
+from maqs.overlay import build_overlay, overlay_credits
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
 from maqs.steps.base import Anomaly, Step, StepOutcome
 from maqs.steps.data import metadata_for
@@ -172,6 +172,7 @@ class PlacesStep(Step):
 
     def build(self, ctx: BuildContext) -> StepOutcome:
         """Read the region's places input and write both outputs; a bad `ele` is an anomaly."""
+        credits = overlay_credits(ctx, self.layer)
         filtered = extract.places_pbf(ctx, PLACE_FILTERS)
         meta = metadata_for(ctx, "places")
         records = read_places(filtered)
@@ -213,6 +214,7 @@ class PlacesStep(Step):
             "places",
             PLACES_MIN_ZOOM,
             PLACES_MAX_ZOOM,
+            credits,
             PLACES_TIPPECANOE_FLAGS,
         )
         return StepOutcome(argv, anomalies)

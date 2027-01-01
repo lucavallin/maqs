@@ -3,6 +3,7 @@ import sqlite3
 import pytest
 
 from maqs.config import RowRange
+from maqs.manifest import REPO
 from maqs.sqlite_out import (
     ATTRIBUTION,
     COUNT_TABLES,
@@ -60,6 +61,11 @@ def test_write_sqlite_creates_schema_metadata_and_indexes(tmp_path):
             "INSERT INTO trails (id, source, source_id, length_m, geometry, geometry_status) "
             "VALUES (2, 'x', 'y', 1, 'g', 'ordered')"
         )
+
+
+def test_the_attribution_says_where_the_database_is_free():
+    assert ATTRIBUTION.startswith("© OpenStreetMap contributors (ODbL)")
+    assert f"https://github.com/{REPO}/releases" in ATTRIBUTION
 
 
 @pytest.mark.parametrize("layer", ["trails", "places", "curvature", "boundaries"])

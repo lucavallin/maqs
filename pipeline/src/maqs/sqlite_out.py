@@ -8,7 +8,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
+# The ODbL asks whoever passes on what is made with the database to say where it can be had.
+ATTRIBUTION = (
+    "© OpenStreetMap contributors (ODbL), https://www.openstreetmap.org/copyright."
+    " This database is under the ODbL too, and free at https://github.com/lucavallin/maqs/releases."
+)
 SCHEMA_VERSION: dict[str, int] = {
     "trails": 1,
     "places": 1,

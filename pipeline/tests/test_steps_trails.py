@@ -85,6 +85,7 @@ def test_build_writes_sqlite_overlay_and_anomalies(ctx, stubs):
     result = run_step(TrailsStep(), ctx)
     assert result.status == "built", result.error
     assert result.command == stubs["argv"]
+    assert set(stubs["metadata"]) == {"generator", "attribution", "credits"}
     assert stubs["argv"][:2] == ["/usr/bin/tippecanoe", "-o"]
     assert "-l" in stubs["argv"]
     assert "-Z6" in stubs["argv"]
