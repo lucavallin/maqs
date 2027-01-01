@@ -579,7 +579,7 @@ def test_the_manifest_schema_caps_ids_at_the_config_limit():
         "https://tiles.versatiles.org/café/{z}/{x}/{y}",
         "https://tiles.versatiles.org/́{z}/{x}/{y}",
         "https://tiles.versatiles.org/{z}/{x}/{y}\t",
-        'https://t.example/"{z}"/{x}/{y}',
+        'https://tiles.versatiles.org/"{z}"/{x}/{y}',
         "https://tiles.versatiles.org/<{z}>/{x}/{y}",
         "https://tiles.versatiles.org/a|b\\c^d`e/{z}/{x}/{y}",
         "https://tiles.versatiles.org/[{z}]/{x}/{y}",

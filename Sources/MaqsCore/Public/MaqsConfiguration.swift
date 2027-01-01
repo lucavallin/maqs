@@ -16,7 +16,8 @@ public struct MaqsConfiguration: Sendable {
     public var backgroundSessionIdentifier: String?
     /// Where the latest manifest is read from. Only this file is read through `latest`.
     public var manifestURL = Self.literalURL("https://github.com/lucavallin/maqs/releases/latest/download/manifest.json")
-    /// Where the online providers file is read from.
+    /// Where the online providers file is read from. An app that serves its own file also has to add the hosts it names
+    /// to ``tileHosts``; otherwise the file is refused and the map streams from the built-in provider.
     public var sourcesURL = Self.literalURL("https://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json")
     /// The servers ``sourcesURL`` may send the map to, each as it is written between `https://` and the next `/`: a
     /// lowercase host, with its port if it has one. A file that names any other is refused like a damaged one, and the
