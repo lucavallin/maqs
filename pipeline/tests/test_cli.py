@@ -12,7 +12,7 @@ from maqs.cli import DEFAULT_LAYERS, _parse_layers, main
 from maqs.config import load_config
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.steps import tiles
-from maqs.steps.base import StepResult
+from maqs.steps.base import Anomaly, StepResult
 from maqs.tools import ToolStatus
 from tests.helpers import terrain_tile, write_pmtiles
 from tests.manifest_fixtures import base_report, region_report, write_dist
@@ -239,6 +239,43 @@ def test_build_exit_1_when_a_step_fails(monkeypatch, tmp_path):
     assert result.exit_code == 1 and "network down" in result.output
     report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert report["validation"]["ok"] is False
+
+
+LEFT_OUT = (
+    "::warning::croatia: terrain-detail was left out because its source is down. To add it once the"
+    " source answers: gh workflow run build-maps.yml -f region=croatia -f publish=true"
+)
+TAKEN = (
+    "::warning::croatia: terrain-detail was taken from the last release because its source is down."
+    " The region's next build makes it again if something changed."
+)
+
+
+@pytest.mark.parametrize("status, warning", [("omitted", LEFT_OUT), ("reused", TAKEN)])
+def test_build_warns_on_github_when_a_source_is_down(monkeypatch, tmp_path, status, warning):
+    """The leg stays green, so without it nobody would know. One line, without the tool's own
+    text, which can have several: the log has that."""
+    ok_tools(monkeypatch)
+    why = Anomaly("source_down", "terrain-detail", "what: versatiles exited 1: no\n::error::tail")
+
+    def fake_step(step, ctx):
+        if step.name != "terrain-detail":
+            return StepResult(step.name, "built", 0.0)
+        return StepResult(step.name, status, 0.0, anomalies=[why], anomaly_count=1)
+
+    monkeypatch.setattr(build_module, "run_step", fake_step)
+    result = build("--region", "croatia", "--layers", "terrain", "--dist", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines() == [warning]
+
+
+def test_build_does_not_warn_when_no_survey_reaches_the_region(monkeypatch, tmp_path):
+    ok_tools(monkeypatch)
+    monkeypatch.setattr(
+        build_module, "run_step", lambda step, ctx: StepResult(step.name, "omitted", 0.0)
+    )
+    result = build("--region", "croatia", "--layers", "terrain", "--dist", str(tmp_path))
+    assert result.exit_code == 0 and "::warning::" not in result.output
 
 
 @pytest.mark.parametrize(

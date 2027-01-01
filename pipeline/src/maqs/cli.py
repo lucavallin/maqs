@@ -29,6 +29,7 @@ from maqs.release import (
 )
 from maqs.schedule import due_regions
 from maqs.schemas import SchemaError, validate
+from maqs.steps.base import StepResult
 from maqs.tools import ToolError, ToolMissing, check_tools
 
 # Every layer the manifest requires of a region; terrain-hd is opt-in.
@@ -388,6 +389,8 @@ def build(
             down = [a.message for a in r.anomalies if a.kind == "source_down"]
             detail = "".join(f" — {text}" for text in [r.error, *down] if text)
             click.echo(f"{built.label}: {r.name} {r.status} in {r.seconds:.1f}s{detail}")
+            if down:
+                click.echo(_source_down_warning(built.label, r), err=True)
         if built.warning:
             click.echo(f"warning: {built.warning}")
         if not built.report["validation"]["ok"]:
@@ -395,6 +398,22 @@ def build(
     if failed:
         raise click.ClickException(f"build failed for: {', '.join(failed)} (see build-report.json)")
     click.echo("ok")
+
+
+def _source_down_warning(region: str, result: StepResult) -> str:
+    """The GitHub Actions warning for a step whose source was down: the build passes, so nothing
+    else tells the maintainer. The reason stays in the log, because a tool's text can have several
+    lines and a warning has one."""
+    if result.status == "omitted":
+        return (
+            f"::warning::{region}: {result.name} was left out because its source is down. To add it"
+            " once the source answers: gh workflow run build-maps.yml"
+            f" -f region={region} -f publish=true"
+        )
+    return (
+        f"::warning::{region}: {result.name} was taken from the last release because its source is"
+        " down. The region's next build makes it again if something changed."
+    )
 
 
 def _load_document(
