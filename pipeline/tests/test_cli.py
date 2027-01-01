@@ -797,6 +797,17 @@ def test_release_check_prints_paths_the_total_and_the_carried_count_then_notes(t
     assert (tmp_path / "notes.md").read_text(encoding="utf-8").startswith("# Map data 2026-11")
 
 
+def test_release_check_writes_no_notes_for_a_region_without_credits(tmp_path):
+    doc = json.loads(json.dumps(MANIFEST))
+    write_assets(tmp_path / "dist", doc)
+    (tmp_path / "dist" / "veneto").rename(tmp_path / "dist" / "atlantis")
+    doc["regions"][0]["id"] = "atlantis"
+    doc["base"][0]["regions"] = ["atlantis"]
+    result = release_check(tmp_path, doc, "--notes", str(tmp_path / "notes.md"))
+    assert result.exit_code == 1 and "no height model for atlantis" in result.output
+    assert not (tmp_path / "notes.md").exists()
+
+
 def test_release_check_fails_on_a_missing_asset(tmp_path):
     doc = json.loads(json.dumps(MANIFEST))
     write_assets(tmp_path / "dist", doc)

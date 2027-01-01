@@ -12,6 +12,7 @@ import click
 
 from maqs.build import LAYER_STEPS, BuildTargetError, resolve_targets, run_build
 from maqs.config import DEFAULT_CONFIG_PATH, Config, ConfigError, load_config
+from maqs.credits import CreditsError
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.manifest import CI_RELEASE, RELEASE_TAG, ManifestError, build_manifest, write_manifest
 from maqs.osm import extract
@@ -613,7 +614,11 @@ def release_check(
     carried = carried_count(doc)
     click.echo(f"carried {carried} entries from earlier releases")
     if notes is not None:
-        notes.write_text(release_notes(doc, carried), encoding="utf-8")
+        try:
+            text = release_notes(doc, carried)
+        except CreditsError as exc:
+            raise click.ClickException(str(exc)) from exc
+        notes.write_text(text, encoding="utf-8")
         click.echo(f"wrote {notes}")
 
 

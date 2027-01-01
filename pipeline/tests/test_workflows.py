@@ -525,7 +525,13 @@ def test_pipeline_jobs_run_when_any_workflow_changes(name):
 
 
 @pytest.mark.parametrize(
-    "path", [".github/dependabot.yml", ".github/rulesets/main.json", "scripts/ci-changes.sh"]
+    "path",
+    [
+        ".github/dependabot.yml",
+        ".github/rulesets/main.json",
+        "scripts/ci-changes.sh",
+        "DATA_LICENSE.md",
+    ],
 )
 def test_pipeline_jobs_run_when_anything_else_these_tests_read_changes(path):
     assert changes(path)["pipeline"]

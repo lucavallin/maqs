@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from maqs.credits import credits_section
 from maqs.manifest import iter_entries, url_tag
 from maqs.release import (
     Asset,
@@ -302,6 +303,11 @@ def test_release_notes_name_the_release_that_holds_a_kept_region(doc):
             e["url"] = e["url"].replace("/data-2026-11/", "/data-2026-09/")
     text = release_notes(doc, carried=carried_count(doc))
     assert "- veneto (files of data-2026-09): basemap 2026-06-07T23:59:58Z" in text
+
+
+def test_release_notes_end_with_the_credits_of_their_regions(doc):
+    text = release_notes(doc, carried=0)
+    assert text.endswith("\n\n" + credits_section(["veneto"]))
 
 
 def test_nothing_of_a_kept_region_is_asked_for_or_uploaded(tmp_path, doc):

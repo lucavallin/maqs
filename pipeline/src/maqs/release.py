@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from maqs.credits import credits_section
 from maqs.manifest import RELEASE_TAG, iter_entries, url_tag
 from maqs.validate import sha256
 
@@ -167,7 +168,8 @@ def release_notes(manifest: dict, carried: int) -> str:
     """The release notes, in Markdown.
 
     Each region's layers with their OSM timestamps and, for one kept from an earlier release, that
-    release, the base packs, the number of carried entries and the attribution.
+    release, the base packs, the number of carried entries, the manifest's attribution and the
+    credits of DATA_LICENSE.md for the regions; CreditsError when that file lacks one.
     """
     month = manifest["release"].removeprefix("data-")
     lines = [f"# Map data {month}", "", f"Built {manifest['created_at']}.", "", "## Regions", ""]
@@ -192,6 +194,7 @@ def release_notes(manifest: dict, carried: int) -> str:
         "",
         "Attribution: " + "; ".join(a["text"] for a in manifest["attribution"]) + ".",
         "",
+        credits_section([region["id"] for region in manifest["regions"]]),
     ]
     return "\n".join(lines)
 

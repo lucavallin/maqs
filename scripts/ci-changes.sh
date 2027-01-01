@@ -15,11 +15,12 @@ set -euo pipefail
 # Each list is the one the workflow's `paths` filter held, as case patterns, where `*` also
 # matches `/` (so `pipeline/*` is the filter's `pipeline/**`). pipeline.yml runs the tests that
 # read every workflow, dependabot.yml, the rulesets and this script, so it lists them all; it
+# reads DATA_LICENSE.md too, whose credits the release page prints, and
 # leaves out what claude-config.yml and swift.yml test on their own, so that those changes never
 # start its smoke job, which requests Geofabrik and VersaTiles.
 concerns_pipeline() {
   case "$1" in
-    pipeline/* | config/* | scripts/ci-changes.sh | .github/dependabot.yml | .github/rulesets/* \
+    pipeline/* | config/* | DATA_LICENSE.md | scripts/ci-changes.sh | .github/dependabot.yml | .github/rulesets/* \
       | .github/workflows/pipeline.yml | .github/workflows/build-maps.yml \
       | .github/workflows/swift.yml | .github/workflows/claude-config.yml) return 0 ;;
     *) return 1 ;;
