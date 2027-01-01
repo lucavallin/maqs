@@ -129,3 +129,8 @@ def test_tool_version_parses_stderr_of_a_failing_version_command(monkeypatch):
     error = ToolError(["tippecanoe", "--version"], 1, "tippecanoe v2.79.0\n")
     monkeypatch.setattr(tools, "run", _fake_run(error=error))
     assert tools.tool_version("tippecanoe") == "2.79.0"
+
+
+def test_a_command_that_hangs_is_stopped_and_is_a_tool_error():
+    with pytest.raises(ToolError, match="timed out"):
+        run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=0.2)

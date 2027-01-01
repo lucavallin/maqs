@@ -4,8 +4,9 @@ enum ReadableVersions {
     /// Bump a layer's set when a reader for a new version ships; drop a version when its reader is removed.
     static let table: [Layer: Set<Int>] = Dictionary(uniqueKeysWithValues: Layer.allCases.map { ($0, Set([1])) })
 
-    /// Roles this package knows. `nil` is the main file; `overlay` the tile file of trails and places.
-    static let knownRoles: Set<String> = ["overlay"]
+    /// Roles this package knows. `nil` is the main file, `overlay` the tile file of trails and places, and `detail` the
+    /// terrain file with a finer zoom for a part of its region.
+    static let knownRoles: Set<String> = ["overlay", "detail"]
 
     enum Selection: Equatable, Sendable {
         /// The newest version the package reads, with every file of that version.

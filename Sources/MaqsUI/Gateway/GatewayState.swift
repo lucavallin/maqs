@@ -102,8 +102,8 @@ enum TileSend: Sendable {
 /// network I/O happen outside it.
 ///
 /// The decisions are made here, the URL loading system's plumbing is in `TileGateway`:
-/// - Inside an installed region, the region's archive answers: 200 with the tile's inflated bytes, 304 when MapLibre
-///   has them already, or 204.
+/// - Inside an installed region, the first of the regions' archives that has the tile answers: 200 with its inflated
+///   bytes, 304 when MapLibre has them already, or 204 when none has it.
 /// - Outside every region, the network answers through the gateway's own session, unless the device is offline, a pause
 ///   runs or online tiles are off.
 /// - When the network cannot answer (one of those three, a 429, a connection failure or a timeout), an installed region
@@ -184,8 +184,8 @@ final class GatewayState: Sendable {
         mutating func decide(_ url: URL) -> (TileRequest, Decision)? {
             guard let tile = tile(for: url) else { return nil }
             switch TileRouter.route(tile, in: table) {
-            case .local(let archive):
-                return (tile, .local(archive))
+            case .local(let archives):
+                return (tile, .local(archives))
             case .empty:
                 return (tile, .empty)
             case .online:
@@ -197,7 +197,7 @@ final class GatewayState: Sendable {
 
     /// Where a tile goes, decided under the lock.
     private enum Decision {
-        case local(URL)
+        case local([URL])
         case empty
         case online
         case fallback
@@ -308,8 +308,8 @@ final class GatewayState: Sendable {
             return .answer(.failure(URLError(.notConnectedToInternet)))
         }
         switch decision {
-        case .local(let archive):
-            return .answer(read(tile, from: archive, for: request))
+        case .local(let archives):
+            return .answer(read(tile, from: archives, for: request))
         case .empty:
             count(\.empty)
             return .answer(Self.hole(for: request))
@@ -462,20 +462,21 @@ final class GatewayState: Sendable {
         case unreadable
     }
 
-    /// The tile from the archive of the region that covers it: 200 with its bytes, or 204 when the archive lacks it or
-    /// cannot be read.
-    private func read(_ tile: TileRequest, from archive: URL, for request: URLRequest) -> TileAnswer {
-        switch stored(tile, in: archive) {
-        case .tile(let data):
-            count(\.local)
-            return answer(data, for: request)
-        case .absent:
-            count(\.empty)
-            return Self.localAnswer(204, tag: TileTag.unconfirmed, for: request)
-        case .unreadable:
-            count(\.failed)
-            return Self.hole(for: request)
+    /// The tile from the first of the regions' `archives` that has it: 200 with its bytes, or 204 when none does. One
+    /// that cannot be read may have had it, so without the tile that is a hole.
+    private func read(_ tile: TileRequest, from archives: [URL], for request: URLRequest) -> TileAnswer {
+        var unreadable = false
+        for archive in archives {
+            switch stored(tile, in: archive) {
+            case .tile(let data):
+                count(\.local)
+                return answer(data, for: request)
+            case .absent: continue
+            case .unreadable: unreadable = true
+            }
         }
+        count(unreadable ? \.failed : \.empty)
+        return unreadable ? Self.hole(for: request) : Self.localAnswer(204, tag: TileTag.unconfirmed, for: request)
     }
 
     /// Looks a tile up in an archive; a read error is logged once per archive.

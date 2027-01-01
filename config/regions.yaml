@@ -167,6 +167,8 @@ regions:
     osm: { geofabrik: europe/croatia }
     clip: { admin: [214885] }
     places: { extent: bbox, neighbours: [europe/italy/nord-est, europe/austria, europe/slovenia, europe/italy/centro] }
+    # 1% of the land has a better survey than the 30 m world model and lies south of 60 N
+    terrain_max_zoom: 11
     # level 7: 555 areas, 99% of the land, 83% of them on Wikidata
     # level 8: 6,754 areas, 100% of the land, 5% of them on Wikidata
     areas: { 4: region, 7: municipality }

@@ -106,6 +106,12 @@ def test_real_config_builds_the_test_fixture_without_a_tile_border():
     assert cfg.region("veneto").bbox_border == 1
 
 
+def test_only_croatia_ends_its_terrain_at_zoom_11():
+    """ADR 0049: every region published before the rule keeps its zoom 12, and so its file."""
+    regions = load_config(REAL).regions
+    assert {r.id for r in regions if r.terrain_max_zoom != 12} == {"croatia"}
+
+
 def test_explicit_bbox_border(tmp_path):
     text = MINIMAL.replace(
         "bbox: [10.0, 45.0, 11.0, 46.0]", "bbox: [10.0, 45.0, 11.0, 46.0]\n    bbox_border: 0"
@@ -341,6 +347,11 @@ def _region_with(line: str) -> str:
             _region_with("hd_max_zoom: true"),
             "region 'a': hd_max_zoom: True is not of type 'integer'",
             id="region-hd-max-zoom-true",
+        ),
+        pytest.param(
+            _region_with("terrain_max_zoom: 13"),
+            "region 'a': terrain_max_zoom: 13 is not one of [11, 12]",
+            id="region-terrain-max-zoom-13",
         ),
         pytest.param(
             MINIMAL.replace("id: a", "id: all"),

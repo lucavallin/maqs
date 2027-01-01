@@ -60,6 +60,7 @@
         "bbox_border": { "type": "integer", "minimum": 0 },
         "fixture": { "type": "boolean" },
         "hd_max_zoom": { "type": "integer", "minimum": 13 },
+        "terrain_max_zoom": { "enum": [11, 12] },
         "osm": {
           "type": "object",
           "additionalProperties": false,

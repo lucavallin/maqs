@@ -1,4 +1,5 @@
 import Foundation
+import MaqsPMTiles
 
 /// Access to the committed test-region outputs and the `data-ci` manifest.
 public enum Fixtures {
@@ -22,6 +23,38 @@ public enum Fixtures {
             throw Missing(path: relativePath)
         }
         return url
+    }
+
+    /// Writes the terrain archive at `source` to `target`, which may be the same file, with its tiles up to `zoom` only.
+    /// It stays as long as it was, with nothing after the tiles, because an installed file is checked by its size.
+    public static func cutTerrain(_ source: URL, toZoom zoom: Int, at target: URL) throws {
+        let archive = try PMTilesArchive(url: source)
+        let box = archive.header.bounds
+        var tiles: [(z: Int, x: Int, y: Int, data: Data)] = []
+        for z in 0...zoom {
+            let n = Double(1 << z)
+            func column(_ longitude: Double) -> Int { Int((longitude + 180) / 360 * n) }
+            func row(_ latitude: Double) -> Int {
+                let angle = latitude * .pi / 180
+                return Int((1 - log(tan(angle) + 1 / cos(angle)) / .pi) / 2 * n)
+            }
+            // One tile more on each side, for a region cut with a ring. A tile off the map is not in the archive.
+            for x in column(box.west) - 1...column(box.east) + 1 {
+                for y in row(box.north) - 1...row(box.south) + 1 {
+                    if let data = try archive.tile(z: z, x: x, y: y) { tiles.append((z, x, y, data)) }
+                }
+            }
+        }
+        var metadata: [String: any Sendable] = [:]
+        metadata["tile_schema"] = archive.tileSchema
+        metadata["tile_size"] = archive.tileSize
+        // The writer has a fixed box; the box is the header's bytes 102 to 117.
+        let whole = try Data(contentsOf: source)
+        try PMTilesWriter.write(tiles: tiles, to: target, tileType: archive.header.tileType, metadata: metadata)
+        var cut = try Data(contentsOf: target)
+        cut.replaceSubrange(102..<118, with: whole[102..<118])
+        cut.append(Data(count: max(0, whole.count - cut.count)))
+        try cut.write(to: target)
     }
 
     /// The `data-ci` manifest, byte for byte.

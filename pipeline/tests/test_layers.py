@@ -36,6 +36,10 @@ def test_every_standard_layer_has_schema_version_one_today():
 def test_output_name_carries_the_schema_version():
     assert output_name("veneto", "trails", "sqlite") == "veneto-trails.v1.sqlite"
     assert (
+        output_name("croatia", "terrain", "pmtiles", "detail")
+        == "croatia-terrain-detail.v1.pmtiles"
+    )
+    assert (
         output_name("base-triveneto", "basemap", "pmtiles") == "base-triveneto-basemap.v1.pmtiles"
     )
 

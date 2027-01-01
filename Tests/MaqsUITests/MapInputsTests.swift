@@ -172,6 +172,24 @@ import Testing
         ])
     }
 
+    /// The finer file is a second terrain archive of the region; one of a role nobody knows is not drawn.
+    @Test func aRegionAnswersFromItsFinerTerrainToo() throws {
+        var files = region.files
+        files[.terrain]?.append(file("test-terrain-detail.v1.pmtiles", role: "detail"))
+        files[.terrain]?.append(file("test-terrain-x.v1.pmtiles", role: "x"))
+        let pack = InstalledPack(id: .region("test"), names: nil, bbox: nil, release: "data-ci", files: files,
+                                 bundled: false)
+        #expect(MapInputs.tileArchives(of: [pack]).map(\.lastPathComponent).suffix(2)
+            == ["test-terrain.v1.pmtiles", "test-terrain-detail.v1.pmtiles"])
+        var headers = infos
+        let (url, header) = info("test-terrain-detail.v1.pmtiles", minZoom: 12, maxZoom: 12)
+        headers[url] = header
+        let content = MapInputs.content(packs: [pack], layers: [.basemap, .terrain], catalog: try catalog(),
+                                        archives: headers)
+        let terrain = try #require(content.table.regions.first).archives.filter { $0.layer == .terrain }
+        #expect(terrain.map { [$0.minZoom, $0.maxZoom] } == [[0, 12], [12, 12]])
+    }
+
     @Test func overlaysComeOnlyForTheConfiguredLayers() throws {
         let content = MapInputs.content(packs: [region], layers: [.basemap, .places], catalog: try catalog(),
                                         archives: infos)

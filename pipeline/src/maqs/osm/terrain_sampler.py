@@ -1,6 +1,6 @@
 """Elevation along a line from the region's own terrarium terrain archive.
 
-Tiles are 512 px WebP at the archive's max zoom (12). Sampling is bilinear inside a tile and
+Tiles are 512 px WebP at the archive's max zoom, 12 or 11. Sampling is bilinear inside a tile and
 clamped at its edges (no cross-tile interpolation). Ascent and descent use a hysteresis so that
 sensor-scale noise does not add up (ADR 0011).
 

@@ -8,6 +8,7 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from maqs import tools
 from maqs.cache import file_hexdigest
 from maqs.config import Bbox, RowRange
 from maqs.pmtiles_header import E7, Header, PMTilesError, read_header, read_metadata
@@ -40,7 +41,8 @@ class Expectation:
     Every archive must also be clustered, address at least one tile and use gzip or no compression.
     A `terrarium` archive must also have metadata MaqsTerrain opens, and tiles of the size it
     declares. With a `bbox`, the header's bounds must be that box: MaqsUI answers every tile inside
-    an installed archive's bounds from the archive, and one too wide blanks other regions.
+    an installed archive's bounds from the archive, and one too wide blanks other regions. With
+    `within`, they must lie inside that box, for a file that covers only a part of its region.
     """
 
     min_zoom: int
@@ -51,6 +53,7 @@ class Expectation:
     source: str | None = None
     terrarium: bool = False
     bbox: Bbox | None = None
+    within: Bbox | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,8 @@ def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
         # directories, and a declared tile_size MaqsTerrain accepts to compare against.
         if not failures:
             failures += _terrain_tile_failures(path, metadata)
+    if not failures:
+        failures += verify_failures(path)
     if failures:
         raise ValidationError(f"{path.name}: " + "; ".join(failures))
     return OutputInfo(
@@ -141,6 +146,17 @@ def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
         source=expect.source,
         metadata=metadata,
     )
+
+
+def verify_failures(path: Path) -> list[str]:
+    """What `pmtiles verify`, the format's own check, finds wrong: a directory or a count that
+    doesn't add up, or a zoom range that isn't the tiles'. It reads no tile, so it takes
+    milliseconds."""
+    try:
+        tools.run([tools.find_tool("pmtiles"), "verify", path])
+    except (tools.ToolError, tools.ToolMissing) as exc:
+        return [f"pmtiles verify: {exc}"]
+    return []
 
 
 def _header_failures(header: Header, expect: Expectation) -> list[str]:
@@ -166,12 +182,20 @@ def _header_failures(header: Header, expect: Expectation) -> list[str]:
         failures.append("not clustered")
     if expect.bbox is not None and not _same_box(header.bbox, expect.bbox):
         failures.append(f"header bounds {header.bbox}, expected the box {expect.bbox}")
+    if expect.within is not None and not _inside(header.bbox, expect.within):
+        failures.append(f"header bounds {header.bbox}, expected them inside {expect.within}")
     return failures
 
 
 def _same_box(a: Bbox, b: Bbox) -> bool:
     """Equal in the header's unit of 1e-7 degrees, one unit of rounding allowed on each side."""
     return all(abs(round(x * E7) - round(y * E7)) <= 1 for x, y in zip(a, b, strict=True))
+
+
+def _inside(a: Bbox, b: Bbox) -> bool:
+    """Whether `a` lies in `b`, with the same unit of rounding allowed."""
+    west, south, east, north = (round(x * E7) - round(y * E7) for x, y in zip(a, b, strict=True))
+    return west >= -1 and south >= -1 and east <= 1 and north <= 1
 
 
 def _terrarium_failures(metadata: dict) -> list[str]:
@@ -363,11 +387,11 @@ def validate_output(path: Path, expect: Expectation | SqliteExpectation) -> Outp
 
     A PMTiles file needs a size under the cap, a readable header and metadata, the expected zooms
     and tile type, gzip or no compression, clustered tiles and at least one tile, the box as its
-    header bounds where the expectation has one, and for terrain metadata MaqsTerrain opens and
-    tiles of the size it declares. A SQLite file needs a size under the cap, a passing
-    `integrity_check`, the expected tables, one metadata row with this layer, region and schema
-    version, and row counts in range; a table left empty, where its range allows that, only logs a
-    warning.
+    header bounds where the expectation has one, for terrain metadata MaqsTerrain opens and tiles of
+    the size it declares, and a passing `pmtiles verify`. A SQLite file needs a size under the cap,
+    a passing `integrity_check`, the expected tables, one metadata row with this layer, region and
+    schema version, and row counts in range; a table left empty, where its range allows that, only
+    logs a warning.
     """
     if isinstance(expect, SqliteExpectation):
         return _validate_sqlite(path, expect)
