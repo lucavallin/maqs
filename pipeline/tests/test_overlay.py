@@ -69,7 +69,8 @@ def test_a_fixture_region_carries_the_credits_of_the_regions_around_it(tmp_path:
 
 def test_a_region_nobody_looked_up_the_credits_of_cannot_be_built(tmp_path: Path):
     path = tmp_path / "regions.yaml"
-    path.write_text(REGIONS_YAML.read_text(encoding="utf-8").replace("id: croatia", "id: atlantis"))
+    text = REGIONS_YAML.read_text(encoding="utf-8").replace("id: croatia", "id: atlantis")
+    path.write_text(text, encoding="utf-8")
     config = load_config(path)
     ctx = BuildContext(config, tmp_path, tmp_path, force=False, region=config.region("atlantis"))
 
