@@ -37,7 +37,7 @@ behind it.
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |
 | **Regions** | nineteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes`, `provence-alpes-cote-d-azur` and `croatia`, which comes with the next release; and the `test` fixture, which is never published |
 | **Data releases** | `data-YYYY-MM`, monthly, each region renewed every three months, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
-| **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
+| **Licences** | code Apache-2.0; data ODbL, CC BY 4.0 and the licences of the height models, with every producer's credit in `DATA_LICENSE.md` |
 
 > This README is how to use the data and the package, the developer overview,
 > and the guide to the repository. `docs/decisions.md` records why things are
@@ -498,7 +498,7 @@ maqs/
 ├── README.md                # this file
 ├── CONTRIBUTING.md          # the commands for the pipeline and the package; how to propose a change
 ├── SECURITY.md              # how to report a vulnerability
-├── DATA_LICENSE.md          # the data's licences and the exact attribution strings, checked against the sources
+├── DATA_LICENSE.md          # the data's licences and credits, checked at the sources; every release page prints them
 └── LICENSE                  # Apache-2.0, for the code
 ```
 
@@ -896,6 +896,7 @@ pipeline/
 │   ├── propose.py                 # a new region's entry for regions.yaml, from the extract's own borders
 │   ├── surveys.py                 # where Mapterhorn has a better survey than the 30 m world model
 │   ├── context.py                 # what every step knows about the current build
+│   ├── credits.py                 # the credits a release page prints, from DATA_LICENSE.md
 │   ├── layers.py                  # layer names, schema versions, versioned output names
 │   ├── tools.py                   # the only way external CLIs run: logged, pinned, shell-free
 │   ├── cache.py                   # downloads into .cache/: identifying User-Agent, streamed, verified, atomic
@@ -1122,8 +1123,8 @@ request's commits must not carry `[skip ci]`.
   subprocess that names no encoding as an error) and `smoke` (the test region
   and the base packs built from cached tools and the cached extract, then a CI
   manifest assembled and validated) run when the change touches `pipeline/`,
-  `config/`, a workflow, `.github/dependabot.yml`, `.github/rulesets/` or the
-  script.
+  `config/`, `DATA_LICENSE.md`, a workflow, `.github/dependabot.yml`,
+  `.github/rulesets/` or the script.
 - **`swift.yml`**, when the change touches the package, the tests, the fixture,
   golden and map-asset scripts, the examples or `config/sources.json`:
   - `guards`: the checks above;
@@ -1366,7 +1367,8 @@ writer stays).
 ## Licences
 
 Code: Apache-2.0 ([`LICENSE`](LICENSE)). Data: OpenStreetMap under the ODbL,
-ESA WorldCover under CC BY 4.0, and the terrain sources' credits, with the exact
-display strings in [`DATA_LICENSE.md`](DATA_LICENSE.md); `MapAttributionView`
-shows the ones for the sources a map draws. To report a vulnerability, follow
-[`SECURITY.md`](SECURITY.md).
+ESA WorldCover under CC BY 4.0, and the height models under their producers'
+licences. [`DATA_LICENSE.md`](DATA_LICENSE.md) names every producer, by region,
+and says how to credit them; every release page repeats it. `MapAttributionView`
+shows the display strings of the sources a map draws. To report a
+vulnerability, follow [`SECURITY.md`](SECURITY.md).
