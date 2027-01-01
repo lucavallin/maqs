@@ -537,6 +537,11 @@ def test_pipeline_jobs_run_when_anything_else_these_tests_read_changes(path):
     assert changes(path)["pipeline"]
 
 
+@pytest.mark.parametrize("path", ["config/sources.json", "config/schemas/sources.schema.json"])
+def test_swift_jobs_run_when_a_config_file_their_tests_read_changes(path):
+    assert changes(path)["swift"]
+
+
 # One file of each kind claude-config.yml tests: settings, hooks, rules, CLAUDE.md and the rest.
 CLAUDE_CONFIG_FILES = [
     ".claude/settings.json",

@@ -16,8 +16,10 @@ Report it privately through GitHub: open the repository's Security tab and choos
 - No request carries a header that disables caching; the provider's `Cache-Control` decides.
 - The map pauses online tiles after a 429, never a tight retry loop; [`docs/architecture.md`](docs/architecture.md#map) gives the lengths. On its own MapLibre would retry every tile when the 429's `Retry-After` runs out, within about a second against VersaTiles, or every 5 s without the header. `MaqsTerrain` pauses its own requests the same way.
 - Inside an installed region the map sends no tile request, even with signal, and with `onlineTiles` off it sends none anywhere.
-- The gateway, and `MaqsTerrain` for its online tiles, follow a redirect only to the same scheme, host and port, so tiles come only from the hosts `config/sources.json` names.
+- The gateway, and `MaqsTerrain` for its online tiles, follow a redirect only to the same scheme, host and port, so tiles come only from the host `config/sources.json` names.
 
 [`docs/architecture.md`](docs/architecture.md#map) describes the gateway, and [ADR 0017](docs/decisions.md) gives the reasons.
+
+**Where the tiles come from.** Every app reads `config/sources.json` from `main`, so whoever can push there can change it. The file can only choose between the hosts built into the package (`MaqsConfiguration.tileHosts`), so it can't send the map's requests, and with them the places people look at, to somebody else's server. A file that names another host, plain http or nothing readable is refused, and the last good copy or the built-in one stays in use ([ADR 0051](docs/decisions.md)). Package versions from before that decision take any https host. The list doesn't cover the region files, which come from this repository's releases; those requests carry no position.
 
 **Position.** A tile request carries tile coordinates, not the user's position, but the tiles requested around a user place them roughly ([`docs/architecture.md`](docs/architecture.md#terrain) has the estimate for terrain). An app with a strict privacy stance sets `onlineTiles` to false, and the package then sends no tile request at all. The package never logs a position in the clear, nor the name of a region or of a file named after one, which would say where somebody is or is going: such values are private in the log.

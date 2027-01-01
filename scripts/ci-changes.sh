@@ -28,13 +28,13 @@ concerns_pipeline() {
 }
 
 # The package, its tests and the demo, the scripts that write what the Swift tests or the guards
-# read, and the sources.json the package bundles a copy of.
+# read, the sources.json the package bundles a copy of, and its schema, whose hosts a test compares.
 concerns_swift() {
   case "$1" in
     Package.swift | Package.resolved | Sources/* | Tests/* | Examples/* \
       | scripts/update-fixtures.sh | scripts/update-terrain-golden.sh \
       | scripts/update-data-golden.sh | scripts/update-map-assets.sh \
-      | config/sources.json | .github/workflows/swift.yml) return 0 ;;
+      | config/sources.json | config/schemas/sources.schema.json | .github/workflows/swift.yml) return 0 ;;
     *) return 1 ;;
   esac
 }

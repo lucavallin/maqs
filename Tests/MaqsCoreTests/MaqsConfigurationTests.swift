@@ -9,6 +9,7 @@ import Testing
         #expect(configuration.manifestURL.host() == "github.com")
         #expect(configuration.manifestURL.path().hasSuffix("/releases/latest/download/manifest.json"))
         #expect(configuration.sourcesURL.host() == "raw.githubusercontent.com")
+        #expect(configuration.tileHosts == ["tiles.versatiles.org", "vector.openstreetmap.org", "tiles.mapterhorn.com"])
         #expect(configuration.onlineTiles)
         #expect(configuration.backgroundSessionIdentifier == nil)
         #expect(configuration.catalogMaxAge == .seconds(86_400))

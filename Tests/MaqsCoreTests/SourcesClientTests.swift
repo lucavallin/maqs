@@ -9,14 +9,15 @@ import MaqsTestSupport
     let tmp: TemporaryDirectory
     let url = URL(string: "https://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json")!
     let now = Date(timeIntervalSince1970: 5_000_000)
+    let hosts = MaqsConfiguration.defaultTileHosts
 
     init() throws { tmp = try TemporaryDirectory() }
 
-    func client(at date: Date? = nil) -> SourcesClient {
+    func client(at date: Date? = nil, hosts: Set<String> = MaqsConfiguration.defaultTileHosts) -> SourcesClient {
         let stamp = date ?? now
         return SourcesClient(http: HTTPClient(session: URLSession(configuration: server.configuration), userAgent: "T Maqs/0"),
                              cache: StorageLayout(root: tmp.url).sources, url: url, bundled: SourcesClient.bundledURL,
-                             maxAge: .seconds(3_600), now: { stamp })
+                             hosts: hosts, maxAge: .seconds(3_600), now: { stamp })
     }
 
     /// The bundled document with one source entry changed (or a top-level key, when `layer` is nil).
@@ -55,7 +56,7 @@ import MaqsTestSupport
         var layers = try #require(object["layers"] as? [String: Any])
         layers["landcover"] = nil
         object["layers"] = layers
-        let sources = try SourcesDocument.decode(JSONSerialization.data(withJSONObject: object))
+        let sources = try SourcesDocument.decode(JSONSerialization.data(withJSONObject: object), hosts: hosts)
         #expect(sources.landcover.isEmpty)
         #expect(sources.basemap.first?.id == "versatiles-osm")
     }
@@ -315,7 +316,7 @@ import MaqsTestSupport
         layers[layer] = []
         object["layers"] = layers
         let data = try JSONSerialization.data(withJSONObject: object)
-        #expect(throws: SourcesError.invalid("\(layer): must not be empty")) { try SourcesDocument.decode(data) }
+        #expect(throws: SourcesError.invalid("\(layer): must not be empty")) { try SourcesDocument.decode(data, hosts: hosts) }
     }
 
     @Test("a kebab-case source id longer than a pack id's 64 characters is accepted, as the schema sets no limit")
@@ -323,7 +324,7 @@ import MaqsTestSupport
         let id = Array(repeating: "versatiles", count: 9).joined(separator: "-")
         try #require(id.count > 64)
         let data = try bundledData(layer: "basemap") { $0["id"] = id }
-        #expect(try SourcesDocument.decode(data).basemap.first?.id == id)
+        #expect(try SourcesDocument.decode(data, hosts: hosts).basemap.first?.id == id)
     }
 
     @Test("a tiles template whose placeholders follow the host's end is accepted", arguments: [
@@ -331,7 +332,7 @@ import MaqsTestSupport
     ])
     func placeholdersAfterHost(_ tiles: String) throws {
         let data = try bundledData(layer: "basemap") { $0["tiles"] = tiles }
-        #expect(try SourcesDocument.decode(data).basemap.first?.tiles == tiles)
+        #expect(try SourcesDocument.decode(data, hosts: ["t-1.example", "tiles.versatiles.org"]).basemap.first?.tiles == tiles)
     }
 
     @Test("a tiles template with text before, between and after its placeholders is accepted", arguments: [
@@ -342,7 +343,7 @@ import MaqsTestSupport
     ])
     func textAroundPlaceholders(_ tiles: String) throws {
         let data = try bundledData(layer: "terrain") { $0["tiles"] = tiles }
-        #expect(try SourcesDocument.decode(data).terrain.first?.tiles == tiles)
+        #expect(try SourcesDocument.decode(data, hosts: ["t.example", "tiles.versatiles.org"]).terrain.first?.tiles == tiles)
     }
 
     @Test("a corrupt cached file falls back to the bundled copy and a refresh overwrites it without If-None-Match")
@@ -354,12 +355,136 @@ import MaqsTestSupport
         _ = try await client().refresh(policy: .always)
         #expect(server.requests[0].value(forHTTPHeaderField: "If-None-Match") == nil)
         #expect(cache.read()?.meta.etag == "\"s2\"")
-        #expect(try SourcesDocument.decode(#require(cache.read()).data).version == 1)
+        #expect(try SourcesDocument.decode(#require(cache.read()).data, hosts: hosts).version == 1)
     }
 
     @Test("a document that breaks the schema is rejected naming the field only", arguments: invalidCases)
     func invalid(_ testCase: Invalid) throws {
         let data = try bundledData(layer: testCase.layer, testCase.change)
-        #expect(throws: SourcesError.invalid(testCase.message)) { try SourcesDocument.decode(data) }
+        #expect(throws: SourcesError.invalid(testCase.message)) { try SourcesDocument.decode(data, hosts: hosts) }
+    }
+
+    // MARK: Hosts (ADR 0051)
+
+    @Test("tiles from a host that is not on the list are refused, however close its name comes", arguments: [
+        "t.example", "tiles.versatiles.org.t.example", "xtiles.versatiles.org", "versatiles.org", "tiles.versatiles.org.",
+        "Tiles.VersaTiles.org", "tiles.versatiles.org:8443", "tiles.versatiles.org%2Et.example",
+        "tiles.versatiles.org\\", "127.0.0.1",
+    ])
+    func unknownTilesHost(_ host: String) throws {
+        let data = try bundledData(layer: "basemap") { $0["tiles"] = "https://\(host)/{z}/{x}/{y}" }
+        #expect(throws: SourcesError.self) { try SourcesDocument.decode(data, hosts: hosts) }
+    }
+
+    @Test("the refusal names the field and not the host")
+    func unknownHostMessage() throws {
+        let tiles = try bundledData(layer: "landcover") { $0["tiles"] = "https://t.example/{z}/{x}/{y}" }
+        #expect(throws: SourcesError.invalid("landcover.[0].tiles: host not allowed")) { try SourcesDocument.decode(tiles, hosts: hosts) }
+        let tilejson = try bundledData(layer: "terrain") { $0["tilejson"] = "https://t.example/tiles.json" }
+        #expect(throws: SourcesError.invalid("terrain.[0].tilejson: host not allowed")) {
+            try SourcesDocument.decode(tilejson, hosts: hosts)
+        }
+    }
+
+    @Test("a tilejson URL whose host ends before the first / is refused", arguments: [
+        "https://tiles.versatiles.org?@t.example/tiles.json", "https://tiles.versatiles.org#.t.example/tiles.json",
+        "https://tiles.versatiles.org",
+    ])
+    func tilejsonHost(_ tilejson: String) throws {
+        let data = try bundledData(layer: "basemap") { $0["tilejson"] = tilejson }
+        #expect(throws: SourcesError.self) { try SourcesDocument.decode(data, hosts: hosts) }
+    }
+
+    @Test("every host on the list can be moved to with sources.json alone", arguments: MaqsConfiguration.defaultTileHosts.sorted())
+    func listedHost(_ host: String) async throws {
+        let tiles = "https://\(host)/v1/{z}/{x}/{y}"
+        server.route(url, body: try bundledData(layer: "basemap") {
+            $0["tiles"] = tiles
+            $0["tilejson"] = "https://\(host)/tiles.json"
+        })
+        _ = try await client().refresh(policy: .always)
+        #expect(client().current()?.basemap.first?.tiles == tiles)
+    }
+
+    /// What a refresh can be answered with that must not reach the map.
+    enum Bad: String, CaseIterable, CustomTestStringConvertible {
+        case unknownHost = "another host", http = "plain http", malformed = "not JSON", truncated = "a truncated file", empty = "an empty file"
+        var testDescription: String { rawValue }
+    }
+
+    func body(_ bad: Bad) throws -> Data {
+        let good = try Data(contentsOf: SourcesClient.bundledURL)
+        return switch bad {
+        case .unknownHost: try bundledData(layer: "basemap") { $0["tiles"] = "https://t.example/{z}/{x}/{y}" }
+        case .http: try bundledData(layer: "basemap") { $0["tiles"] = "http://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}" }
+        case .malformed: Data("<html>not found</html>".utf8)
+        case .truncated: good.prefix(good.count / 2)
+        case .empty: Data()
+        }
+    }
+
+    @Test("with nothing cached, a file that is refused leaves the built-in server and caches nothing", arguments: Bad.allCases)
+    func refusedFile(_ bad: Bad) async throws {
+        server.route(url, headers: ["ETag": "\"bad\""], body: try body(bad))
+        await #expect(throws: SourcesError.self) { _ = try await client().refresh(policy: .always) }
+        #expect(client().current()?.basemap.first?.tiles == "https://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}")
+        #expect(StorageLayout(root: tmp.url).sources.read() == nil)
+    }
+
+    @Test("a file that is refused leaves the last good copy", arguments: Bad.allCases)
+    func refusedFileAfterAGoodOne(_ bad: Bad) async throws {
+        server.route(url, body: try bundledData(layer: "basemap") { $0["id"] = "versatiles-osm-next" })
+        _ = try await client().refresh(policy: .always)
+        server.route(url, body: try body(bad))
+        await #expect(throws: SourcesError.self) { _ = try await client().refresh(policy: .always) }
+        #expect(client().current()?.basemap.first?.id == "versatiles-osm-next")
+    }
+
+    @Test("a cached copy that is refused now is not used, and the next refresh replaces it", arguments: Bad.allCases)
+    func refusedCache(_ bad: Bad) async throws {
+        let cache = StorageLayout(root: tmp.url).sources
+        try cache.write(data: try body(bad), meta: .init(etag: "\"old\"", fetchedAt: now))
+        #expect(client().current()?.basemap.first?.tiles == "https://tiles.versatiles.org/tiles/osm/{z}/{x}/{y}")
+        server.route(url, headers: ["ETag": "\"s2\""], body: try Data(contentsOf: SourcesClient.bundledURL))
+        _ = try await client().refresh(policy: .ifStale)
+        #expect(server.requests.first?.value(forHTTPHeaderField: "If-None-Match") == nil)
+        #expect(cache.read()?.meta.etag == "\"s2\"")
+    }
+
+    @Test("an app that serves its own tiles names its host")
+    func ownHost() async throws {
+        let tiles = "https://tiles.mine.example:8443/{z}/{x}/{y}"
+        server.route(url, body: try bundledData(layer: "basemap") { $0["tiles"] = tiles })
+        let client = client(hosts: MaqsConfiguration.defaultTileHosts.union(["tiles.mine.example:8443"]))
+        #expect(try await client.refresh(policy: .always).basemap.first?.tiles == tiles)
+    }
+
+    @Test("the built-in copy is used whatever hosts the app allows")
+    func builtInCopyWithOtherHosts() {
+        #expect(client(hosts: ["tiles.mine.example"]).current()?.basemap.first?.id == "versatiles-osm")
+    }
+
+    #if os(macOS)
+    /// CI checks sources.json against the schema, so a host only one side knows would pass CI and be refused by every
+    /// app, or the other way round.
+    @Test("the schema allows the same hosts, in tiles and in tilejson")
+    func schemaHosts() throws {
+        let root = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let data = try Data(contentsOf: root.appending(path: "config/schemas/sources.schema.json"))
+        let schema = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let common = try #require((schema["$defs"] as? [String: Any])?["common"] as? [String: Any])
+        let properties = try #require(common["properties"] as? [String: [String: Any]])
+        for field in ["tiles", "tilejson"] {
+            let pattern = try #require(properties[field]?["pattern"] as? String)
+            let match = try #require(pattern.firstMatch(of: /^\^https:\/\/\(\?:([^)]*)\)\//))
+            let listed = match.1.split(separator: "|").map { String($0).replacing("\\.", with: ".") }
+            #expect(Set(listed) == hosts, "\(field)")
+        }
+    }
+    #endif
+
+    @Test("the built-in copy needs only the default hosts")
+    func bundledHosts() throws {
+        #expect(throws: Never.self) { try SourcesDocument.decode(Data(contentsOf: SourcesClient.bundledURL), hosts: hosts) }
     }
 }
