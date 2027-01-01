@@ -65,8 +65,9 @@ def build_key(
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def previous_entry(previous: dict, file: str, key: str) -> dict | None:
-    """The entry of the manifest `previous` for `file` with the build key `key`, or None.
+def previous_entry(previous: dict, file: str, key: str | None) -> dict | None:
+    """The entry of the manifest `previous` for `file` with the build key `key`, or None. With no
+    `key`, whatever the file was made from.
 
     Its own walk, not `manifest.iter_entries`: `manifest` imports the step runner, which imports
     this module.
@@ -74,7 +75,7 @@ def previous_entry(previous: dict, file: str, key: str) -> dict | None:
     for doc in [*previous["regions"], *previous["base"]]:
         for entries in doc["layers"].values():
             for entry in entries:
-                if entry["file"] == file and entry.get("build_key") == key:
+                if entry["file"] == file and key in (None, entry.get("build_key")):
                     return entry
     return None
 

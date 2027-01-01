@@ -192,7 +192,7 @@ struct ManifestEntry: Decodable, Sendable, Equatable {
     /// `data_date`, as UTC midnight.
     let dataDate: Date
     let osmTimestamp: Date?
-    /// `nil` for the main file, `"overlay"` for a trails or places tile file; anything else is ignored by selection.
+    /// `nil` for the main file; ``ReadableVersions/knownRoles`` lists the others, and selection ignores the rest.
     let role: String?
 
     enum CodingKeys: String, CodingKey {

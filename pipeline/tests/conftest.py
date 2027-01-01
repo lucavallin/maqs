@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from maqs import validate
 from maqs.context import BuildContext
 from tests.step_fixtures import region_ctx
 
@@ -51,6 +52,14 @@ def _no_network_in_unit_tests(request: pytest.FixtureRequest, monkeypatch: pytes
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_pmtiles_in_unit_tests(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """The unit job has no tile tools, so validation leaves out `pmtiles verify`; test_validate.py
+    tests that call, and the live builds run it."""
+    if not _is_live(request.node):
+        monkeypatch.setattr(validate, "verify_failures", lambda path: [])
 
 
 @pytest.fixture

@@ -154,6 +154,12 @@ def test_one_job_downloads_every_extract_of_the_run():
     assert fetching == ["extract"]
 
 
+def test_the_downloads_have_five_hours():
+    """Geofabrik can be slow: at the 0.45 MB/s of 2027-01-01 the 6 GB take almost four hours, and
+    a job cut off on the way publishes nothing. GitHub stops a job after six (ADR 0013)."""
+    assert load("build-maps.yml")["jobs"]["extract"]["timeout-minutes"] == 300
+
+
 def test_no_extract_is_kept_in_the_actions_cache():
     """Two months' extracts would pass the repository's 10 GB of caches and evict the tools and
     pipeline.yml's extract with them; they travel as artifacts instead."""

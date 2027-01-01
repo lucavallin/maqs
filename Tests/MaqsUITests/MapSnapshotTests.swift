@@ -323,6 +323,37 @@ extension SharedGatewaySuite {
 
         // MARK: Missing tiles
 
+        /// The style asks for terrain up to zoom 12, the provider's, but a region's may end at 11. The gateway says there
+        /// is no zoom 12 tile, MapLibre shades with the zoom 11 tile above it, and the picture misses nothing.
+        @Test func hillshadeIsDrawnWhereTheTerrainEndsAtZoom11() async throws {
+            func picture(hillshade: Bool, endingAt zoom: Int, _ name: String) async throws -> Pixels {
+                GatewayState.shared.resetForTesting()
+                let folder = try TemporaryDirectory()
+                let maqs = try await TestRegion.installEveryMapLayer(on: server, in: folder)
+                let pack = await maqs.installedPack(TestRegion.id)
+                let terrain = try #require(pack?.files[.terrain]?.first?.url)
+                try Fixtures.cutTerrain(terrain, toZoom: zoom, at: terrain)
+                let snapshotter = try MapSnapshotter(
+                    maqs: maqs, configuration: MapConfiguration(showsHillshade: hillshade), seams: seams(.offline))
+                NetworkTripwire.install()
+                if let error = await MapNetwork.clearAmbientCache() { throw error }
+                let snapshot = try await snapshotter.snapshot(request())
+                try keep(snapshot, name)
+                #expect(snapshot.isComplete)
+                #expect(GatewayState.shared.counters.failed == 0)
+                if zoom == 11 { #expect(GatewayState.shared.counters.empty > 0) }
+                return try Pixels(snapshot.image)
+            }
+            let flat = try await picture(hillshade: false, endingAt: 12, "flat")
+            let fine = try await picture(hillshade: true, endingAt: 12, "zoom-12").meanDifference(from: flat)
+            let coarse = try await picture(hillshade: true, endingAt: 11, "zoom-11").meanDifference(from: flat)
+            #expect(fine > 1)
+            // MapLibre shades a zoom 11 tile a little harder than the zoom 12 ones of the same slopes, not much.
+            #expect(coarse > fine / 2)
+            #expect(coarse < fine * 1.5)
+            #expect(NetworkTripwire.requests.isEmpty)
+        }
+
         /// A region whose basemap file cannot be read is drawn without it, and says so.
         @Test func aRegionWithADamagedBasemapIsNotComplete() async throws {
             let maqs = try await TestRegion.installEveryMapLayer(on: server, in: directory)

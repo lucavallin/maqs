@@ -41,7 +41,8 @@ def fake_run_writing_archives(argv, **kw):
     out = Path(argv[-1])
     out.parent.mkdir(parents=True, exist_ok=True)
     if argv[-2] == tiles.ELEVATION_SOURCE:
-        write_pmtiles(out, tile_type=4, max_zoom=12, tile_compression=1, tile=terrain_tile())
+        zoom = int(argv[argv.index("--max-zoom") + 1])
+        write_pmtiles(out, tile_type=4, max_zoom=zoom, tile_compression=1, tile=terrain_tile())
     elif argv[-2] == tiles.LANDCOVER_SOURCE:
         write_pmtiles(out, tile_type=1, max_zoom=10)
     else:

@@ -22,9 +22,9 @@ Two halves live here:
 
 **Status:** the pipeline builds all seven layers of a region (basemap, land
 cover, terrain, trails, places, curvature, boundaries) and the bundled base
-packs. The latest release is `data-2026-12`, with all eighteen regions and
-every layer but `boundaries`, which comes with the next one. The package's four
-products are built and tested; no package version is tagged yet.
+packs. The latest release is `data-2027-01`, with eighteen regions and every
+layer. The package's four products are built and tested; no package version is
+tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
 behind it.
 
@@ -35,7 +35,7 @@ behind it.
 | **Map rendering** | iOS only; on macOS `MaqsUI` builds without MapLibre (ADR 0003) |
 | **Warnings** | errors, from the CI commands (`-Xswiftc -warnings-as-errors`), not from `Package.swift` (ADR 0018) |
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |
-| **Regions** | eighteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes` and `provence-alpes-cote-d-azur`; and the `test` fixture, which is never published |
+| **Regions** | nineteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes`, `provence-alpes-cote-d-azur` and `croatia`, which comes with the next release; and the `test` fixture, which is never published |
 | **Data releases** | `data-YYYY-MM`, monthly, each region renewed every three months, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
 | **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
 
@@ -79,6 +79,16 @@ gh workflow run build-maps.yml -f region=test                    # one region (o
 
 A run in a month that already has a release adds its regions to that release, and replaces a file of the same name when the content changed, the manifest last. It never touches an older release, and when it succeeds every file the new manifest names is there. **An older release can still hold a region's current files:** one may be deleted only when neither the latest manifest nor the one before it names it ([the command](docs/architecture.md#data-releases)). Only a run on `main` publishes. A dispatch with `-f region=…` without `publish`, with `-f layers=…`, or on another branch with `--ref`, only builds, and keeps its outputs as workflow artifacts for 7 days. [`docs/architecture.md`](docs/architecture.md#data-releases) explains the jobs, and ADRs 0013 and 0050 in [`docs/decisions.md`](docs/decisions.md) give the reasons.
 
+### Regions with less hill detail
+
+A region's terrain, which gives the hill shading and the heights, goes to zoom 12 or to zoom 11. All regions go to 12 except `croatia`, which goes to 11 and has a second terrain file, `croatia-terrain-detail.v1.pmtiles`, with zoom 12 over the ground of its box that has a precise survey.
+
+- **Why:** the heights come from [Mapterhorn](https://mapterhorn.com), which has precise surveys for some countries and a world model with one height every 30 m for the rest. Where there is only the world model, zoom 12 is mostly zoom 11 enlarged. North of 60° N zoom 11 is already as fine as zoom 12 at the equator.
+- **What you see:** from about map zoom 11.5 on, hills have less fine detail and their shading is a bit stronger, as MapLibre shades a tile of a lower zoom harder. Where such ground meets ground with zoom 12, that is a step: a faint straight line in steep mountains, from close by. A neighbour with a precise survey keeps zoom 12, so with `croatia` alone Slovenia's hills are as detailed as with `slovenia` installed. In and around Croatia the ground moves by 0.2 m in the median. Peaks and passes move by 0.8 m, and a few pointed summits by up to 30 m or so.
+- **What it saves:** Croatia's terrain is 239 MB in the two files (156 and 83) instead of 501, and the whole region about 1,105 MB instead of 1,366.
+- **What your code has to do:** for the map, nothing: `MaqsUI` reads both files. For heights, hand `MaqsTerrain` every file of `pack.files[.terrain]`, not only the first; then they come from zoom 12 where it is there. A package version from before this came in skips the second file, so it shows zoom 11 in the whole box, and says of a still picture from about map zoom 11.5 on that it is not complete, though nothing is missing. A reader of your own takes the zooms from each file's header ([data format](docs/data-format.md#tile-archives-pmtiles-v3)).
+- **How to change it:** set `terrain_max_zoom: 12` (or `11`) on the region in `config/regions.yaml` and [build it](#build-a-region-locally). `maqs propose` picks the value for a new region: 12 when a survey covers at least half of its land south of 60° N, else 11. ADR 0049 in [`docs/decisions.md`](docs/decisions.md) has the numbers.
+
 ## Swift package
 
 The `Maqs` Swift package (iOS 18, macOS 15) reads these releases on the device. It has four products, so an app links only what it uses:
@@ -114,11 +124,11 @@ for region in catalog.regions {
 try await maqs.install(.region("veneto"))                             // size and SHA-256 checked, then moved into place
 print(maqs.state.packs[.region("veneto")] ?? .notInstalled)           // the state SwiftUI observes
 if let pack = await maqs.installedPack(.region("veneto")) {
-    print(pack.files[.terrain]?.first?.url as Any)                    // a file URL to hand to MaqsTerrain
+    print(pack.files[.terrain, default: []].map(\.url))               // file URLs to hand to MaqsTerrain, all of them
 }
 ```
 
-`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed. A region that a later release drops is no longer in the catalog, but stays installed and in `maqs.state.packs`, with the `names` and `bbox` it was installed with, so your app can still list and remove it.
+`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which releases have since `data-2027-01`; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed. A region that a later release drops is no longer in the catalog, but stays installed and in `maqs.state.packs`, with the `names` and `bbox` it was installed with, so your app can still list and remove it.
 
 A region can be hundreds of megabytes. `install(_:)` downloads it over any network, `install(_:network: .unmetered)` only over networks the system does not call expensive, so neither over mobile data nor over a personal hotspot. With a background session the download waits for such a network, and the pack shows `downloading` meanwhile; with a foreground session it fails. An install that is already running keeps its choice: to change it, call `cancelInstall` and install again.
 
@@ -240,7 +250,7 @@ for (area, metres) in covered.lengths {
 print(covered.unknownWays.count, "ways are not in the installed files any more")
 ```
 
-`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. `match(_:)` counts a tunnel or another gap in a track only when the road through it is the plain connection; what else it can't tell is in `unsureLength`. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
+`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the region is updated. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. `match(_:)` counts a tunnel or another gap in a track only when the road through it is the plain connection; what else it can't tell is in `unsureLength`. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
 
 `MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` and `areas` from the `MaqsData` one):
 
@@ -877,12 +887,14 @@ pipeline/
 │                                  #   checked by SHA-256 and each source clone by commit; --check installs
 │                                  #   nothing and prints each tool's version; maqs check-tools checks the pins
 ├── src/maqs/
-│   ├── cli.py                     # maqs build, regions, fetch, check-tools, check-config, manifest,
+│   ├── cli.py                     # maqs build, regions, fetch, propose, check-tools, check-config, manifest,
 │   │                              #   previous-manifest, release-check, release-uploads: options, messages,
 │   │                              #   exit codes
 │   ├── build.py                   # a build run: --region resolved into targets, their steps run in
 │   │                              #   layer order, one build report per target
 │   ├── config.py                  # loads and validates config/regions.yaml
+│   ├── propose.py                 # a new region's entry for regions.yaml, from the extract's own borders
+│   ├── surveys.py                 # where Mapterhorn has a better survey than the 30 m world model
 │   ├── context.py                 # what every step knows about the current build
 │   ├── layers.py                  # layer names, schema versions, versioned output names
 │   ├── tools.py                   # the only way external CLIs run: logged, pinned, shell-free
@@ -929,7 +941,8 @@ pipeline/
 ```
 config/
 ├── regions.yaml                   # the curvature road classes, the base packs, and the regions: ids, names,
-│                                  #   boxes, Geofabrik extracts, admin clips, the places' extent, expected counts
+│                                  #   boxes, Geofabrik extracts, admin clips, the places' extent, the terrain's
+│                                  #   highest zoom, expected counts
 ├── sources.json                   # the online tile providers clients read from main
 └── schemas/                       # manifest.schema.json, regions.schema.json, sources.schema.json
 
@@ -1042,9 +1055,10 @@ uv run maqs build --region veneto
 uv run maqs build --region veneto --layers basemap,terrain  # only some layers
 uv run maqs build --region base  # the base packs, in dist/base/
 uv run maqs regions
+uv run maqs propose --extract europe/croatia  # a new region's entry for config/regions.yaml, to look over and paste
 ```
 
-Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite`, `<region>-boundaries.v1.sqlite` and `build-report.json`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places, curvature and boundaries layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
+Outputs go to `dist/<region>/` at the repository root, even when you run from `pipeline/`; `--dist` overrides it. A full build writes `<region>-basemap.v1.pmtiles`, `<region>-landcover.v1.pmtiles`, `<region>-terrain.v1.pmtiles`, `<region>-trails.v1.sqlite`, `<region>-trails.v1.pmtiles`, `<region>-places.v1.sqlite`, `<region>-places.v1.pmtiles`, `<region>-curvature.v1.sqlite`, `<region>-boundaries.v1.sqlite` and `build-report.json`, and for a region whose terrain ends at zoom 11 `<region>-terrain-detail.v1.pmtiles`, all described in [`docs/data-format.md`](docs/data-format.md). The `.v1` is the layer's schema version. The trails, places, curvature and boundaries layers read the region's Geofabrik extract, or several merged into one (about 625 MB for `europe/italy/nord-est` in October 2026), each downloaded once into `.cache/` and reused, `--force` included. To refresh one, delete it and rebuild with `--force`, because the cuts made from it (including `.cache/geofabrik/<extract>-hiking.osm.pbf`) are cached by name; `--force --layers trails,places,curvature,boundaries` does that without asking VersaTiles for the tile layers again. A region's places also cover its box across the border, read from the neighbouring extracts (ADR 0020). Adding a region is one entry in `config/regions.yaml`; the release workflow downloads every extract it names. [`docs/architecture.md`](docs/architecture.md) lists the fields.
 
 ## Linting, formatting & checks
 

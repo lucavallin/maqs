@@ -567,7 +567,7 @@ def test_a_region_leg_keeps_its_own_extracts_and_deletes_the_others(tmp_path, ow
     [
         pytest.param("extract", 9, id="extract"),
         pytest.param("build", 9, id="build"),
-        pytest.param("release", 25, id="release"),
+        pytest.param("release", 27, id="release"),
     ],
 )
 @pytest.mark.parametrize("short", [0, 1])

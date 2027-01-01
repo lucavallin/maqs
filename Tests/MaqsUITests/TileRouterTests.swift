@@ -31,8 +31,13 @@ import Testing
     }
 
     private func url(_ route: Route) -> String? {
-        if case .local(let url) = route { return url.lastPathComponent }
-        return nil
+        names(route).first
+    }
+
+    /// Every archive the route tries, in order.
+    private func names(_ route: Route) -> [String] {
+        if case .local(let urls) = route { return urls.map(\.lastPathComponent) }
+        return []
     }
 
     private let inside = (lon: 12.20, lat: 46.07)
@@ -100,6 +105,48 @@ import Testing
         let table = RoutingTable(
             regions: [region("veneto", [archive(.region("veneto"), name: "v", zooms: 0...12)])], basePacks: [])
         #expect(TileRouter.route(tile(z: 13, lon: inside.lon, lat: inside.lat), in: table) == .empty)
+    }
+
+    /// Terrain past its archive's last zoom is that archive's to answer, as MapLibre shades with the tile above it. A
+    /// basemap or land cover tile that isn't there leaves the ground blank, so that is a hole.
+    @Test(arguments: [(TileLayer.terrain, true), (.basemap, false), (.landcover, false)])
+    func onlyTerrainIsAskedPastItsLastZoom(_ layer: TileLayer, _ isAsked: Bool) {
+        let table = RoutingTable(
+            regions: [region("veneto", [archive(.region("veneto"), layer, name: "v", zooms: 0...11)])], basePacks: [])
+        let route = TileRouter.route(tile(layer, z: 12, lon: inside.lon, lat: inside.lat), in: table)
+        #expect(url(route) == (isAsked ? "v.pmtiles" : nil))
+        #expect((route == .empty) == !isAsked)
+    }
+
+    @Test func anArchiveWithTheZoomBeatsANewerOneThatEndsBeforeIt() {
+        let table = RoutingTable(
+            regions: [
+                region("aaa", [archive(.region("aaa"), .terrain, name: "coarse", zooms: 0...11, date: Date(timeIntervalSince1970: 2))]),
+                region("zzz", [archive(.region("zzz"), .terrain, name: "fine", zooms: 0...12, date: Date(timeIntervalSince1970: 1))]),
+            ], basePacks: [])
+        #expect(url(TileRouter.route(tile(.terrain, z: 12, lon: inside.lon, lat: inside.lat), in: table)) == "fine.pmtiles")
+    }
+
+    /// Zoom 12 of ground in two regions' boxes: one goes to zoom 12, the other ends at 11 and has a second file with
+    /// some of zoom 12. The region's own zoom 12 comes first however old it is, the coarse file last.
+    @Test func aFileOfZoom12AloneComesAfterARegionsOwnZoom12AndBeforeTheCoarseOnes() {
+        let new = Date(timeIntervalSince1970: 2)
+        let coarse = region("aaa", [
+            archive(.region("aaa"), .terrain, name: "coarse", zooms: 0...11, date: new),
+            archive(.region("aaa"), .terrain, name: "detail", zooms: 12...12, date: new),
+        ])
+        let fine = region("zzz", [
+            archive(.region("zzz"), .terrain, name: "fine", zooms: 0...12, date: Date(timeIntervalSince1970: 1)),
+        ])
+        let other = region("bbb", [archive(.region("bbb"), .terrain, name: "other", zooms: 0...11, date: new)])
+        func tried(_ regions: [InstalledRegion], z: Int) -> [String] {
+            let table = RoutingTable(regions: regions, basePacks: [])
+            return names(TileRouter.route(tile(.terrain, z: z, lon: inside.lon, lat: inside.lat), in: table))
+        }
+        #expect(tried([coarse], z: 12) == ["detail.pmtiles", "coarse.pmtiles"])
+        #expect(tried([coarse, fine], z: 12) == ["fine.pmtiles", "detail.pmtiles", "coarse.pmtiles"])
+        #expect(tried([other, coarse], z: 12) == ["detail.pmtiles", "coarse.pmtiles", "other.pmtiles"])
+        #expect(tried([coarse, fine], z: 11) == ["fine.pmtiles", "coarse.pmtiles"])
     }
 
     @Test func aZoomBelowTheArchiveRangeInsideItsRegionIsEmpty() {

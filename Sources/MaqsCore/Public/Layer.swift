@@ -8,7 +8,7 @@ public enum Layer: String, Codable, Sendable, CaseIterable, Hashable, CodingKeyR
     case basemap
     /// Land cover vector tiles, zoom 0–10 (PMTiles): ESA WorldCover with OSM's land use, drawn under the basemap.
     case landcover
-    /// Terrarium DEM tiles, zoom 0–12 (PMTiles).
+    /// Terrarium DEM tiles, zoom 0 to 12, or to 11 where the only source is a 30 m world model (PMTiles).
     case terrain
     /// Optional higher-zoom terrain (PMTiles); the manifest key is `terrain-hd`.
     case terrainHD = "terrain-hd"

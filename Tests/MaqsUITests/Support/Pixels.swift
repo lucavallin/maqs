@@ -47,6 +47,13 @@ struct Pixels {
         return zip(bytes, other.bytes).prefix(row * width * 4).reduce(0) { max($0, abs(Int($1.0) - Int($1.1))) }
     }
 
+    /// The mean difference of the channels from `other`, a picture of the same size.
+    func meanDifference(from other: Pixels) throws -> Double {
+        try #require(width == other.width && height == other.height)
+        let sum = zip(bytes, other.bytes).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        return Double(sum) / Double(width * height * 3)
+    }
+
     /// The mean of the three channels over the whole picture, 0 to 255.
     var brightness: Double {
         var sum = 0

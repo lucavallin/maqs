@@ -610,7 +610,7 @@ The accepted failure mode stays, for fewer files and a shorter time. Tile files 
 
 Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have a `digest`, `size` and the state `uploaded`; and `gh release upload --help` ("existing assets are deleted before new assets are uploaded"). The first run on GitHub, 51468429290, replaced 33 files and added 112.
 
-**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads.
+**Amendment (2026-12-24): the `release` job checks its disk.** It downloads the files of every region, 13.6 GB with eighteen of them (run 51468429290), and GitHub guarantees 14 GB. Past runners had 85 to 89 GB free, which is plenty, but nothing guarantees it, and a full disk would only show halfway through the download. The job now prints the free space and stops under 25 GB before it downloads. (27 GB since `croatia`, ADR 0048.)
 
 - **Why 25:** the files are on the disk once. `download-artifact` unpacks while it reads and writes no zip, *Lay out dist/* moves the folders within one disk, and `gh` uploads the files from where they are. So the need is the upper estimate, and the rest is room for growth. The figure goes up when regions are added.
 - **Rejected:** the exact size, from the run's artifact list. That endpoint asks for `actions: read`, which the job doesn't have.
@@ -619,7 +619,7 @@ Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have
 
 - **`extract`** is a single job. It runs `maqs fetch` for one extract after another and uploads them together as the artifact `osm-extracts`, kept one day, without compression. `maqs regions --json` still decides which, so a subset run downloads only what its targets need, and a run that needs none skips the job.
 - **One retry, after 20 seconds,** for a network blip. More tries didn't help a refused runner. The first extract that fails twice ends the job, so a refused runner asks for nothing more. Before it ends, `curl -4` prints what the server answers over IPv4, because `maqs fetch` names only the last address it tried, which was an IPv6 one on runners that have no IPv6.
-- **9 GB of free disk and 45 minutes.** The thirteen extracts are about 6 GB, and the upload writes no copy, so 9 GB is half as much again. Nine of that run's jobs brought 3.9 GB in 6 min 46 s together, set-up and upload included, so 6 GB was expected in about 10 minutes; the first run (51468429290) took 15 min 33 s for 6.2 GB. 45 minutes is enough at 2.5 MB/s.
+- **9 GB of free disk and 45 minutes.** The thirteen extracts are about 6 GB, and the upload writes no copy, so 9 GB is half as much again. Nine of that run's jobs brought 3.9 GB in 6 min 46 s together, set-up and upload included, so 6 GB was expected in about 10 minutes; the first run (51468429290) took 15 min 33 s for 6.2 GB. 45 minutes is enough at 2.5 MB/s. (Five hours since 2027-01-01, the amendment below.)
 - **A leg** downloads the artifact, moves its own extracts to `.cache/geofabrik` and deletes the others before the 9 GB disk check. It stops when one of its own is missing, because `maqs build` would ask Geofabrik for it, on every leg. Each leg now reads all of the run's extracts from GitHub's storage, up to 6 GB, for the ones it needs. That costs Geofabrik nothing.
 - **One date.** Downloaded within minutes of each other, the extracts almost always come from the same daily update, which Geofabrik publishes at about 23:30 UTC (seen once, in the `Last-Modified` headers of 2026-12-23). A run started shortly before that can still get two dates, and the regions that merge extracts still refuse the mix.
 
@@ -639,6 +639,12 @@ Read on 2026-12-24: the REST answer for `data-2026-12`, whose 34 assets all have
 - **Sharing through the Actions cache:** the 10 GB limit of the 2026-12-23 amendment.
 
 Read on 2026-12-24: the run's jobs and logs; Geofabrik's post "Download responsibly!" of 2025-09-10 (<https://blog.geofabrik.de/index.php/2025/09/10/download-responsibly/>), which has the sentence quoted above and asks everyone who automates downloads to watch what the script does; and Frederik Ramm's answers in the OSM help forum of July and October 2018 (<https://help.openstreetmap.org/questions/64487/what-is-geofabrik-download-request-rate-limit/>). He gives 40 files per address, refilled at one an hour, as the limit then, not promised for later. A run asks for 26, the thirteen extracts and their MD5 files, and for two more with each retry. His offer of a mail is the only route for a refused address found; Geofabrik's imprint names the same mail address as its general contact. Not run on GitHub yet, so the time a leg needs for the 6 GB is not known.
+
+**Amendment (2027-01-01): the downloads have five hours.** Both runs of 2027-01-01 were cut off at 45 minutes while Geofabrik was still sending, and nothing was published. Run 53065455532, started at 00:55 UTC, had 7 of the 13 extracts, and run 53079389601, the scheduled one at 03:00 UTC, had 2. Geofabrik refused neither; it was slow. `austria` (819 MB) came at 0.45 MB/s and `croatia` (203 MB) at 0.65 MB/s, where run 51468429290 took 15 min 33 s for everything.
+
+- **Why five:** at 0.45 MB/s the 6.2 GB take 3 h 50 min. Five hours is enough at 0.35 MB/s and stays under the six after which GitHub stops a job. A normal run ends as early as before, and minutes on Ubuntu runners are free for a public repository.
+- **The daily update:** a slow run started less than five hours before about 23:30 UTC can cross it and get extracts of two dates. The scheduled run, at 03:00 UTC, has its extracts by shortly after 08:00 at the latest.
+- **Rejected:** more runners, or the extracts in parallel. Both ask Geofabrik for more at once when it is slow already.
 
 ---
 
@@ -2268,11 +2274,160 @@ The weights come from a search over 48 trips (seed `tune-1`), with a prototype o
 - **`line-sort-key` in one layer:** it reads no state, so it costs the same layout, and dashes need layers anyway.
 - **An app's lines for the borders:** the shape twice in memory, above the roads, with VoiceOver and taps of a line.
 
+## 0048 — A region's entry is proposed from the data
+
+**Date:** 2026-12-30 · **Status:** accepted; compared with the eighteen published regions, one region made with it
+
+**Context.** An entry in `regions.yaml` was written by hand: relation ids looked up, bounds rounded, neighbouring extracts picked off a map, row counts multiplied. Of the fourteen of ADR 0037 one was wrong in a way only a trial build showed. Hundreds of regions can't be made like that, and the rules were already written down.
+
+**Decision.** `maqs propose --extract <id>` prints the entry. It reads two things: Geofabrik's index (3.5 MB, kept in `.cache/`) for the extract's id, name and outline, and the administrative borders in the extract. It changes no file; a person reads the entry, settles its comments and pastes it.
+
+| Field | Rule |
+|---|---|
+| `id` | the extract's own id in Geofabrik's index, dashes for slashes, so `georgia` and `us-georgia` differ |
+| `name` | the relation's `name:it` and `name:en`, else its `name`. A country or state whose own border isn't complete is found by the index's ISO code, when the extract has that name too. Else Geofabrik's name, and a comment, where several relations have none together |
+| `bbox` | the relations' bounds, rounded outward to four decimals (ADR 0037) |
+| `clip.admin` | the relations of the highest level that hold 90 % of what the extract's areas hold: the country, or its regions where the country's border isn't complete in the extract. What they leave out is said from 1 % on |
+| `places` | the whole box, with the extracts that another region needs anyway and whose outline meets it (ADRs 0020, 0037) |
+| `areas` | the municipality is one of the `admin_level`s from 5 to 8 that cover 85 % of the land: the deepest where at least half the areas have a `wikidata` tag, else the deepest. Without one there are only the regions of level 4. Left out where it is 8, the default |
+| `terrain_max_zoom` | 11 where no better survey than the 30 m world model covers half the land, and north of 60° N (ADR 0049) |
+| `expect` | with `--report`, 0.6 and 2 times the build's counts, to two digits |
+
+`--admin <relation>` makes a region of a part of an extract, with the id from the relation's name.
+
+**Compared with the published regions.** Each was proposed again from the extracts of 2026-12-29 (`nord-est`: 2026-11-24), and with `--admin` where an extract holds several regions, so there the relations were given and not found. The eighteen entries stay as they are.
+
+| Regions | What differs, and why |
+|---|---|
+| `lombardia`, `liguria`, `toscana`, `slovenia`, `baden-wuerttemberg`, `rheinland-pfalz`, `provence-alpes-cote-d-azur` | nothing |
+| `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige` | up to 0.0001° at a side: their boxes were rounded to the nearest, before ADR 0037. `expect` differs in the second digit, and `veneto`'s `trails` range was drawn narrower |
+| `friuli-venezia-giulia`, `trentino-alto-adige` | the names, which OpenStreetMap spells its own way ("Friuli – Venezia Giulia"), and the second one's id, which its name gives as `trentino-alto-adige-suedtirol` |
+| `triveneto`, `piemonte-valle-d-aosta`, `austria-west`, `austria-east` | id and names: several relations have no name together, so a person gives them one |
+| `veneto`, `friuli-venezia-giulia`, `piemonte-valle-d-aosta`, `austria-east`, `bayern` | one more neighbour, whose outline meets a corner of the box |
+| `rhone-alpes` | nine relations instead of eight, the same land: the Rhône without Lyon and the Lyon metropolis, where the hand-made list has one relation that holds both. Geofabrik writes the name without its accents |
+| `switzerland` | proposed without Liechtenstein, which is an extract of its own; the box is the same |
+| `emilia-romagna` | refused: neither of the two extracts it is made from has its whole border |
+
+For the fourteen regions of ADR 0037 `expect` came out the same to the digit, for the three counts their build report has.
+
+**Consequences.**
+- A person still decides three things, and the comments name them: the name of several relations together, land that no relation holds, and which level is the municipality.
+- That last one is asked wherever two levels cover the land, or one does and another covers a quarter of it, so for nearly every region here but Slovenia. The comment gives each level's count, its share of the land and its share on Wikidata.
+- Coverage alone can't tell a municipality from a settlement: in Croatia level 7 is 555 municipalities and level 8 is 6,754 settlements, and both cover the land. Size can't either: a municipality in Rhineland-Palatinate and a settlement in Croatia are both 8 to 9 km² on average. Wikidata can: it has 83 % of the first and 5 % of the second.
+- The rule was tried on the regions here and on eleven countries, islands and states elsewhere. Croatia, Poland, Portugal, Serbia and the regions in Italy, Austria and Slovenia went through the command; for the others the shares were counted by hand:
+
+| Where | The rule takes | Right? |
+|---|---|---|
+| The published regions, `piemonte-valle-d-aosta`, `emilia-romagna` and `toscana` among them | 8, with 96 to 100 % on Wikidata | yes |
+| Croatia; Poland (2,480 gminas); Shikoku | 7 | yes |
+| Laos, Colorado, Kyrgyzstan, Ecuador; Morocco; Namibia | 6; 8; none | yes |
+| Portugal | 8, the 3,258 parishes, all on Wikidata | no: the 308 municipalities are level 7 |
+| Serbia | 6, the 25 districts | no: the cities are level 7 (34 % of the land) and the other municipalities level 8 (74 %). A person joins them: `areas: { 4: region, 6: district, 7: municipality, 8: municipality }` |
+
+- In the last two the comment asks, and shows every level that covers a quarter of the land, so both of Serbia's. Portugal needs a person's look: nothing in the data tells its parishes from municipalities. A look at the largest names of each level is enough.
+- An extract with one country's code may hold more than the country, as `ireland-and-northern-ireland` does. Where its name is not one of the country's, the entry takes the extract's name and the comment asks for the names.
+- Asked for all of `europe/italy/nord-est`, it lists twenty provinces and says that 5 % of the land is in none: Modena and Rimini miss the border ways of ADR 0037. So an extract of several regions is better proposed region by region.
+- A region over the antimeridian, a whole continent and an extract without a complete border are refused, with the reason.
+- The extract is downloaded whole, as a build needs it anyway. Asking for one that no region uses is one more file from Geofabrik.
+
+**The first region made with it: `croatia`.** Its extract is one that `triveneto` and `slovenia` need already, for their places. It ends its terrain at zoom 11 since ADR 0049; the sizes below are from before. The entry is the command's, without a change: `areas: { 4: region, 7: municipality }` gives 21 counties and 555 municipalities. Zagreb is a county and has no municipality of its own, so a position there has only the county. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
+
+| Basemap | Land cover | Terrain | Trails | Places | Curvature | Boundaries | Total |
+|---|---|---|---|---|---|---|---|
+| 745.9 MB | 13.3 | 500.5 | 6.7 | 24.4 | 63.5 | 11.9 | 1,366.2 |
+
+The tiles are cut by the box, as every region's are, and the country is a crescent: most of Bosnia and Herzegovina is in the file too, without places, roads or areas of its own.
+
+**Rejected.**
+- **Geofabrik's outline as the clip:** it always closes, but a clip is a list of relations today, and the outline runs beyond the border. It is a decision of its own.
+- **The border by ISO code:** the index has codes for countries and American states only, not for the parts of Italy, Germany or France.
+- **Writing into `regions.yaml`:** an id is permanent once released, so a person puts it there.
+
+## 0049 — Terrain ends at zoom 11 where zoom 12 adds little
+
+**Date:** 2026-12-31 · **Status:** accepted (owner decision: two levels of hill detail, and the published regions unchanged); `croatia` built and measured both ways
+
+**Context.** Terrain is Mapterhorn's data. It has surveys of 20 m and better for some countries and the Copernicus 30 m world model everywhere else. All of it is stored to zoom 12, where a pixel is 13 m at 46° N, so zoom 12 of the world model is mostly the model enlarged. It is also the larger part of the file: each zoom has four times the tiles of the one before.
+
+**Decision.** A region has a `terrain_max_zoom`, 12 by default or 11. `maqs propose` sets it by one rule: **12 when a survey better than the world model covers at least half of the region's land south of 60° N, else 11.** It prints the share.
+
+- *Half of the land* decides for a region with both sources, so a strip along a surveyed neighbour changes nothing.
+- *South of 60° N*, because the map's projection makes pixels smaller towards the poles. At 60° a zoom 11 pixel is 19 m, as a zoom 12 one is at the equator.
+- The surveys' outlines come from Mapterhorn's own `coverage.pmtiles`, one zoom of it (6), 0.5 MB for the world, cut once with versatiles into `.cache/mapterhorn/` in about 40 seconds.
+- The share is of the land the region's relations hold, cut at the shore. The sea and the neighbours in the box don't count.
+
+**A neighbour keeps its detail.** A region's files fill its box, and inside the box of an installed region the map never goes online. About 90 % of Slovenia lies in Croatia's box, so zoom 11 alone would take zoom 12 from Slovenia's hills, with signal too. A zoom 11 region therefore has a second terrain file, `<region>-terrain-detail`, with the zoom 12 tiles that touch better-surveyed ground south of 60° N, 13.5 % of Croatia's box.
+
+- `<region>-terrain` is a plain file of zoom 0 to 11 and the other one of zoom 12 alone, each with a header that says so, and the box of the surveyed ground in the second. Both pass `pmtiles verify`, which the build now runs on every tile archive.
+- The manifest lists it under `terrain` with `role: "detail"`. A reader that doesn't know the role skips the entry and has zoom 11 in the whole box, without a hole.
+- The coverage file's version is part of its build key, so new surveys rebuild it, and it alone.
+- No other file needs Mapterhorn's host, `terrain-hd` aside, which no region has today. While that is down the build takes the last release's file, or goes on without one and says so in the build report. One host must not hold back every region's release.
+
+| Installed | Slovenia | The rest of Croatia's box |
+|---|---|---|
+| Only `croatia` | zoom 12 where the survey lies, from Croatia's second file | zoom 11, but zoom 12 on the surveyed Italian side |
+| Only `slovenia` | zoom 12 | online at zoom 12 with signal; without, what was seen before |
+| Both | zoom 12, from Slovenia's file, for its whole box | as with `croatia` alone |
+
+With `croatia` installed, signal changes nothing inside its box.
+
+**What the rule gives.** For the published regions it was run over Geofabrik's outline inside the box, sea included, so the coastal ones have more on land than the table says.
+
+| Regions | Better survey | Zoom |
+|---|---|---|
+| Triveneto, Veneto, Friuli-Venezia Giulia, Trentino-Alto Adige, Lombardy, Piedmont with Aosta, Emilia-Romagna, Austria, Switzerland, Slovenia, Bavaria, Baden-Württemberg, Rhineland-Palatinate, Rhône-Alpes | 86 to 100 % | 12 |
+| Provence, Tuscany, Liguria | 79, 67, 56 % | 12 |
+| **Croatia** | **1 %**, the edge of Slovenia's survey | **11** |
+| Outlines of Poland, Spain, Colorado | 92, 70, 100 % | 12 |
+| Outlines of Serbia, Laos, Ecuador, Morocco, Greece | 0 % | 11 |
+| Finland, Sweden | 88 and 82 %, but 1 and 24 % south of 60° N | 11 |
+
+The eighteen published regions come out at 12, as they are. Their entries, files and build keys don't change.
+
+**Croatia, built both ways** from the same extracts:
+
+| | Zoom 12 | Zoom 11 |
+|---|---|---|
+| Terrain | 500.5 MB | 239.0 MB: 156.4 to zoom 11 and 82.6 for the neighbours' zoom 12 |
+| The whole region | 1,366.2 MB | 1,104.7 MB, by sum |
+| Height at 6,000 random points in the middle of the box, difference between zoom 12 and 11 | | 0.2 m in the median, under 0.8 m for 95 % |
+| Height at 5,000 of the box's peaks and passes, difference between zoom 12 and 11 | | 0.8 m in the median, under 4.7 m for 95 % |
+| Those peaks against the height written in OSM, median difference | 3.2 m | 4.4 m |
+| Ascent of all its hiking trails | 356.6 km | 353.6 km, 0.8 % less |
+
+Pointed summits lose the most, 34 m at the worst of the 5,000. On the map, from about zoom 11.5 on, hills have less fine detail and are shaded a bit stronger.
+
+**The step.** MapLibre's hillshade exaggerates the slopes of a tile more the lower its zoom, by about 1.23 per zoom; the smoother zoom 11 heights take back a part. Slopes came out 16 to 27 % stronger over five places. So there is a step where zoom 11 meets zoom 12. With both regions installed it follows the edge of Slovenia's box, inside Croatia (the row of tiles at 45.40° N, and 16.61° E); with `croatia` alone, the tiles at the edge of the survey, near the border. In drawings of the first with MapLibre GL JS, which shades the same way, it is hard to see at zoom 12 and a faint straight line at 13.5 in the mountains above Rijeka, about 3 of 255 in brightness.
+
+**What readers do.** Each file's header says which zooms it has, and both products go by it, so the layer's version stays 1.
+
+- `MaqsUI` has one terrain source for the whole map, up to the provider's zoom 12. For a tile inside installed regions the gateway tries their files in order until one has it: the highest last zoom first, and of two that end at 12 the one that starts lower. So Slovenia's own zoom 12 comes before Croatia's second file, and of two zoom 11 regions that overlap either one's second file can answer. Where no file has the tile the answer is 204, never an online tile, and MapLibre shades with the zoom 11 tile above it. That 204 is no hole, so a still picture stays complete. This holds for terrain only: a basemap or land cover tile past its file's end leaves the ground blank, and still counts as missing. A picture of the `test` region with its terrain ended at 11 pins it.
+- `MaqsTerrain` takes the second file like any other of a pack, and gives heights from zoom 12 where it has the tile and from zoom 11 beside it. The bands of a profile or a look are an upper limit. It doesn't go online for zoom 12 inside such a region.
+- The pipeline's own heights, for the ascent of trails, come from the first file alone.
+
+**Consequences.**
+- Changing a region's `terrain_max_zoom` later is safe for clients: the region's next build makes a file of the other size, and the build key changes with it.
+- When Mapterhorn takes in a survey of a country, `maqs propose` gives 12 for it, but an entry doesn't change by itself. Delete the file in `.cache/mapterhorn/` first.
+- Package versions from before this decision skip the second file: they draw zoom 11 in the whole box, the neighbours' ground included, and say of a still picture from about map zoom 11.5 on that it is not complete.
+- `terrain-hd` is not affected: it exists only where a survey does.
+
+**Rejected.**
+- **Zoom 11 for the published regions too:** they have surveys, and zoom 11 moves the ground there by more.
+- **A zoom 11 region's terrain cut at its outline:** without signal and without `slovenia`, Slovenia would have no hills at all.
+- **Online tiles for zoom 12 inside a region:** nothing inside a region goes online, and without signal the detail would still be gone.
+- **The zoom 12 tiles in the first file:** with a header that says 11, `pmtiles verify` refuses the file, and a tool that trusts the header never finds them. With one that says 12, readers would take every missing tile for a hole, and heights would fail there.
+- **A build that fails while Mapterhorn is down:** the tiles themselves come from VersaTiles; only the outlines are missing, for a file the region can do without.
+- **The rule at build time:** a region's file would change by itself when Mapterhorn's coverage does. In the entry, a person sees it.
+
 ## 0050 — Each region is renewed once a quarter, a third of them a month
 
-**Date:** 2026-12-31 · **Status:** accepted (owner decision: every three months instead of every month); not yet run on GitHub. Amends 0012 (when the window of an old version ends), 0013 (a run publishes some regions, not all) and 0036 (a manifest may name files of older releases). 0048 and 0049 are in pull requests of their own.
+**Date:** 2026-12-31 · **Status:** accepted (owner decision: every three months instead of every month); not yet run on GitHub. Amends 0012 (when the window of an old version ends), 0013 (a run publishes some regions, not all) and 0036 (a manifest may name files of older releases).
 
-**Context.** Every run built all eighteen regions, every month, and published 13.6 GB of which hardly anything a user notices had changed. The regions are to grow to hundreds, and there is one release job. A run of everything meets limits one after another: by the sizes and times measured on 23 December 2026 (0.75 GB and 0.33 GB of extracts a region) the 45 minutes of the extract job end at about 50 regions, the release job's disk (82 to 87 GB seen free) at about 90 and GitHub's 1,000 files a release at about 110. All three are estimates.
+**Context.** Every run built all eighteen regions, every month, and published 13.6 GB of which hardly anything a user notices had changed. The regions are to grow to hundreds, and there is one release job. A run of everything meets limits one after another, all three estimates from 0.75 GB published and 0.33 GB of extracts a region:
+
+- **The extract job's five hours (0013) at about 50 regions on a slow day.** On 1 January 2027 the thirteen extracts, 6.2 GB, took 1 h 54 min (run 53119659171), so five hours hold about 16 GB. On 23 December 2026 the same set took 15 min 33 s, and at that pace the limit is at about 350 regions. Earlier on 1 January one extract came at 0.45 MB/s; a whole run that slow ends at about 25.
+- **The release job's disk** (82 to 87 GB seen free) at about 90.
+- **GitHub's 1,000 files a release** at about 110, nine files a region, or 100 if every region had a `detail` file too (0049).
 
 Minutes and storage of a quarter, eighteen regions, from the run of 23 December 2026 (185 runner minutes, 163 of them in the regions' legs):
 
@@ -2282,11 +2437,13 @@ Minutes and storage of a quarter, eighteen regions, from the run of 23 December 
 | Every region once a quarter | 185 | 13.6 GB | 13 | 185 min, 13.6 GB |
 | **A third every month** | about 210 | 13.6 GB, and the base pack three times | 30 | about 85 min, 5.8 GB |
 
+With `croatia` (0048) there are nineteen regions. A third is then seven, the three runs download 9, 12 and 11 extracts, and the largest run publishes 6.7 GB, by the sizes of `data-2027-01`; its runner minutes stay about the same. On a day as slow as 1 January it takes about an hour and a half longer.
+
 The third costs some 25 minutes more, all of them for extracts that regions of two months share. Standard runners are free on a public repository, so what counts is the size of a run, not the sum.
 
 **Decision.**
 - **A scheduled run builds the third of the regions that was built longest ago** (`maqs/schedule.py`), and publishes a manifest that lists all of them. The cron stays monthly. Three runs renew everything. With hundreds of regions the same rule runs more often, 26 times a quarter for instance, with a larger number and a different cron; nothing is undone.
-- **The queue is the latest manifest.** A region's age is the newest `data_date` of its files. No list says which month a region belongs to, so none has to be kept or balanced. The eighteen, all built on 1 January, spread over February, March and April by themselves.
+- **The queue is the latest manifest.** A region's age is the newest `data_date` of its files. No list says which month a region belongs to, so none has to be kept or balanced. The eighteen, all built on 1 January 2027, spread over February, March and April by themselves, with `croatia` on top in February.
 - **A region the run didn't build keeps its entries as they are,** URL included. Its files stay on the release that has them, so nothing is uploaded again and no checksum changes; clients compare checksums, so no released app needs to change. The format always allowed this, because every entry has a `url` of its own.
 - **A new region doesn't wait:** one no release has is due in the next scheduled run, on top of the third, or at once by hand. When it can't be built, the release goes out without it and the run ends red. Every other failed leg still stops the release: leaving out a region that is published would take it from the catalogue.
 - **By hand at any time:** `-f region=<id> -f publish=true` publishes one region out of turn, `-f region=all -f publish=true` all of them, `-f region=base -f publish=true` the base packs. Without `publish` a dispatch with a region only builds, as before.
@@ -2300,6 +2457,7 @@ The third costs some 25 minutes more, all of them for extracts that regions of t
 - A region's data is up to three months old, and four when its run fails and the next month makes up for it. Two neighbours can be three months apart, so near a shared border one can show a road the other doesn't have yet, and where a border was redrawn a position can be in two municipalities, or in none.
 - **An old release can hold files in use.** One may be deleted only when neither the latest manifest nor the one before it names it ([`architecture.md`](architecture.md#data-releases)). The workflow deletes none.
 - **A new region's extract** that can't be downloaded still stops a scheduled run, because one job downloads them all (0013). A run by hand for another region doesn't ask for it.
+- **A region built while Mapterhorn is down** and without an earlier `detail` file to take (0049) goes without until its next build, which is now up to three months later instead of one. `croatia` can meet that in February. Publishing the region by hand once the host answers is the short way.
 - A schema change reaches the regions over a quarter. When it can't wait, `region=all`.
 - A changed box or name in `config/regions.yaml` reaches the manifest with the region's next build, together with the files it describes.
 - **A second run in a month shares the month's release.** Regions that release doesn't have yet are only added. One it already has is replaced file by file, with the short window in which the live manifest names a replaced file, as 0013 describes for a re-run.

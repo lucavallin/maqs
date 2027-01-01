@@ -59,7 +59,7 @@ def test_loads_the_real_config():
     assert "test" in cfg.region_ids(include_fixtures=True)
 
 
-# The regions of ADR 0009, then those of ADR 0037. A released id is permanent.
+# The regions of ADR 0009, of ADR 0037 and of ADR 0048, in that order. A released id is permanent.
 LAUNCH_REGIONS = ["triveneto", "veneto", "friuli-venezia-giulia", "trentino-alto-adige"]
 NEW_REGIONS = [
     "lombardia",
@@ -76,6 +76,7 @@ NEW_REGIONS = [
     "rheinland-pfalz",
     "rhone-alpes",
     "provence-alpes-cote-d-azur",
+    "croatia",
 ]
 
 
@@ -87,7 +88,7 @@ def test_the_published_regions():
         assert region.clip and region.clip["admin"], region.id
         assert region.places_extent == "bbox", region.id
         # a neighbour nothing else is cut from would be one more download (ADR 0037)
-        strangers = set(region.places_neighbours) - own_extracts - {"europe/croatia"}
+        strangers = set(region.places_neighbours) - own_extracts
         assert not strangers, region.id
 
 
@@ -103,6 +104,12 @@ def test_real_config_builds_the_test_fixture_without_a_tile_border():
     cfg = load_config(REAL)
     assert cfg.region("test").bbox_border == 0
     assert cfg.region("veneto").bbox_border == 1
+
+
+def test_only_croatia_ends_its_terrain_at_zoom_11():
+    """ADR 0049: every region published before the rule keeps its zoom 12, and so its file."""
+    regions = load_config(REAL).regions
+    assert {r.id for r in regions if r.terrain_max_zoom != 12} == {"croatia"}
 
 
 def test_explicit_bbox_border(tmp_path):
@@ -342,6 +349,11 @@ def _region_with(line: str) -> str:
             id="region-hd-max-zoom-true",
         ),
         pytest.param(
+            _region_with("terrain_max_zoom: 13"),
+            "region 'a': terrain_max_zoom: 13 is not one of [11, 12]",
+            id="region-terrain-max-zoom-13",
+        ),
+        pytest.param(
             MINIMAL.replace("id: a", "id: all"),
             "region id 'all' is reserved",
             id="region-all",
@@ -556,7 +568,7 @@ def test_expect_rejects_bad_shapes(tmp_path, expect, message):
 
 def test_real_config_expects_a_count_of_every_layer_of_every_region():
     regions = [r for r in load_config(REAL).regions if not r.fixture]
-    assert len(regions) == 18
+    assert len(regions) == 19
     layers = {"trails", "places", "curvature_segments", "areas", "road_pieces"}
     assert {r.id: set(r.expect) for r in regions} == {r.id: layers for r in regions}
 

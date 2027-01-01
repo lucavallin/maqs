@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from maqs import validate
+from maqs import tools, validate
 from maqs.places.step import PlacesStep
 from maqs.pmtiles_header import write_bounds
 from maqs.pmtiles_reader import zxy_to_tile_id
@@ -576,3 +576,54 @@ def test_every_committed_fixture_archive_passes_validation(tmp_path, make_step, 
     ctx = region_ctx(tmp_path)
     fixture = FIXTURES / name
     assert validate_output(fixture, make_step(ctx).expectation(ctx, fixture)).file == name
+
+
+VERIFY = validate.verify_failures
+
+
+def test_an_archive_the_formats_own_check_refuses_is_refused(tmp_path, monkeypatch):
+    """`pmtiles verify` says why, whatever our own checks think of the file."""
+    path = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=14)
+    ran = []
+
+    def refuse(argv, **kw):
+        ran.append([str(arg) for arg in argv])
+        raise tools.ToolError(ran[-1], 1, "header MaxZoom=11 does not match max tile z 12")
+
+    monkeypatch.setattr(validate, "verify_failures", VERIFY)
+    monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/usr/bin/{name}"))
+    monkeypatch.setattr(tools, "run", refuse)
+    with pytest.raises(ValidationError, match="pmtiles verify: .*does not match max tile z 12"):
+        validate_output(path, BASEMAP)
+    assert ran == [["/usr/bin/pmtiles", "verify", str(path)]]
+
+
+def test_an_archive_nothing_can_verify_is_refused(tmp_path, monkeypatch):
+    path = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=14)
+
+    def missing(name):
+        raise tools.ToolMissing(name)
+
+    monkeypatch.setattr(validate, "verify_failures", VERIFY)
+    monkeypatch.setattr(tools, "find_tool", missing)
+    with pytest.raises(ValidationError, match="pmtiles not found"):
+        validate_output(path, BASEMAP)
+
+
+@pytest.mark.parametrize(
+    ("bbox", "ok"),
+    [
+        ((12.21, 46.08, 12.29, 46.13), True),
+        ((12.22, 46.09, 12.28, 46.12), True),
+        ((12.20, 46.09, 12.28, 46.12), False),
+        ((12.22, 46.09, 12.28, 46.14), False),
+    ],
+)
+def test_a_file_for_a_part_of_a_region_lies_inside_its_box(tmp_path, bbox, ok):
+    path = write_pmtiles(tmp_path / "a.pmtiles", max_zoom=14, bbox=bbox)
+    expect = dataclasses.replace(BASEMAP, within=(12.21, 46.08, 12.29, 46.13))
+    if ok:
+        validate_output(path, expect)
+    else:
+        with pytest.raises(ValidationError, match="expected them inside"):
+            validate_output(path, expect)

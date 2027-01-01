@@ -6,10 +6,13 @@ import functools
 import gzip
 import io
 import json
+import math
 import struct
 from pathlib import Path
 
 from PIL import Image
+
+from maqs.pmtiles_reader import zxy_to_tile_id
 
 
 def _varint(value: int) -> bytes:
@@ -116,3 +119,72 @@ def write_pmtiles(
     assert len(header) == 127, len(header)
     path.write_bytes(bytes(header) + root + meta + tile_data)
     return path
+
+
+def _message(*fields: tuple[int, int | bytes]) -> bytes:
+    """A protocol buffer message: a varint for a number, a length and the bytes for bytes."""
+    out = b""
+    for number, value in fields:
+        if isinstance(value, int):
+            out += _varint(number << 3) + _varint(value)
+        else:
+            out += _varint(number << 3 | 2) + _varint(len(value)) + value
+    return out
+
+
+def coverage_feature(source: int, *rings: list[tuple[int, int]]) -> bytes:
+    """A polygon feature with the layer's `source` value of that index, from rings in tile units
+    without the closing point: clockwise on the screen for an outer one."""
+    commands: list[int] = []
+    across = down = 0
+    for ring in rings:
+        steps = []
+        for x, y in ring:
+            steps += [_zigzag(x - across), _zigzag(y - down)]
+            across, down = x, y
+        commands += [1 << 3 | 1, *steps[:2], (len(ring) - 1) << 3 | 2, *steps[2:], 1 << 3 | 7]
+    geometry = b"".join(_varint(value) for value in commands)
+    return _message((2, _varint(0) + _varint(source)), (3, 3), (4, geometry))
+
+
+def coverage_tile(sources: list[str], features: list[bytes]) -> bytes:
+    """One vector tile in the shape of Mapterhorn's coverage."""
+    values = [(4, _message((1, name.encode()))) for name in sources]
+    layer = _message(
+        (15, 2), (1, b"coverage"), *((2, f) for f in features), (3, b"source"), *values, (5, 4096)
+    )
+    return _message((3, layer))
+
+
+def _zigzag(value: int) -> int:
+    return value << 1 if value >= 0 else (-value << 1) - 1
+
+
+def write_coverage(path: Path, **boxes: tuple[float, float, float, float]) -> Path:
+    """Mapterhorn's coverage at zoom 6 with one box in degrees for each source; the world model
+    is everywhere."""
+    side = 64 * 4096
+
+    def pixel(lon: float, lat: float) -> tuple[int, int]:
+        y = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2
+        return round((lon + 180) / 360 * side), round(y * side)
+
+    tiles: dict[tuple[int, int], list[bytes]] = {}
+    for index, (west, south, east, north) in enumerate([(0, 30, 40, 70), *boxes.values()]):
+        left, top = pixel(west, north)
+        right, bottom = pixel(east, south)
+        for x in range(left // 4096, (right - 1) // 4096 + 1):
+            for y in range(top // 4096, (bottom - 1) // 4096 + 1):
+                a, c = (min(max(v - x * 4096, 0), 4096) for v in (left, right))
+                b, d = (min(max(v - y * 4096, 0), 4096) for v in (top, bottom))
+                ring = [(a, b), (c, b), (c, d), (a, d)]
+                tiles.setdefault((x, y), []).append(coverage_feature(index, ring))
+    return write_pmtiles(
+        path,
+        min_zoom=6,
+        max_zoom=6,
+        tiles=[
+            (zxy_to_tile_id(6, x, y), coverage_tile(["glo30", *boxes], features))
+            for (x, y), features in tiles.items()
+        ],
+    )

@@ -204,6 +204,49 @@ extension SharedGatewaySuite {
             #expect(server.requests.isEmpty)
         }
 
+        /// Two regions whose terrain ends at zoom 11, each with a second file for some of zoom 12 (ADR 0049): every tile
+        /// comes from the file that has it, and where none does the answer is that there is none, not a hole.
+        @Test func aTileTheFirstFileLacksComesFromTheNextOne() async throws {
+            let first = Self.tile(.terrain, z: 12, lon: 12.20, lat: 46.07)
+            let second = TileRequest(layer: .terrain, z: 12, x: first.x + 1, y: first.y)
+            let neither = TileRequest(layer: .terrain, z: 12, x: first.x, y: first.y + 1)
+            let above = Self.tile(.terrain, z: 11, lon: 12.20, lat: 46.07)
+            func region(_ id: String, _ tile: TileRequest) throws -> InstalledRegion {
+                let archives = try [(above, 0...11), (tile, 12...12)].map { tile, zooms in
+                    let url = try writeArchive("\(id)-\(tile.z).pmtiles", [(tile, Data("\(id)-\(tile.z)".utf8))])
+                    return LocalArchive(pack: .region(id), layer: .terrain, url: url, minZoom: zooms.lowerBound,
+                                        maxZoom: zooms.upperBound, bounds: Self.regionBox, dataDate: nil)
+                }
+                return InstalledRegion(id: id, bbox: Self.regionBox, archives: archives)
+            }
+            configure()
+            let regions = [try region("a", first), try region("b", second)]
+            GatewayState.shared.setTable(RoutingTable(regions: regions, basePacks: []))
+            #expect(try await get(first).0 == Data("a-12".utf8))
+            #expect(try await get(second).0 == Data("b-12".utf8))
+            #expect(try await get(above).0 == Data("a-11".utf8))
+            let (_, response) = try await get(neither)
+            #expect(response.statusCode == 204)
+            #expect(counters.empty == 1 && counters.failed == 0)
+            #expect(server.requests.isEmpty)
+        }
+
+        @Test func aFileThatCannotBeReadLeavesTheTileToTheNextOne() async throws {
+            let corrupt = directory.url.appending(path: "corrupt.pmtiles")
+            try Data(repeating: 7, count: 300).write(to: corrupt)
+            let good = try writeArchive("good.pmtiles", [(Self.inside, Data("tile".utf8))])
+            let regions = [("a", corrupt), ("b", good)].map { id, url in
+                InstalledRegion(id: id, bbox: Self.regionBox,
+                                archives: [Self.archive(.region(id), url, bounds: Self.regionBox)])
+            }
+            configure()
+            GatewayState.shared.setTable(RoutingTable(regions: regions, basePacks: []))
+            #expect(try await get(Self.inside).0 == Data("tile".utf8))
+            // The good file lacks this one, and the corrupt one may have had it.
+            #expect(try await get(Self.insideOther).1.statusCode == 204)
+            #expect(counters.failed == 1 && counters.empty == 0)
+        }
+
         @Test func anUnreadableArchiveAnswersEmptyAndCountsAFailure() async throws {
             let url = directory.url.appending(path: "corrupt.pmtiles")
             try Data(repeating: 7, count: 300).write(to: url)

@@ -60,6 +60,7 @@ AREA_LEVEL_NAMES: tuple[str, ...] = ("region", "district", "municipality")
 # the levels has no such areas.
 DEFAULT_AREA_LEVELS: dict[int, str] = {4: "region", 6: "district", 8: "municipality"}
 MAX_ADMIN_LEVEL = 12
+DEFAULT_TERRAIN_MAX_ZOOM = 12
 
 
 class ConfigError(ValueError):
@@ -102,6 +103,8 @@ class Region:
     places_neighbours: tuple[str, ...] = ()
     # OSM admin_level -> one of AREA_LEVEL_NAMES.
     area_levels: dict[int, str] = field(default_factory=lambda: dict(DEFAULT_AREA_LEVELS))
+    # 11 where zoom 12 would only enlarge the 30 m world model, and north of 60 N (ADR 0049).
+    terrain_max_zoom: int = DEFAULT_TERRAIN_MAX_ZOOM
 
     @property
     def extracts(self) -> tuple[str, ...]:
@@ -228,6 +231,7 @@ def _parse_region(raw: dict) -> Region:
         places_extent=places_extent,
         places_neighbours=places_neighbours,
         area_levels=_parse_areas(raw.get("areas"), where),
+        terrain_max_zoom=raw.get("terrain_max_zoom", DEFAULT_TERRAIN_MAX_ZOOM),
     )
 
 

@@ -8,14 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from maqs.boundaries.step import BoundariesStep
-from maqs.config import Config
+from maqs.config import DEFAULT_TERRAIN_MAX_ZOOM, Config
 from maqs.context import BASE_TARGET, BuildContext
 from maqs.curvature.step import CurvatureStep
 from maqs.places.step import PlacesStep
 from maqs.report import build_report, report_path, write_report
 from maqs.steps.base import Step, StepResult, run_step
 from maqs.steps.terrain_hd import TerrainHDStep
-from maqs.steps.tiles import TILE_STEPS, BasePackStep
+from maqs.steps.tiles import TILE_STEPS, BasePackStep, TerrainDetailStep
 from maqs.trails.step import TrailsStep
 from maqs.validate import TEST_REGION_WARN
 
@@ -93,6 +93,16 @@ def _fixture_warning(ctx: BuildContext, results: list[StepResult]) -> str | None
     )
 
 
+def _region_steps(ctx: BuildContext, layers: Sequence[str]) -> list[Step]:
+    """The steps of `layers`, and with terrain that ends early the one for its finer part."""
+    steps: list[Step] = []
+    for name in layers:
+        steps.append(LAYER_STEPS[name]())
+        if name == "terrain" and ctx.require_region().terrain_max_zoom < DEFAULT_TERRAIN_MAX_ZOOM:
+            steps.append(TerrainDetailStep())
+    return steps
+
+
 def run_build(
     contexts: Sequence[BuildContext],
     *,
@@ -109,7 +119,7 @@ def run_build(
         steps: list[Step] = (
             [BasePackStep(p) for p in ctx.config.base_packs]
             if ctx.region is None
-            else [LAYER_STEPS[name]() for name in layers]
+            else _region_steps(ctx, layers)
         )
         results = [run_step(step, ctx) for step in steps]
         report = build_report(ctx.label, results, tool_versions)

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import shapely
+
 from maqs import reuse, tools
-from maqs.config import BasePack, Bbox, Region
+from maqs.config import DEFAULT_TERRAIN_MAX_ZOOM, BasePack, Bbox, Region
 from maqs.context import BuildContext
-from maqs.layers import LAYER_SCHEMA_VERSION, output_name
+from maqs.layers import DETAIL_ROLE, LAYER_SCHEMA_VERSION, output_name
 from maqs.pmtiles_header import PMTilesError, write_bounds
-from maqs.steps.base import Step, StepError, StepOutcome
+from maqs.steps.base import SourceDownError, Step, StepError, StepOutcome
+from maqs.surveys import COVERAGE_URL, fetch_coverage, finer_ground
 from maqs.validate import BASE_PACK_CAP, SIZE_CAP, Expectation
 
 OSM_SOURCE = "https://download.versatiles.org/osm-vector/osm-vector.versatiles"
@@ -22,7 +25,7 @@ LANDCOVER_SOURCE = "https://download.versatiles.org/landcover-vector/landcover-v
 ELEVATION_SOURCE = "https://download.versatiles.org/elevation-raster/elevation-raster.versatiles"
 BASEMAP_MAX_ZOOM = 14
 LANDCOVER_MAX_ZOOM = 10
-TERRAIN_MAX_ZOOM = 12
+TERRAIN_TILE_TYPES = frozenset({"webp", "png"})
 
 
 def format_bbox(bbox: Bbox) -> str:
@@ -70,6 +73,9 @@ class _VersatilesStep(Step):
     def outputs(self, ctx: BuildContext) -> list[Path]:
         return [ctx.out_dir / output_name(self._file_label(ctx), self.layer, "pmtiles")]
 
+    def _max_zoom(self, ctx: BuildContext) -> int:
+        return self.max_zoom
+
     def _arguments(self, ctx: BuildContext) -> list[str]:
         """The command and its options, for `argv` and `build_key` alike, so neither can change
         without the other; the source and the output path follow them."""
@@ -78,7 +84,7 @@ class _VersatilesStep(Step):
             "--bbox",
             format_bbox(self._box(ctx)),
             *self._border(ctx),
-            *(["--max-zoom", str(self.max_zoom)] if self.cap_zoom else []),
+            *(["--max-zoom", str(self._max_zoom(ctx))] if self.cap_zoom else []),
             *(["--compress", "gzip"] if self.recompress else []),
         ]
 
@@ -112,7 +118,7 @@ class _VersatilesStep(Step):
     def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
         return Expectation(
             0,
-            self.max_zoom,
+            self._max_zoom(ctx),
             self.tile_types,
             self.size_cap,
             source=self.source,
@@ -155,15 +161,93 @@ class LandcoverStep(_VersatilesStep):
 
 
 class TerrainStep(_VersatilesStep):
-    """Terrarium tiles from VersaTiles' elevation container, capped at z12, not recompressed."""
+    """Terrarium tiles from VersaTiles' elevation container, not recompressed, up to the region's
+    `terrain_max_zoom` (ADR 0049)."""
 
     name = layer = "terrain"
     source = ELEVATION_SOURCE
-    max_zoom = TERRAIN_MAX_ZOOM
-    tile_types = frozenset({"webp", "png"})
+    tile_types = TERRAIN_TILE_TYPES
     cap_zoom = True
     recompress = False
     terrarium = True
+
+    def _max_zoom(self, ctx: BuildContext) -> int:
+        return ctx.require_region().terrain_max_zoom
+
+
+class TerrainDetailStep(Step):
+    """The zoom 12 tiles over better-surveyed ground, for a region whose terrain ends at zoom 11.
+
+    The box of a region without a survey holds a part of a neighbour that has one, and an installed
+    region answers for its whole box, so without this file it would take the neighbour's detail
+    (ADR 0049). Its header has the box of that ground. The outlines are Mapterhorn's, and a region
+    can do without this file: while that host is down it goes on with its last one, or without.
+    """
+
+    name = f"terrain-{DETAIL_ROLE}"
+    layer = "terrain"
+
+    def outputs(self, ctx: BuildContext) -> list[Path]:
+        """The one file of role `DETAIL_ROLE`."""
+        return [ctx.out_dir / output_name(ctx.label, self.layer, "pmtiles", DETAIL_ROLE)]
+
+    def expectation(self, ctx: BuildContext, output: Path) -> Expectation:
+        """Zoom 12 alone, somewhere in the region's box."""
+        return Expectation(
+            DEFAULT_TERRAIN_MAX_ZOOM,
+            DEFAULT_TERRAIN_MAX_ZOOM,
+            TERRAIN_TILE_TYPES,
+            source=ELEVATION_SOURCE,
+            terrarium=True,
+            within=ctx.require_region().bbox,
+        )
+
+    def build_key(self, ctx: BuildContext) -> str | None:
+        """New elevations, new outlines or another box cut the file again."""
+        version = reuse.source_version(ELEVATION_SOURCE)
+        surveys = reuse.source_version(COVERAGE_URL)
+        if version is None or surveys is None:
+            return None
+        return reuse.build_key(
+            layer=self.layer,
+            schema_version=LAYER_SCHEMA_VERSION[self.layer],
+            source=ELEVATION_SOURCE,
+            version=version,
+            settings=[
+                f"zoom {DEFAULT_TERRAIN_MAX_ZOOM} over the surveys of {surveys}",
+                format_bbox(ctx.require_region().bbox),
+                *(f"{tool} {tools.PINS[tool]}" for tool in ("versatiles", "pmtiles")),
+            ],
+        )
+
+    def build(self, ctx: BuildContext) -> StepOutcome:
+        """Cut the ground's box and then its outline; nothing where no survey reaches the box."""
+        try:
+            ground = finer_ground(fetch_coverage(ctx.cache), ctx.require_region().bbox)
+        except (tools.ToolError, PMTilesError) as exc:
+            raise SourceDownError(f"no outlines of Mapterhorn's surveys: {exc}") from exc
+        if ground.is_empty:
+            return StepOutcome(omitted=True)
+        out = self.outputs(ctx)[0]
+        part = out.with_name(f"{out.stem}.part{out.suffix}")
+        # versatiles cuts by a box only, and pmtiles by an outline, but not from a .versatiles file.
+        boxed, outline = part.with_suffix(".box.pmtiles"), part.with_suffix(".geojson")
+        zoom = str(DEFAULT_TERRAIN_MAX_ZOOM)
+        box, zooms = format_bbox(ground.bounds), ["--min-zoom", zoom, "--max-zoom", zoom]
+        versatiles, pmtiles = (str(tools.find_tool(name)) for name in ("versatiles", "pmtiles"))
+        command = [versatiles, "convert", "--bbox", box, *zooms, ELEVATION_SOURCE, str(boxed)]
+        try:
+            outline.write_text(shapely.to_geojson(ground), encoding="utf-8")
+            tools.run(command)
+            tools.run([pmtiles, "extract", boxed, part, f"--region={outline}"])
+            write_bounds(part, ground.bounds)
+            part.replace(out)
+        except PMTilesError as exc:
+            raise StepError(f"pmtiles wrote no readable archive: {exc}") from exc
+        finally:
+            for path in (outline, boxed, part):
+                path.unlink(missing_ok=True)
+        return StepOutcome(command)
 
 
 class BasePackStep(_VersatilesStep):

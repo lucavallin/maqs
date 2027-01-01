@@ -4,7 +4,8 @@ import Foundation
 public struct InstalledFile: Sendable, Equatable {
     /// The file on disk.
     public let url: URL
-    /// `nil` for the main file, `"overlay"` for the tile file of trails and places.
+    /// `nil` for the main file, `"overlay"` for the tile file of trails and places, `"detail"` for a second terrain file
+    /// that holds a finer zoom for a part of the region.
     public let role: String?
     /// The `layer_schema_version` the file was written with.
     public let schemaVersion: Int

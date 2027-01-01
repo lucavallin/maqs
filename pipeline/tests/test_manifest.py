@@ -19,7 +19,7 @@ from maqs.manifest import (
 from maqs.release import damaged_files
 from maqs.schedule import due_regions
 from maqs.schemas import SchemaError, validate
-from tests.manifest_fixtures import base_report, output, region_report, write_dist
+from tests.manifest_fixtures import base_report, output, region_report, step, write_dist
 from tests.test_release import published
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -769,3 +769,59 @@ def test_a_bump_carries_files_older_than_the_release_before(cfg, tmp_path, full_
     )
     december = build_manifest(cfg, bumped_dist, "data-2026-12", previous=november, now=NOW)
     assert _trails(december) == [(2, "data-2026-12")] * 2 + [(1, "data-2026-10")] * 2
+
+
+def test_the_finer_part_of_the_terrain_is_listed_after_it_with_its_role(cfg, tmp_path):
+    """Readers from before the role skip the entry, and any reader finds the main file first."""
+    dist = tmp_path / "dist"
+    reports = _reports()
+    main = output("croatia", "terrain", "pmtiles", ts=None)
+    detail = {**main, "file": "croatia-terrain-detail.v1.pmtiles", "build_key": "ab" * 32}
+    for one in reports["croatia"]["steps"]:
+        if one["name"] == "terrain":
+            one["outputs"] = [detail, main]
+    write_dist(dist, reports)
+    manifest = build_manifest(cfg, dist, "data-2026-11", now=NOW)
+    (croatia,) = [r for r in manifest["regions"] if r["id"] == "croatia"]
+    entries = croatia["layers"]["terrain"]
+    assert [(e["file"], e.get("role")) for e in entries] == [
+        ("croatia-terrain.v1.pmtiles", None),
+        ("croatia-terrain-detail.v1.pmtiles", "detail"),
+    ]
+    assert entries[1]["url"].endswith("/data-2026-11/croatia-terrain-detail.v1.pmtiles")
+
+
+def test_a_region_built_without_its_finer_part_is_published(cfg, tmp_path):
+    dist = tmp_path / "dist"
+    reports = _reports()
+    reports["croatia"]["steps"].append(step("terrain-detail", [], status="omitted"))
+    write_dist(dist, reports)
+    manifest = build_manifest(cfg, dist, "data-2026-11", now=NOW)
+    (croatia,) = [r for r in manifest["regions"] if r["id"] == "croatia"]
+    assert len(croatia["layers"]["terrain"]) == 1
+
+
+def _croatia(status):
+    """Croatia's report with its finer terrain: built, or left out while its source was down."""
+    report = region_report("croatia")
+    main = output("croatia", "terrain", "pmtiles", ts=None)
+    detail = {**main, "file": "croatia-terrain-detail.v1.pmtiles"}
+    outputs = [detail] if status == "built" else []
+    report["steps"].append(step("terrain-detail", outputs, status=status))
+    return report
+
+
+def test_the_finer_part_stays_with_a_kept_region_and_goes_with_a_build_without_it(cfg, tmp_path):
+    """Nothing carries it over: it has the version of the terrain that replaced it."""
+    first = write_dist(tmp_path / "first", _reports() | {"croatia": _croatia("built")})
+    october = build_manifest(cfg, first, "data-2026-10", now=NOW)
+    files = ["croatia-terrain.v1.pmtiles", "croatia-terrain-detail.v1.pmtiles"]
+    november = build_manifest(
+        cfg, only(tmp_path, "november", "veneto"), "data-2026-11", previous=october, now=NOW
+    )
+    assert by_id(november)["croatia"] == by_id(october)["croatia"]
+    assert [e["file"] for e in by_id(november)["croatia"]["layers"]["terrain"]] == files
+
+    without = only(tmp_path, "december", reports={"croatia": _croatia("omitted")})
+    december = build_manifest(cfg, without, "data-2026-12", previous=november, now=NOW)
+    assert [e["file"] for e in by_id(december)["croatia"]["layers"]["terrain"]] == files[:1]
