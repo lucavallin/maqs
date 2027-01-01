@@ -24,7 +24,7 @@ public enum PlaceKind: Sendable, Hashable {
     case village
     /// A named hamlet.
     case hamlet
-    /// A named isolated dwelling.
+    /// A named isolated dwelling, in files of releases up to `data-2027-01`. Later builds leave single homes out.
     case isolatedDwelling
     /// A kind this version of the package does not know, as the file spells it, so a newer file still reads.
     case other(String)

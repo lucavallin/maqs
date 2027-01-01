@@ -34,7 +34,7 @@ import Testing
 
     @Test("case is ignored")
     func caseIgnored() async throws {
-        #expect(try await fixturePlaces().search("COL CANIL").map(\.featureID) == [23])
+        #expect(try await fixturePlaces().search("COL CANIL").map(\.featureID) == [22])
     }
 
     @Test("accents are ignored, in the text and in the names")
@@ -120,8 +120,8 @@ import Testing
     @Test("results come highest rank_score first, ties by feature id")
     func order() async throws {
         let found = try await fixturePlaces().search("col")
-        #expect(found.map(\.featureID) == [23, 15, 20, 16, 26])
-        #expect(try await fixturePlaces().search("nevegal").map(\.featureID) == [12, 21])
+        #expect(found.map(\.featureID) == [22, 15, 19, 16, 24])
+        #expect(try await fixturePlaces().search("nevegal").map(\.featureID) == [12, 20])
     }
 
     @Test("kinds keeps only those kinds; an empty set finds nothing")
@@ -129,13 +129,13 @@ import Testing
         let places = try fixturePlaces()
         #expect(try await places.search("c", kinds: [.village]).map(\.featureID) == [1, 2, 11, 6])
         #expect(try await places.search("c", kinds: [.peak, .village]).map(\.featureID)
-            == [23, 15, 1, 2, 11, 20, 16, 6, 26])
+            == [22, 15, 1, 2, 11, 19, 16, 6, 24])
         #expect(try await places.search("c", kinds: []).isEmpty)
     }
 
     @Test("the limit keeps the most notable")
     func limit() async throws {
-        #expect(try await fixturePlaces().search("c", limit: 2).map(\.featureID) == [23, 15])
+        #expect(try await fixturePlaces().search("c", limit: 2).map(\.featureID) == [22, 15])
     }
 
     @Test("a limit of 1 or 500 is accepted")

@@ -28,7 +28,7 @@ PLACE_FILTERS: tuple[str, ...] = (
     "n/mountain_pass=yes",
     "n/tourism=alpine_hut,wilderness_hut",
     "n/amenity=shelter",
-    "n/place=city,town,village,hamlet,isolated_dwelling",
+    "n/place=city,town,village,hamlet",
 )
 PLACES_MIN_ZOOM = 8
 PLACES_MAX_ZOOM = 14
@@ -51,7 +51,8 @@ def place_kind(tags: Mapping[str, str]) -> str | None:
     if tags.get("amenity") == "shelter":
         return "shelter"
     place = tags.get("place")
-    if place in ("city", "town", "village", "hamlet", "isolated_dwelling") and tags.get("name"):
+    # Not isolated_dwelling or farm: a single home's name and position say where somebody lives.
+    if place in ("city", "town", "village", "hamlet") and tags.get("name"):
         return place
     return None
 

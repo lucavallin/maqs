@@ -279,7 +279,7 @@ import Testing
         let places = try Places(files: [Fixtures.url("test/test-places.v1.sqlite")])
         let start = CLLocationCoordinate2D(latitude: 46.10, longitude: 12.25)
         let found = try await places.places(in: cone(0, halfAngle: 180, from: start), kinds: [.peak])
-        #expect(found.map(\.place.featureID) == [15, 27, 26, 23, 20, 16, 24])
+        #expect(found.map(\.place.featureID) == [15, 25, 24, 22, 19, 16, 23])
         for result in found {
             #expect(result.distance == Geodesy.distance(start, result.place.coordinate))
             #expect(result.bearing == Geodesy.initialBearing(from: start, to: result.place.coordinate))
