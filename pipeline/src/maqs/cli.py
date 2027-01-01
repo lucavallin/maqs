@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 import click
@@ -22,11 +22,14 @@ from maqs.release import (
     ReleaseStateError,
     carried_count,
     choose_previous,
+    damaged_files,
     local_assets,
     plan_uploads,
     release_notes,
 )
+from maqs.schedule import due_regions
 from maqs.schemas import SchemaError, validate
+from maqs.steps.base import StepResult
 from maqs.tools import ToolError, ToolMissing, check_tools
 
 # Every layer the manifest requires of a region; terrain-hd is opt-in.
@@ -107,8 +110,17 @@ def _join(values: Iterable[object]) -> str:
     return ",".join(str(v) for v in values)
 
 
-def _regions_json(cfg: Config) -> dict:
-    """The machine-readable region list the release workflow builds its matrix from."""
+def _regions_json(cfg: Config, previous: dict | None, damaged: Collection[str]) -> dict:
+    """The machine-readable region list the release workflow builds its matrix from.
+
+    `due`: the next scheduled run builds it (`maqs.schedule`). `needed`: every run that publishes
+    does, because the next manifest can't take it from `previous`, whose files of it are `damaged`
+    or which isn't there. `new`: `previous` doesn't have it, so a release can go out without it.
+    A fixture is none of them.
+    """
+    ids = cfg.region_ids(include_fixtures=False)
+    due = due_regions(ids, previous, damaged)
+    published = {r["id"] for r in previous["regions"]} if previous else set()
     return {
         "regions": [
             {
@@ -117,6 +129,9 @@ def _regions_json(cfg: Config) -> dict:
                 "name": {"it": r.name["it"], "en": r.name["en"]},
                 "bbox": list(r.bbox),
                 "extracts": [*r.extracts, *r.places_neighbours],
+                "due": r.id in due,
+                "needed": r.id in ids and (previous is None or r.id in damaged),
+                "new": r.id in ids and previous is not None and r.id not in published,
             }
             for r in cfg.regions
         ],
@@ -129,12 +144,33 @@ def _regions_json(cfg: Config) -> dict:
 
 @main.command()
 @click.option("--json", "as_json", is_flag=True, help="Machine-readable output for the workflows.")
+@click.option(
+    "--previous",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="The latest published manifest, for --json to say which regions are due.",
+)
+@click.option(
+    "--releases",
+    "releases_file",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="With --previous: the repository's releases as `maqs previous-manifest` takes them. A"
+    " region whose published files are not the ones the manifest names is due as well.",
+)
 @click.pass_context
-def regions(ctx: click.Context, as_json: bool) -> None:
+def regions(
+    ctx: click.Context, as_json: bool, previous: Path | None, releases_file: Path | None
+) -> None:
     """List configured regions, their OSM extracts, and the base packs."""
     cfg = _load(_config_path(ctx))
     if as_json:
-        click.echo(json.dumps(_regions_json(cfg), ensure_ascii=False))
+        manifest = previous and _load_document(previous, "manifest", label=f"--previous {previous}")
+        damaged = _damaged_files(manifest, releases_file) if manifest else {}
+        for label, files in damaged.items():
+            names = ", ".join(files)
+            click.echo(f"::warning::{label}: {names}: not as the manifest names it", err=True)
+        click.echo(json.dumps(_regions_json(cfg, manifest, damaged), ensure_ascii=False))
         return
     for r in cfg.regions:
         flag = " (fixture)" if r.fixture else ""
@@ -255,6 +291,23 @@ def _parse_layers(raw: str | None) -> list[str]:
     return [layer for layer in LAYER_ORDER if layer in layers]
 
 
+def _read_releases(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(f"{path}: {exc}") from exc
+
+
+def _damaged_files(manifest: dict, releases_file: Path | None) -> dict[str, list[str]]:
+    """`release.damaged_files` for a file of releases; without one nothing is known to be."""
+    if releases_file is None:
+        return {}
+    try:
+        return damaged_files(manifest, _read_releases(releases_file))
+    except ReleaseStateError as exc:
+        raise click.ClickException(f"{releases_file}: {exc}") from exc
+
+
 def _reusable_manifest(path: Path | None) -> dict | None:
     """The manifest `maqs build` may take files from. Reuse only saves time, so one that is
     missing or fails the schema is a warning and None, where `maqs manifest` would refuse it."""
@@ -336,6 +389,8 @@ def build(
             down = [a.message for a in r.anomalies if a.kind == "source_down"]
             detail = "".join(f" — {text}" for text in [r.error, *down] if text)
             click.echo(f"{built.label}: {r.name} {r.status} in {r.seconds:.1f}s{detail}")
+            if down:
+                click.echo(_source_down_warning(built.label, r), err=True)
         if built.warning:
             click.echo(f"warning: {built.warning}")
         if not built.report["validation"]["ok"]:
@@ -343,6 +398,22 @@ def build(
     if failed:
         raise click.ClickException(f"build failed for: {', '.join(failed)} (see build-report.json)")
     click.echo("ok")
+
+
+def _source_down_warning(region: str, result: StepResult) -> str:
+    """The GitHub Actions warning for a step whose source was down: the build passes, so nothing
+    else tells the maintainer. The reason stays in the log, because a tool's text can have several
+    lines and a warning has one."""
+    if result.status == "omitted":
+        return (
+            f"::warning::{region}: {result.name} was left out because its source is down. To add it"
+            " once the source answers: gh workflow run build-maps.yml"
+            f" -f region={region} -f publish=true"
+        )
+    return (
+        f"::warning::{region}: {result.name} was taken from the last release because its source is"
+        " down. The region's next build makes it again if something changed."
+    )
 
 
 def _load_document(
@@ -409,7 +480,16 @@ def check_config(ctx: click.Context, manifest_file: Path | None) -> None:
     "--previous",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     default=None,
-    help="The latest published manifest; its lower schema versions are carried over.",
+    help="The latest published manifest; the regions not in dist/ and the lower schema versions of"
+    " those that are come from it.",
+)
+@click.option(
+    "--releases",
+    "releases_file",
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    default=None,
+    help="With --previous: the repository's releases as `maqs previous-manifest` takes them. A"
+    " region taken from the previous manifest must have its files there as it names them.",
 )
 @click.option(
     "--regions",
@@ -424,6 +504,7 @@ def manifest(
     dist: Path | None,
     out: Path | None,
     previous: Path | None,
+    releases_file: Path | None,
     region_list: str | None,
 ) -> None:
     """Assemble and validate manifest.json from every region's build report."""
@@ -449,7 +530,14 @@ def manifest(
         else _load_document(previous, "manifest", label=f"--previous {previous}")
     )
     try:
-        doc = build_manifest(cfg, dist, release, regions=region_ids, previous=previous_doc)
+        doc = build_manifest(
+            cfg,
+            dist,
+            release,
+            regions=region_ids,
+            previous=previous_doc,
+            damaged=_damaged_files(previous_doc, releases_file) if previous_doc else None,
+        )
     except (ManifestError, SchemaError) as exc:
         raise click.ClickException(str(exc)) from exc
     write_manifest(out, doc)
@@ -473,10 +561,7 @@ def previous_manifest(releases_file: Path, release: str) -> None:
     """
     if not RELEASE_TAG.fullmatch(release):
         raise click.UsageError(f"--release must look like data-YYYY-MM, got '{release}'")
-    try:
-        releases = json.loads(releases_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise click.ClickException(f"{releases_file}: {exc}") from exc
+    releases = _read_releases(releases_file)
     try:
         tag, warnings = choose_previous(releases, release)
     except ReleaseStateError as exc:

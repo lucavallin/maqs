@@ -2,17 +2,21 @@ name: build-maps
 
 on:
   schedule:
-    - cron: "0 3 1 * *"   # 03:00 UTC on the 1st of each month
+    - cron: "0 3 1 * *"   # 03:00 UTC on the 1st of each month, a third of the regions (ADR 0050)
   workflow_dispatch:
     inputs:
       region:
-        description: "One region id (or 'base'); empty builds every region and publishes"
+        description: "One region id, 'all' or 'base'; empty builds the regions that are due and publishes"
         default: ""
         type: string
       layers:
         description: "Comma-separated layers; empty builds the default layers"
         default: ""
         type: string
+      publish:
+        description: "Publish the region asked for, with the catalog's other regions as they are"
+        default: false
+        type: boolean
       reuse:
         description: "Copy unchanged tile files from the latest release; off cuts everything"
         default: true
@@ -40,9 +44,10 @@ jobs:
       targets: ${{ steps.plan.outputs.targets }}
       extracts: ${{ steps.plan.outputs.extracts }}
       release: ${{ steps.plan.outputs.release }}
-      full: ${{ steps.plan.outputs.full }}
+      publish: ${{ steps.plan.outputs.publish }}
       layers: ${{ steps.plan.outputs.layers }}
-      previous: ${{ steps.previous.outputs.found }}
+      reuse: ${{ steps.previous.outputs.reuse }}
+      previous: ${{ steps.previous.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -52,51 +57,12 @@ jobs:
         working-directory: pipeline
       - run: uv run maqs check-config
         working-directory: pipeline
-      - name: Plan the run
-        id: plan
-        shell: bash
-        working-directory: pipeline
-        env:
-          REGION: ${{ inputs.region }}
-          LAYERS: ${{ inputs.layers }}
-        run: |
-          set -euo pipefail
-          # The layers go into GITHUB_OUTPUT; a newline or anything but names and commas is refused.
-          if [[ -n "$LAYERS" && ! "$LAYERS" =~ ^[a-z-]+(,[a-z-]+)*$ ]]; then
-            echo "layers must be comma-separated layer names, got '$LAYERS'" >&2
-            exit 1
-          fi
-          json=$(uv run maqs regions --json)
-          if [[ -z "$REGION" && -z "$LAYERS" ]]; then full=true; else full=false; fi
-          # A target is {id, extracts}: its leg gets those extracts and no others. The base packs are
-          # cut from VersaTiles alone, so `base` has none.
-          base='[{"id":"base","extracts":[]}]'
-          if [[ -z "$REGION" ]]; then
-            targets=$(jq -c '[.regions[] | select(.fixture|not) | {id, extracts}]' <<<"$json")
-          elif [[ "$REGION" == "base" ]]; then
-            targets=$base
-          else
-            known=$(jq -r '.regions[].id' <<<"$json")
-            grep -qxF -- "$REGION" <<<"$known" || { echo "unknown region '$REGION'; valid: $(tr '\n' ' ' <<<"$known") base" >&2; exit 1; }
-            targets=$(jq -c --arg r "$REGION" '[.regions[] | select(.id == $r) | {id, extracts}]' <<<"$json")
-          fi
-          if [[ "$full" == true ]]; then targets=$(jq -c --argjson base "$base" '. + $base' <<<"$targets"); fi
-          # Only main publishes; a run on another ref builds the same targets and stops there.
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then echo "not on main: build only"; full=false; fi
-          extracts=$(jq -c '[.[].extracts[]] | unique' <<<"$targets")
-          {
-            echo "targets=$targets"
-            echo "extracts=$extracts"
-            echo "release=data-$(date -u +%Y-%m)"
-            echo "full=$full"
-            echo "layers=$LAYERS"
-          } >> "$GITHUB_OUTPUT"
-          echo "targets $targets, release data-$(date -u +%Y-%m), full $full"
-      # The build legs copy a tile file whose source and settings have not changed from the release
-      # this manifest describes (ADR 0036). It is the public URL every client reads, so no token.
-      # Reuse only saves time: without a manifest, as before the first release, the legs build all.
-      # A dispatch with `reuse` off leaves it out for that, to replace a bad file that passes
-      # validation. On the cron REUSE is empty, which reuses.
+      # The plan reads from it which regions are due (ADR 0050), and the build legs copy a tile file
+      # whose source and settings have not changed from the release it describes (ADR 0036). It is
+      # the public URL every client reads, so no token. When there is none (404), as before the
+      # first release, every region is due. Any other answer stops the run, or a short outage would
+      # build every region. A dispatch with `reuse` off keeps it from the legs, to replace a bad
+      # file that passes validation. On the cron REUSE is empty, which reuses.
       - name: Fetch the latest published manifest
         id: previous
         shell: bash
@@ -104,17 +70,98 @@ jobs:
           REUSE: ${{ inputs.reuse }}
         run: |
           set -euo pipefail
-          if [[ "$REUSE" == false ]]; then echo "reuse is off: every tile file is cut"; exit 0; fi
           mkdir previous
           url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/manifest.json"
-          if curl -fsSL --proto '=https' --retry 3 --max-time 60 -o previous/manifest.json "$url" \
-            && jq -e '.release' previous/manifest.json; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::no manifest at $url; every tile file is built again"
+          code=$(curl -sSL --proto '=https' --retry 3 --max-time 60 -o previous/manifest.json -w '%{http_code}' "$url") || code=none
+          if [[ "$code" == 404 ]]; then
+            rm -f previous/manifest.json
+            echo "::warning::no manifest at $url; every region is due and every file is built"
+            exit 0
           fi
-      - name: Hand the manifest to the build legs
-        if: steps.previous.outputs.found == 'true'
+          release=$(jq -r '.release' previous/manifest.json) || release=
+          if [[ "$code" != 200 || ! "$release" =~ ^data-[0-9]{4}-[0-9]{2}$ ]]; then
+            echo "::error::$url answered $code and no manifest; nothing is built or published, start the run again" >&2
+            exit 1
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if [[ "$REUSE" == false ]]; then echo "reuse is off: every tile file is cut"; else echo "reuse=true" >> "$GITHUB_OUTPUT"; fi
+      # A run that died while it replaced files of the month left a region the live manifest describes
+      # wrongly. The plan finds it by GitHub's digest of every file and builds it again (ADR 0050).
+      - name: List the published files
+        if: steps.previous.outputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate | jq -s 'add' > previous/releases.json
+      - name: Plan the run
+        id: plan
+        shell: bash
+        working-directory: pipeline
+        env:
+          REGION: ${{ inputs.region }}
+          LAYERS: ${{ inputs.layers }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          # The layers go into GITHUB_OUTPUT; a newline or anything but names and commas is refused.
+          if [[ -n "$LAYERS" && ! "$LAYERS" =~ ^[a-z-]+(,[a-z-]+)*$ ]]; then
+            echo "layers must be comma-separated layer names, got '$LAYERS'" >&2
+            exit 1
+          fi
+          if [[ "$PUBLISH" == true && -n "$LAYERS" ]]; then
+            echo "a region is published with all of its layers; leave layers empty" >&2
+            exit 1
+          fi
+          args=(--json)
+          if [[ -s ../previous/manifest.json ]]; then args+=(--previous ../previous/manifest.json --releases ../previous/releases.json); fi
+          json=$(uv run maqs regions "${args[@]}")
+          # The scheduled share when nothing is asked for; a subset only when it says so.
+          if [[ -z "$LAYERS" && ( -z "$REGION" || "$PUBLISH" == true ) ]]; then publish=true; else publish=false; fi
+          # A target is {id, extracts, optional}: its leg gets those extracts and no others. The base
+          # packs are cut from VersaTiles alone, so `base` has none. A release goes out without an
+          # optional target that failed: a region no release has, unless it is the one asked for.
+          base='[{"id":"base","extracts":[],"optional":false}]'
+          regions=$(jq -c '[.regions[] | select(.fixture|not)]' <<<"$json")
+          if [[ -z "$REGION" && -z "$LAYERS" ]]; then
+            targets=$(jq -c '[.[] | select(.due)]' <<<"$regions")
+          elif [[ -z "$REGION" || "$REGION" == all ]]; then
+            targets=$regions
+          elif [[ "$REGION" == "base" ]]; then
+            targets='[]'
+          else
+            known=$(jq -r '.regions[].id' <<<"$json")
+            grep -qxF -- "$REGION" <<<"$known" || { echo "unknown region '$REGION'; valid: $(tr '\n' ' ' <<<"$known") all base" >&2; exit 1; }
+            targets=$(jq -c --arg r "$REGION" '[.regions[] | select(.id == $r)]' <<<"$json")
+            if [[ "$publish" == true && $(jq '.[0].fixture' <<<"$targets") == true ]]; then
+              echo "'$REGION' is a fixture and is never published" >&2
+              exit 1
+            fi
+          fi
+          # A manifest lists every published region and base pack, so a run that publishes also builds
+          # the regions it can't take from the latest manifest, and the base packs.
+          if [[ "$publish" == true ]]; then
+            targets=$(jq -c --argjson all "$regions" '. as $t | $t + [$all[] | select(.needed and (.id | IN($t[].id) | not))]' <<<"$targets")
+          fi
+          targets=$(jq -c --arg r "$REGION" 'map({id, extracts, optional: (.new and .id != $r)})' <<<"$targets")
+          if [[ "$publish" == true || "$REGION" == base || ( "$REGION" == all && -z "$LAYERS" ) ]]; then
+            targets=$(jq -c --argjson base "$base" '. + $base' <<<"$targets")
+          fi
+          # Only main publishes; a run on another ref builds the same targets and stops there.
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then echo "not on main: build only"; publish=false; fi
+          extracts=$(jq -c '[.[].extracts[]] | unique' <<<"$targets")
+          {
+            echo "targets=$targets"
+            echo "extracts=$extracts"
+            echo "release=data-$(date -u +%Y-%m)"
+            echo "publish=$publish"
+            echo "layers=$LAYERS"
+          } >> "$GITHUB_OUTPUT"
+          echo "targets $targets, release data-$(date -u +%Y-%m), publish $publish"
+      # The legs copy files from it unless `reuse` is off, and `release` falls back on it.
+      - name: Hand on the manifest the plan read
+        if: steps.previous.outputs.release != ''
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -254,7 +301,7 @@ jobs:
           echo "free: ${avail} GB"
           [[ "$avail" -ge 9 ]] || { echo "less than 9 GB free beside the extracts" >&2; exit 1; }
       - name: Take the previous manifest
-        if: needs.prepare.outputs.previous == 'true'
+        if: needs.prepare.outputs.reuse == 'true'
         continue-on-error: true   # without it the leg builds every file
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -287,7 +334,11 @@ jobs:
 
   release:
     needs: [prepare, build]
-    if: needs.prepare.outputs.full == 'true' && github.ref == 'refs/heads/main'
+    # After a failed leg as well: "Check that every region arrived" lets only a new one be missing.
+    # A job with a skipped one before it, as `extract` is for `base` alone, needs `!cancelled()`.
+    if: >-
+      ${{ !cancelled() && needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+      && (needs.build.result == 'success' || needs.build.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -302,41 +353,86 @@ jobs:
         with: { enable-cache: true, version-file: pipeline/pyproject.toml }
       - run: uv sync
         working-directory: pipeline
-      # Every region's files are here at once, an estimated 18 to 22 GB, more than the 14 GB GitHub
-      # guarantees. They are on the disk once: the download unpacks as it reads, the next step moves
-      # them and the upload reads them in place. 27 is that estimate and a quarter (ADR 0013).
+      # The files of a run's regions are here at once. A run of all of them has an estimated 18 to
+      # 22 GB, more than the 14 GB GitHub guarantees, and a scheduled one a third of that. They are
+      # on the disk once: the download unpacks as it reads, the next step moves them and the upload
+      # reads them in place. 27 is that estimate and a quarter (ADR 0013).
       - name: Disk space
         shell: bash
         run: |
           set -euo pipefail
           avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
           echo "free: ${avail} GB"
-          [[ "$avail" -ge 27 ]] || { echo "less than 27 GB free for every region's files" >&2; exit 1; }
+          [[ "$avail" -ge 27 ]] || { echo "less than 27 GB free for the regions' files" >&2; exit 1; }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
           path: artifacts
+      # The action gives each artifact a folder of its name, but unpacks a single one, as of a run
+      # for `base` alone or one whose other legs failed, straight into `path`. Its build report says
+      # which target it is.
       - name: Lay out dist/
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           mkdir -p dist
+          if [[ -f artifacts/build-report.json ]]; then
+            target=$(jq -er '.region' artifacts/build-report.json)
+            mv artifacts "dist/$target"
+          fi
           for d in artifacts/dist-*; do mv "$d" "dist/${d#artifacts/dist-}"; done
           ls dist
+      # A leg hands over its files only when it built and checked all of them. A missing one stops the
+      # release, unless it is a region no release has: that one waits, and the run ends red anyway.
+      - name: Check that every region arrived
+        shell: bash
+        env:
+          TARGETS: ${{ needs.prepare.outputs.targets }}
+        run: |
+          set -euo pipefail
+          targets=$(jq -r '.[] | "\(.id) \(.optional)"' <<<"$TARGETS")
+          failed=0
+          while read -r id optional; do
+            if [[ -d "dist/$id" ]]; then continue; fi
+            if [[ "$optional" == true ]]; then
+              echo "::error::$id is new and could not be built; the release goes out without it" >&2
+              echo "**$id could not be built and is not in this release.**" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::$id could not be built; nothing is published" >&2
+              failed=1
+            fi
+          done <<<"$targets"
+          exit "$failed"
+      - name: Take the manifest the plan read
+        if: needs.prepare.outputs.previous != ''
+        continue-on-error: true   # needed only when the month's own is gone, and the next step says so
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: previous-manifest
+          path: planned
       # maqs previous-manifest picks the newest published data-YYYY-MM release with a
       # manifest.json and fails when the newest one has none and is another month (ADR 0013).
       # `gh api --paginate` prints one JSON array per page; `jq -s 'add'` joins them into one.
+      # A run that died between deleting the month's manifest and uploading the new one leaves the
+      # month without. Started again, its release job would find the month before, and offer the files
+      # the month's other runs replaced; so it takes the one the plan read.
       - name: Fetch the latest published manifest
         shell: bash
         working-directory: pipeline
         env:
           GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ needs.prepare.outputs.previous }}
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/previous"
           gh api "repos/$GH_REPO/releases" --paginate | jq -s 'add' > "$GITHUB_WORKSPACE/releases.json"
           prev=$(uv run maqs previous-manifest --releases "$GITHUB_WORKSPACE/releases.json" --release "$RELEASE")
-          if [[ "$prev" != none ]]; then
+          if [[ "$PLANNED" == "$RELEASE" && "$prev" != "$RELEASE" ]]; then
+            [[ -s "$GITHUB_WORKSPACE/planned/manifest.json" ]] || { echo "::error::$RELEASE lost its manifest.json and the plan's copy is gone; start a new run without inputs, which builds every region" >&2; exit 1; }
+            cp "$GITHUB_WORKSPACE/planned/manifest.json" "$GITHUB_WORKSPACE/previous/"
+            echo "previous manifest: the one the plan read, $RELEASE lost its own"
+          elif [[ "$prev" != none ]]; then
             gh release download "$prev" --pattern manifest.json --dir "$GITHUB_WORKSPACE/previous"
             echo "previous manifest: $(jq -r .release "$GITHUB_WORKSPACE/previous/manifest.json") (release $prev)"
           else
@@ -348,7 +444,7 @@ jobs:
         run: |
           set -euo pipefail
           args=(--release "$RELEASE" --dist "$GITHUB_WORKSPACE/dist")
-          if [[ -s "$GITHUB_WORKSPACE/previous/manifest.json" ]]; then args+=(--previous "$GITHUB_WORKSPACE/previous/manifest.json"); fi
+          if [[ -s "$GITHUB_WORKSPACE/previous/manifest.json" ]]; then args+=(--previous "$GITHUB_WORKSPACE/previous/manifest.json" --releases "$GITHUB_WORKSPACE/releases.json"); fi
           uv run maqs manifest "${args[@]}"
           uv run maqs check-config --manifest "$GITHUB_WORKSPACE/dist/manifest.json"
       # Prints `<label>/<file> <bytes>` per file of this release (relative to dist/), then a total.

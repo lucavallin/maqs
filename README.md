@@ -11,8 +11,8 @@ Two halves live here:
 - **The data pipeline** (`pipeline/`, Python): cuts each region from
   VersaTiles' planet archives and filters OpenStreetMap with pinned tools,
   writes PMTiles and SQLite files, validates them, and assembles a
-  `manifest.json`. A GitHub Actions workflow builds every region on the 1st of
-  each month and publishes a `data-YYYY-MM` release.
+  `manifest.json`. A GitHub Actions workflow builds a third of the regions on the
+  1st of each month and publishes a `data-YYYY-MM` release that offers them all.
 - **The `Maqs` Swift package** (`Sources/`): reads those releases on the device.
   `MaqsCore` discovers, downloads and installs region packs; `MaqsTerrain` reads
   elevations and tells which peaks the observer can see; `MaqsData` searches
@@ -22,9 +22,9 @@ Two halves live here:
 
 **Status:** the pipeline builds all seven layers of a region (basemap, land
 cover, terrain, trails, places, curvature, boundaries) and the bundled base
-packs. The latest release is `data-2026-12`, with all eighteen regions and
-every layer but `boundaries`, which comes with the next one. The package's four
-products are built and tested; no package version is tagged yet.
+packs. The latest release is `data-2027-01`, with eighteen regions and every
+layer. The package's four products are built and tested; no package version is
+tagged yet.
 [`docs/decisions.md`](docs/decisions.md) has every decision and the numbers
 behind it.
 
@@ -36,7 +36,7 @@ behind it.
 | **Warnings** | errors, from the CI commands (`-Xswiftc -warnings-as-errors`), not from `Package.swift` (ADR 0018) |
 | **Pipeline** | Python 3.12 with uv; versatiles 5.16.0, pmtiles 1.31.2, osmium-tool 1.19.1, tippecanoe 2.79.0, pinned in `pipeline/bootstrap.sh` |
 | **Regions** | nineteen: `triveneto`, `veneto`, `friuli-venezia-giulia`, `trentino-alto-adige`, `lombardia`, `piemonte-valle-d-aosta`, `liguria`, `emilia-romagna`, `toscana`, `austria-west`, `austria-east`, `switzerland` (with Liechtenstein), `slovenia`, `bayern`, `baden-wuerttemberg`, `rheinland-pfalz`, `rhone-alpes`, `provence-alpes-cote-d-azur` and `croatia`, which comes with the next release; and the `test` fixture, which is never published |
-| **Data releases** | `data-YYYY-MM`, monthly, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
+| **Data releases** | `data-YYYY-MM`, monthly, each region renewed every three months, on GitHub Releases; clients read `releases/latest/download/manifest.json` |
 | **Licences** | code Apache-2.0; data ODbL and CC BY 4.0, with every provider's attribution in `DATA_LICENSE.md` |
 
 > This README is how to use the data and the package, the developer overview,
@@ -66,16 +66,18 @@ behind it.
 
 ## Data releases
 
-A GitHub Actions workflow, [`build-maps.yml`](.github/workflows/build-maps.yml), builds every region at 03:00 UTC on the 1st of each month and publishes a GitHub Release tagged `data-YYYY-MM`, marked latest. Each release holds a `manifest.json`, the base pack files, and the files of every region in `config/regions.yaml` except the `test` fixture. The first release was `data-2026-10`. Clients read `https://github.com/lucavallin/maqs/releases/latest/download/manifest.json`, which lists each file with its size, its SHA-256 and a URL pinned to its release. The online tile sources are in [`config/sources.json`](config/sources.json), which clients read from `main`. A client picks the files it can read by the [compatibility rule](docs/data-format.md#compatibility-rule).
+A GitHub Actions workflow, [`build-maps.yml`](.github/workflows/build-maps.yml), runs at 03:00 UTC on the 1st of each month. It builds the third of the regions that was built longest ago, so that each is renewed every three months, and any region no release has yet. It publishes them as a GitHub Release tagged `data-YYYY-MM`, marked latest, with the base pack files and a `manifest.json`. The manifest lists every region in `config/regions.yaml` except the `test` fixture: one this run didn't build keeps its files, checksums and dates, at the URLs of the release that holds them, and is not an update to anybody. The first release was `data-2026-10`. Clients read `https://github.com/lucavallin/maqs/releases/latest/download/manifest.json`, which lists each file with its size, its SHA-256 and a URL pinned to its release. The online tile sources are in [`config/sources.json`](config/sources.json), which clients read from `main`. A client picks the files it can read by the [compatibility rule](docs/data-format.md#compatibility-rule).
 
 To run the workflow by hand, for example after a failed month:
 
 ```sh
-gh workflow run build-maps.yml                 # every region and the base packs; publishes this month's release
-gh workflow run build-maps.yml -f region=test  # one region (or base): builds it and uploads the dist-test artifact; publishes nothing
+gh workflow run build-maps.yml                                   # the regions that are due and the base packs; publishes
+gh workflow run build-maps.yml -f region=veneto -f publish=true  # one region now, out of turn; publishes
+gh workflow run build-maps.yml -f region=all -f publish=true     # every region; publishes
+gh workflow run build-maps.yml -f region=test                    # one region (or base, or all): uploads the dist-test artifact; publishes nothing
 ```
 
-A run in a month that already has a release deletes and re-uploads that release's files of the same name, the manifest last. It never touches an older release, and when it succeeds every file the new manifest names is there. Only a run on `main` publishes. A dispatch with `-f region=…` or `-f layers=…`, or one on another branch with `--ref`, only builds, and keeps its outputs as workflow artifacts for 7 days. [`docs/architecture.md`](docs/architecture.md#data-releases) explains the jobs, and ADR 0013 in [`docs/decisions.md`](docs/decisions.md) gives the reasons.
+A run in a month that already has a release adds its regions to that release, and replaces a file of the same name when the content changed, the manifest last. It never touches an older release, and when it succeeds every file the new manifest names is there. **An older release can still hold a region's current files:** one may be deleted only when neither the latest manifest nor the one before it names it ([the command](docs/architecture.md#data-releases)). Only a run on `main` publishes. A dispatch with `-f region=…` without `publish`, with `-f layers=…`, or on another branch with `--ref`, only builds, and keeps its outputs as workflow artifacts for 7 days. [`docs/architecture.md`](docs/architecture.md#data-releases) explains the jobs, and ADRs 0013 and 0050 in [`docs/decisions.md`](docs/decisions.md) give the reasons.
 
 ### Regions with less hill detail
 
@@ -126,7 +128,7 @@ if let pack = await maqs.installedPack(.region("veneto")) {
 }
 ```
 
-`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which `data-2026-12` does not have yet; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed. A region that a later release drops is no longer in the catalog, but stays installed and in `maqs.state.packs`, with the `names` and `bbox` it was installed with, so your app can still list and remove it.
+`layers` is what your app needs: only those layers are listed and downloaded. Administrative areas come with `.boundaries`, which releases have since `data-2027-01`; a pack installs without a layer its release lacks. When a later release has it, the pack shows `partiallyInstalled`, or `updateAvailable` if other files changed too; it stays usable meanwhile, and `install` fetches what is missing. A region's `installedBytes` is what it takes on the device now, also while an update runs or after one failed. A region that a later release drops is no longer in the catalog, but stays installed and in `maqs.state.packs`, with the `names` and `bbox` it was installed with, so your app can still list and remove it.
 
 A region can be hundreds of megabytes. `install(_:)` downloads it over any network, `install(_:network: .unmetered)` only over networks the system does not call expensive, so neither over mobile data nor over a personal hotspot. With a background session the download waits for such a network, and the pack shows `downloading` meanwhile; with a foreground session it fails. An install that is already running keeps its choice: to change it, call `cancelInstall` and install again.
 
@@ -248,7 +250,7 @@ for (area, metres) in covered.lengths {
 print(covered.unknownWays.count, "ways are not in the installed files any more")
 ```
 
-`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the next monthly release. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. `match(_:)` counts a tunnel or another gap in a track only when the road through it is the plain connection; what else it can't tell is in `unsureLength`. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
+`RoadMatcher` weighs the positions of a trip together: give it every one, about one a second. The curvature layer holds the roads from `unclassified` up, so on a residential street, a service road or an unpaved one the answer is `offKnownRoads`. The roads near a position are also there to look up (`segments(near:)`). Where the road forks, the lookahead takes the likeliest branch (same `ref`, then `name`, then `highway`, then the smallest turn) and marks the corners after it. After an install, an update or a removal, pass the new URLs to `setFiles(_:)` on each reader: SQLite fails reads from a file that was replaced while open. Curvature files built before the `junctions` table (`data-2026-10`) only link roads at way ends, so the lookahead stops at many ordinary junctions until the region is updated. A position on the border between two municipalities is in exactly one of them; within about 5 m of a border that can be another one than the file counts the road in. `match(_:)` counts a tunnel or another gap in a track only when the road through it is the plain connection; what else it can't tell is in `unsureLength`. [`docs/architecture.md`](docs/architecture.md#data) describes the readers, and ADRs 0016 and 0041 in [`docs/decisions.md`](docs/decisions.md) give the rules and the measurements.
 
 `MaqsUI` is the map, for iOS. It is the only product that links MapLibre Native, and apps never import MapLibre themselves. Continuing the example (`here` and `peak` come from the `MaqsTerrain` block, `trails` and `areas` from the `MaqsData` one):
 
@@ -922,6 +924,7 @@ pipeline/
 │   ├── manifest.py                # assembles manifest.json from the reports
 │   ├── schemas.py                 # JSON Schema validation of manifest.json, sources.json and regions.yaml
 │   ├── release.py                 # pre-publish checks and release notes
+│   ├── schedule.py                # which regions a scheduled run builds: the third built longest ago
 │   ├── map_style.py               # the package's default styles from VersaTiles' styles
 │   └── terrain_golden.py · data_golden.py # the values the Swift tests compare against
 └── tests/                         # pytest, no network unless --run-network: one test file per module and
@@ -1131,7 +1134,7 @@ request's commits must not carry `[skip ci]`.
   `.gitignore` or `.mcp.json`: the Claude Code configuration's tests, without
   the smoke job's requests to Geofabrik and VersaTiles.
 - **`build-maps.yml`** (the 1st of each month at 03:00 UTC, or by hand): the
-  data release — `prepare` plans the run, `extract` downloads the Geofabrik
+  data release — `prepare` plans the run from the regions that are due, `extract` downloads the Geofabrik
   extracts one after another in one job, `build` builds each region in a matrix
   from its own extracts, `release` assembles the manifest, checks every asset
   and publishes. See [Releasing](#releasing).
@@ -1191,16 +1194,23 @@ Dependabot security updates are on.
 ### Data
 
 Only `build-maps.yml` publishes; a release is never uploaded by hand. A run on
-`main` with no `region` or `layers` builds every region and the base packs and
-publishes this month's `data-YYYY-MM`, marked latest. A run in a month that
-already has a release leaves files with the same content alone, uploads new ones,
+`main` with no `region` or `layers` builds the regions that are due (the third
+built longest ago, and new ones) and the base packs, and publishes them in this
+month's `data-YYYY-MM`, marked latest; the other regions stay in the manifest
+with the files they have. `-f region=<id> -f publish=true` does the same for one
+region at any time, `-f region=all -f publish=true` for all of them, as after a
+schema change that can't wait a quarter. A run in a month that already has a
+release leaves files with the same content alone, uploads new ones,
 then deletes and re-uploads the changed ones, the manifest last; it never touches an older release, and when it succeeds every
-file the new manifest names is there. A dispatch with `-f region=…`,
-`-f layers=…` or `--ref` only builds and keeps its outputs as artifacts for 7
-days. Each asset must stay under 1.9 GiB (GitHub's limit is 2 GiB), checked
+file the new manifest names is there. A dispatch with `-f region=…` and no
+`publish`, with `-f layers=…` or with `--ref` only builds and keeps its outputs
+as artifacts for 7 days. Before an old release is deleted, check that neither the
+latest `manifest.json` nor the one before it has a URL with its tag;
+[`docs/architecture.md`](docs/architecture.md#data-releases) has the command. Each asset must stay under 1.9 GiB (GitHub's limit is 2 GiB), checked
 before anything is uploaded. A tile file whose source and settings have not
 changed is copied from the latest release instead of cut again;
-`-f reuse=false` cuts everything. ADRs 0013 and 0036 have the reasons.
+`-f reuse=false` cuts everything the run builds. ADRs 0013, 0036 and 0050 have
+the reasons.
 
 ### The package
 

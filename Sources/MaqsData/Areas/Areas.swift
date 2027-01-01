@@ -45,8 +45,9 @@ public actor Areas {
     ///
     /// The test uses the full outlines, with the position rounded to their six decimals (about 0.1 m). A position on
     /// the border between two municipalities is in one of them, the one to the east, or to the north where the border
-    /// runs east to west; the same holds for districts and for regions. That is so across files too, when they are
-    /// built from the same OpenStreetMap data.
+    /// runs east to west; the same holds for districts and for regions. That is so across files too, as long as the
+    /// border is the same in both. The files of two neighbours can be some months apart in age, and where a border
+    /// was redrawn in between, a position near it can be in an area of each file, or in none.
     ///
     /// Outside the installed regions the answer is empty, and off the shore usually too. Lagoons count as land, though,
     /// and sea that no coastline in the area touches is still part of it (`docs/data-format.md`, Boundaries).

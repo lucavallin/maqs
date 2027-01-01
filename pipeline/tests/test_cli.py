@@ -12,12 +12,12 @@ from maqs.cli import DEFAULT_LAYERS, _parse_layers, main
 from maqs.config import load_config
 from maqs.layers import LAYER_ORDER, STANDARD_LAYERS
 from maqs.steps import tiles
-from maqs.steps.base import StepResult
+from maqs.steps.base import Anomaly, StepResult
 from maqs.tools import ToolStatus
 from tests.helpers import terrain_tile, write_pmtiles
 from tests.manifest_fixtures import base_report, region_report, write_dist
 from tests.step_fixtures import serve
-from tests.test_release import bumped, live_asset, rel, write_assets
+from tests.test_release import bumped, live_asset, published, rel, write_assets
 from tests.test_schemas import MANIFEST
 
 REAL = Path(__file__).resolve().parents[2] / "config" / "regions.yaml"
@@ -239,6 +239,43 @@ def test_build_exit_1_when_a_step_fails(monkeypatch, tmp_path):
     assert result.exit_code == 1 and "network down" in result.output
     report = json.loads((tmp_path / "test" / "build-report.json").read_text(encoding="utf-8"))
     assert report["validation"]["ok"] is False
+
+
+LEFT_OUT = (
+    "::warning::croatia: terrain-detail was left out because its source is down. To add it once the"
+    " source answers: gh workflow run build-maps.yml -f region=croatia -f publish=true"
+)
+TAKEN = (
+    "::warning::croatia: terrain-detail was taken from the last release because its source is down."
+    " The region's next build makes it again if something changed."
+)
+
+
+@pytest.mark.parametrize("status, warning", [("omitted", LEFT_OUT), ("reused", TAKEN)])
+def test_build_warns_on_github_when_a_source_is_down(monkeypatch, tmp_path, status, warning):
+    """The leg stays green, so without it nobody would know. One line, without the tool's own
+    text, which can have several: the log has that."""
+    ok_tools(monkeypatch)
+    why = Anomaly("source_down", "terrain-detail", "what: versatiles exited 1: no\n::error::tail")
+
+    def fake_step(step, ctx):
+        if step.name != "terrain-detail":
+            return StepResult(step.name, "built", 0.0)
+        return StepResult(step.name, status, 0.0, anomalies=[why], anomaly_count=1)
+
+    monkeypatch.setattr(build_module, "run_step", fake_step)
+    result = build("--region", "croatia", "--layers", "terrain", "--dist", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    assert result.stderr.splitlines() == [warning]
+
+
+def test_build_does_not_warn_when_no_survey_reaches_the_region(monkeypatch, tmp_path):
+    ok_tools(monkeypatch)
+    monkeypatch.setattr(
+        build_module, "run_step", lambda step, ctx: StepResult(step.name, "omitted", 0.0)
+    )
+    result = build("--region", "croatia", "--layers", "terrain", "--dist", str(tmp_path))
+    assert result.exit_code == 0 and "::warning::" not in result.output
 
 
 @pytest.mark.parametrize(
@@ -616,6 +653,54 @@ def test_regions_json_lists_regions_base_packs_and_extracts():
     assert doc["base_packs"] == [{"id": "triveneto", "regions": ["triveneto"], "max_zoom": 10}]
     assert doc["geofabrik_extracts"] == load_config(REAL).geofabrik_extracts()
     assert [r["id"] for r in doc["regions"] if not r["fixture"]] == ids[1:]
+
+
+def test_regions_json_without_a_manifest_needs_every_region():
+    result = CliRunner().invoke(main, ["--config", str(REAL), "regions", "--json"])
+    regions = json.loads(result.output)["regions"]
+    assert {r["id"] for r in regions if r["due"]} == set(ALL_REGIONS)
+    assert {r["id"] for r in regions if r["needed"]} == set(ALL_REGIONS)
+    assert not any(r["new"] for r in regions)  # so a leg that fails stops the release
+
+
+def test_regions_json_reads_what_is_new_and_due_from_the_manifest(tmp_path):
+    previous = tmp_path / "manifest.json"
+    previous.write_text(json.dumps(MANIFEST), encoding="utf-8")  # veneto alone
+    args = ["--config", str(REAL), "regions", "--json", "--previous", str(previous)]
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    regions = json.loads(result.output)["regions"]
+    assert {r["id"] for r in regions if r["new"]} == set(ALL_REGIONS) - {"veneto"}
+    assert not any(r["needed"] for r in regions)
+    assert {r["id"] for r in regions if r["due"]} == set(ALL_REGIONS)  # the others are new
+    previous.write_text('{"release": "latest"}', encoding="utf-8")
+    broken = CliRunner().invoke(main, args)
+    assert broken.exit_code != 0 and "--previous" in broken.output
+
+
+def test_regions_json_needs_a_region_whose_files_are_not_as_the_manifest_names_them(tmp_path):
+    previous, releases = tmp_path / "manifest.json", tmp_path / "releases.json"
+    previous.write_text(json.dumps(MANIFEST), encoding="utf-8")
+    live = published(MANIFEST)
+    releases.write_text(json.dumps(live), encoding="utf-8")
+    files = ["--previous", str(previous), "--releases", str(releases)]
+    args = ["--config", str(REAL), "regions", "--json", *files]
+
+    def needed():
+        result = CliRunner().invoke(main, args)
+        assert result.exit_code == 0, result.output
+        doc = json.loads(result.stdout)
+        return [r["id"] for r in doc["regions"] if r["needed"]], result.stderr
+
+    assert needed() == ([], "")
+    trails = next(a for a in live[0]["assets"] if a["name"] == "veneto-trails.v1.sqlite")
+    trails["digest"] = "sha256:" + "0" * 64
+    releases.write_text(json.dumps(live), encoding="utf-8")
+    regions, warned = needed()
+    assert regions == ["veneto"]
+    assert "::warning::veneto: veneto-trails.v1.sqlite: not as the manifest names it" in warned
+    releases.write_text("{}", encoding="utf-8")
+    assert CliRunner().invoke(main, args).exit_code != 0
 
 
 def test_regions_json_lists_each_regions_extracts():

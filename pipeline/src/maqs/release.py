@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from maqs.manifest import RELEASE_TAG, iter_entries, url_tag
 from maqs.validate import sha256
-
-log = logging.getLogger(__name__)
 
 MANIFEST_ASSET = "manifest.json"
 RELEASE_FIELDS = ("tag_name", "draft", "prerelease", "created_at", "assets")
@@ -53,9 +50,9 @@ def local_assets(manifest: dict, dist: Path, previous: dict | None = None) -> li
 
     An entry under this release's tag whose file is not in `dist` passes only when `previous`,
     the manifest this run carried over from, names the same file with the same sha256 under
-    this tag: an earlier run of the month uploaded it (a same-month re-run after a schema bump
-    carries the old version without rebuilding it). It is not uploaded again. File names must
-    be unique in the release, which is one flat list of assets.
+    this tag: an earlier run of the month uploaded it (that run built the region and this one
+    didn't, or this one carries the old version after a schema bump). It is not uploaded again.
+    File names must be unique in the release, which is one flat list of assets.
     """
     release = manifest["release"]
     on_release = _already_on(release, previous)
@@ -108,6 +105,24 @@ def _same_content(asset: dict, entry: dict) -> bool:
     )
 
 
+def damaged_files(manifest: dict, releases: object) -> dict[str, list[str]]:
+    """The files `manifest` names that GitHub does not have as it describes them, by dist label.
+
+    `releases` is the list `gh api repos/<owner>/<repo>/releases` returns; every entry is looked up
+    on the release its URL names. A run that died while it replaced a region's files leaves some of
+    them new and the manifest old, and a release somebody deleted leaves none. A client refuses
+    such a file, so the region has to be built again: its entries must not go into the next
+    manifest. A file without a digest counts as damaged too.
+    """
+    live = {r["tag_name"]: {a["name"]: a for a in r["assets"]} for r in _check_releases(releases)}
+    damaged: dict[str, list[str]] = {}
+    for label, entry in iter_entries(manifest):
+        asset = live.get(url_tag(entry["url"]), {}).get(entry["file"])
+        if asset is None or not _same_content(asset, entry):
+            damaged.setdefault(label, []).append(entry["file"])
+    return damaged
+
+
 def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
     """Which of this release's files to upload, given the assets the release has now (`live`).
 
@@ -118,8 +133,8 @@ def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
     files that manifest describes. Any doubt (no digest, an unfinished upload) means an upload.
 
     `local_assets` has checked the files in `dist` already. One that is only on the release was
-    accepted there from the previous manifest, and stays, with a warning when GitHub has another
-    digest for it: a client that installs it refuses it.
+    accepted there from the previous manifest, and stays. When GitHub's content isn't the entry's,
+    nothing is uploaded: there is no file to replace it with, and a client would refuse it.
     """
     on_release = _check_live(live)
     plan = Uploads([], [], [])
@@ -135,14 +150,10 @@ def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
                 raise ReleaseError(f"{name}: missing in {dist} and on {manifest['release']}")
             plan.new.append(path)
         elif not in_dist:
-            wanted, found = f"sha256:{entry['sha256']}", asset.get("digest")
-            if found and found != wanted:
-                log.warning(
-                    "%s: %s has %s, the manifest names %s, and this run has no file to replace it",
-                    name,
-                    manifest["release"],
-                    found,
-                    wanted,
+            if not _same_content(asset, entry):
+                raise ReleaseError(
+                    f"{name}: {manifest['release']} has {asset.get('digest')}, the manifest names"
+                    f" sha256:{entry['sha256']}, and this run has no file to replace it"
                 )
             plan.unchanged.append(path)
         elif _same_content(asset, entry):
@@ -155,8 +166,8 @@ def plan_uploads(manifest: dict, dist: Path, live: object) -> Uploads:
 def release_notes(manifest: dict, carried: int) -> str:
     """The release notes, in Markdown.
 
-    Each region's layers with their OSM timestamps, the base packs, the number of carried entries
-    and the attribution.
+    Each region's layers with their OSM timestamps and, for one kept from an earlier release, that
+    release, the base packs, the number of carried entries and the attribution.
     """
     month = manifest["release"].removeprefix("data-")
     lines = [f"# Map data {month}", "", f"Built {manifest['created_at']}.", "", "## Regions", ""]
@@ -165,7 +176,10 @@ def release_notes(manifest: dict, carried: int) -> str:
         for layer, entries in region["layers"].items():
             stamp = entries[0]["osm_timestamp"] or "n/a"
             parts.append(f"{layer} {stamp}")
-        lines.append(f"- {region['id']}: " + ", ".join(parts))
+        # A region this run didn't build says which release has its files.
+        tag = max(url_tag(e["url"]) for entries in region["layers"].values() for e in entries)
+        since = "" if tag == manifest["release"] else f" (files of {tag})"
+        lines.append(f"- {region['id']}{since}: " + ", ".join(parts))
     if manifest["base"]:
         lines += ["", "## Base packs", ""]
         lines += [

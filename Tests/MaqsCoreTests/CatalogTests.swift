@@ -161,6 +161,18 @@ import MaqsTestSupport
                 == .updateAvailable(release: "data-ci", bytes: trailsBytes + placesBytes))
     }
 
+    @Test("a region a newer release lists with its old files, in an older release, is no update")
+    func keptRegionIsNoUpdate() throws {
+        let next = try Manifest.decode(try Fixtures.manifestJSON { $0["release"] = "data-2027-02" }, manifestHost: "github.com")
+        #expect(next.release == "data-2027-02")
+        #expect(try next.testEntries(.trails).allSatisfy { $0.url.path().contains("/data-ci/") })
+
+        let id = PackID.region("test")
+        let installed = try installedFromManifest(id, layers: [.trails, .places])
+        #expect(build(layers: [.trails, .places], installed: [id: installed], manifest: next).pack(id)?.status
+                == .installed(release: "data-ci"))
+    }
+
     @Test("the installed bytes are those of the files on disk, whatever the release or the app's layers say")
     func installedBytes() throws {
         let id = PackID.region("test")

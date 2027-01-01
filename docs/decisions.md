@@ -2330,7 +2330,7 @@ For the fourteen regions of ADR 0037 `expect` came out the same to the digit, fo
 - A region over the antimeridian, a whole continent and an extract without a complete border are refused, with the reason.
 - The extract is downloaded whole, as a build needs it anyway. Asking for one that no region uses is one more file from Geofabrik.
 
-**The first region made with it: `croatia`.** Its extract is one every run downloads already, for the places of `triveneto` and `slovenia`. It ends its terrain at zoom 11 since ADR 0049; the sizes below are from before. The entry is the command's, without a change: `areas: { 4: region, 7: municipality }` gives 21 counties and 555 municipalities. Zagreb is a county and has no municipality of its own, so a position there has only the county. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
+**The first region made with it: `croatia`.** Its extract is one that `triveneto` and `slovenia` need already, for their places. It ends its terrain at zoom 11 since ADR 0049; the sizes below are from before. The entry is the command's, without a change: `areas: { 4: region, 7: municipality }` gives 21 counties and 555 municipalities. Zagreb is a county and has no municipality of its own, so a position there has only the county. A local build with the extracts of 2026-12-29 took 2 min 17 s after the download:
 
 | Basemap | Land cover | Terrain | Trails | Places | Curvature | Boundaries | Total |
 |---|---|---|---|---|---|---|---|
@@ -2406,7 +2406,7 @@ Pointed summits lose the most, 34 m at the worst of the 5,000. On the map, from 
 - The pipeline's own heights, for the ascent of trails, come from the first file alone.
 
 **Consequences.**
-- Changing a region's `terrain_max_zoom` later is safe for clients: the next release has a file of the other size, and the build key changes with it.
+- Changing a region's `terrain_max_zoom` later is safe for clients: the region's next build makes a file of the other size, and the build key changes with it.
 - When Mapterhorn takes in a survey of a country, `maqs propose` gives 12 for it, but an entry doesn't change by itself. Delete the file in `.cache/mapterhorn/` first.
 - Package versions from before this decision skip the second file: they draw zoom 11 in the whole box, the neighbours' ground included, and say of a still picture from about map zoom 11.5 on that it is not complete.
 - `terrain-hd` is not affected: it exists only where a survey does.
@@ -2418,3 +2418,53 @@ Pointed summits lose the most, 34 m at the worst of the 5,000. On the map, from 
 - **The zoom 12 tiles in the first file:** with a header that says 11, `pmtiles verify` refuses the file, and a tool that trusts the header never finds them. With one that says 12, readers would take every missing tile for a hole, and heights would fail there.
 - **A build that fails while Mapterhorn is down:** the tiles themselves come from VersaTiles; only the outlines are missing, for a file the region can do without.
 - **The rule at build time:** a region's file would change by itself when Mapterhorn's coverage does. In the entry, a person sees it.
+
+## 0050 — Each region is renewed once a quarter, a third of them a month
+
+**Date:** 2026-12-31 · **Status:** accepted (owner decision: every three months instead of every month); not yet run on GitHub. Amends 0012 (when the window of an old version ends), 0013 (a run publishes some regions, not all) and 0036 (a manifest may name files of older releases).
+
+**Context.** Every run built all eighteen regions, every month, and published 13.6 GB of which hardly anything a user notices had changed. The regions are to grow to hundreds, and there is one release job. A run of everything meets limits one after another, all three estimates from 0.75 GB published and 0.33 GB of extracts a region:
+
+- **The extract job's five hours (0013) at about 50 regions on a slow day.** On 1 January 2027 the thirteen extracts, 6.2 GB, took 1 h 54 min (run 53119659171), so five hours hold about 16 GB. On 23 December 2026 the same set took 15 min 33 s, and at that pace the limit is at about 350 regions. Earlier on 1 January one extract came at 0.45 MB/s; a whole run that slow ends at about 25.
+- **The release job's disk** (82 to 87 GB seen free) at about 90.
+- **GitHub's 1,000 files a release** at about 110, nine files a region, or 100 if every region had a `detail` file too (0049).
+
+Minutes and storage of a quarter, eighteen regions, from the run of 23 December 2026 (185 runner minutes, 163 of them in the regions' legs):
+
+| | Runner minutes | Published | Extracts downloaded | Largest run |
+|---|---|---|---|---|
+| Every region every month, until now | 555 | 41 GB | 39 | 185 min, 13.6 GB |
+| Every region once a quarter | 185 | 13.6 GB | 13 | 185 min, 13.6 GB |
+| **A third every month** | about 210 | 13.6 GB, and the base pack three times | 30 | about 85 min, 5.8 GB |
+
+With `croatia` (0048) there are nineteen regions. A third is then seven, the three runs download 9, 12 and 11 extracts, and the largest run publishes 6.7 GB, by the sizes of `data-2027-01`; its runner minutes stay about the same. On a day as slow as 1 January it takes about an hour and a half longer.
+
+The third costs some 25 minutes more, all of them for extracts that regions of two months share. Standard runners are free on a public repository, so what counts is the size of a run, not the sum.
+
+**Decision.**
+- **A scheduled run builds the third of the regions that was built longest ago** (`maqs/schedule.py`), and publishes a manifest that lists all of them. The cron stays monthly. Three runs renew everything. With hundreds of regions the same rule runs more often, 26 times a quarter for instance, with a larger number and a different cron; nothing is undone.
+- **The queue is the latest manifest.** A region's age is the newest `data_date` of its files. No list says which month a region belongs to, so none has to be kept or balanced. The eighteen, all built on 1 January 2027, spread over February, March and April by themselves, with `croatia` on top in February.
+- **A region the run didn't build keeps its entries as they are,** URL included. Its files stay on the release that has them, so nothing is uploaded again and no checksum changes; clients compare checksums, so no released app needs to change. The format always allowed this, because every entry has a `url` of its own.
+- **A new region doesn't wait:** one no release has is due in the next scheduled run, on top of the third, or at once by hand. When it can't be built, the release goes out without it and the run ends red. Every other failed leg still stops the release: leaving out a region that is published would take it from the catalogue.
+- **By hand at any time:** `-f region=<id> -f publish=true` publishes one region out of turn, `-f region=all -f publish=true` all of them, `-f region=base -f publish=true` the base packs. Without `publish` a dispatch with a region only builds, as before.
+- **A kept region is compared with GitHub's digests before it is published again.** While every run built everything, a run that died while it replaced files was repaired by the next. Now its region would stay broken until its turn. `prepare` finds it, any run that publishes builds it again, and the release job stops by name when one is left.
+- **One manifest per run.** When the month's own is gone, the release job takes the copy the plan read, never the month before: the regions it keeps would come back with older files.
+- **An old version of a layer stays until the region's next build,** which is what "one release" meant while every release built every region.
+- **The base packs are built by every run.** It is one leg of under a minute, and usually a copy (0036).
+- **`prepare` stops when it can't read the latest manifest.** Only a 404, no manifest at all, means that every region is due. Before, any failure was a warning, because the manifest only saved time.
+
+**Consequences.**
+- A region's data is up to three months old, and four when its run fails and the next month makes up for it. Two neighbours can be three months apart, so near a shared border one can show a road the other doesn't have yet, and where a border was redrawn a position can be in two municipalities, or in none.
+- **An old release can hold files in use.** One may be deleted only when neither the latest manifest nor the one before it names it ([`architecture.md`](architecture.md#data-releases)). The workflow deletes none.
+- **A new region's extract** that can't be downloaded still stops a scheduled run, because one job downloads them all (0013). A run by hand for another region doesn't ask for it.
+- **A region built while Mapterhorn is down** and without an earlier `detail` file to take (0049) goes without until its next build, which is now up to three months later instead of one. `croatia` can meet that in February. Publishing the region by hand once the host answers is the short way, and a warning on the run's page gives the command.
+- A schema change reaches the regions over a quarter. When it can't wait, `region=all`.
+- A changed box or name in `config/regions.yaml` reaches the manifest with the region's next build, together with the files it describes.
+- **A second run in a month shares the month's release.** Regions that release doesn't have yet are only added. One it already has is replaced file by file, with the short window in which the live manifest names a replaced file, as 0013 describes for a re-run.
+- That is why more runs a month need a tag for each run first: nine runs a month in one release would pass 1,000 files. It takes the tag's pattern in the manifest's schema, the workflow's tag and `maqs previous-manifest`, and is left for when the regions need it. So is skipping a region in which almost nothing changed.
+- **Rollback:** dispatch `region=all` with `publish`, then revert. From a manifest that names several releases the old code would build every region anyway, but it carries an old version only from the release before.
+
+**Rejected.**
+- **Every region once a quarter:** the simplest today, a changed cron and nothing else, and the fewest minutes. It keeps the run that breaks first as regions are added, one failure costs the quarter, and it would have to be undone.
+- **A fixed third by position or by a hash of the id:** a region added in the middle moves the others, or the thirds become uneven, and a failed run is lost for a quarter.
+- **Copying the unchanged files into each release (0036):** each release would be complete and could outlive the others, for 13.6 GB and a whole download on the release job's disk every month. The two reasons 0036 gave against links are answered here: the window no longer depends on the tag, and which releases are in use can be read from the manifest.

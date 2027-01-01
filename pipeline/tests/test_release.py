@@ -6,12 +6,14 @@ from pathlib import Path
 
 import pytest
 
+from maqs.manifest import iter_entries, url_tag
 from maqs.release import (
     Asset,
     ReleaseError,
     ReleaseStateError,
     carried_count,
     choose_previous,
+    damaged_files,
     local_assets,
     plan_uploads,
     release_notes,
@@ -154,6 +156,40 @@ def live_asset(entry: dict, **changes: object) -> dict:
     }
 
 
+def published(manifest: dict) -> list[dict]:
+    """The releases as `gh api repos/<owner>/<repo>/releases` lists them when every file is where
+    `manifest` says and as it says."""
+    tags: dict[str, list[dict]] = {}
+    for _, e in iter_entries(manifest):
+        tags.setdefault(url_tag(e["url"]), []).append(live_asset(e))
+    return [rel(tag) | {"assets": assets} for tag, assets in tags.items()]
+
+
+def test_no_file_is_damaged_when_every_release_has_what_the_manifest_names(doc):
+    old = doc["regions"][0]["layers"]["trails"][0]
+    old["url"] = old["url"].replace("data-2026-11", "data-2026-09")
+    assert damaged_files(doc, published(doc)) == {}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"digest": "sha256:" + "0" * 64}, id="replaced"),
+        pytest.param({"digest": None}, id="no-digest"),
+        pytest.param({"state": "starter"}, id="an-upload-that-never-finished"),
+        pytest.param({"name": "gone"}, id="gone"),
+    ],
+)
+def test_a_file_that_is_not_as_the_manifest_names_it_is_damaged(doc, changes):
+    releases = published(doc)
+    next(a for a in releases[0]["assets"] if a["name"] == "veneto-trails.v1.sqlite").update(changes)
+    assert damaged_files(doc, releases) == {"veneto": ["veneto-trails.v1.sqlite"]}
+
+
+def test_every_file_of_a_deleted_release_is_damaged(doc):
+    assert set(damaged_files(doc, [])) == {"veneto", "base"}
+
+
 TRAILS = "veneto/veneto-trails.v1.sqlite"
 
 
@@ -216,32 +252,25 @@ def test_a_file_only_the_release_has_is_left_there(tmp_path, doc):
     """After a schema bump release-check accepts the month's first v1 without it being in dist."""
     doc, _ = bumped(doc, tmp_path)
     v1 = doc["regions"][0]["layers"]["curvature"][1]
-    plan = plan_uploads(doc, tmp_path, [live_asset(v1, digest=None)])
+    plan = plan_uploads(doc, tmp_path, [live_asset(v1)])
     assert plan.unchanged == ["veneto/veneto-curvature.v1.sqlite"]
     assert "veneto/veneto-curvature.v2.sqlite" in plan.new and plan.changed == []
 
 
 @pytest.mark.parametrize(
-    ("digest", "warned"),
+    "changes",
     [
-        pytest.param("sha256:" + "0" * 64, True, id="other-content"),
-        pytest.param(None, False, id="no-digest-says-nothing"),
-        pytest.param("the entry's", False, id="same-content"),
+        pytest.param({"digest": "sha256:" + "0" * 64}, id="other-content"),
+        pytest.param({"digest": None}, id="no-digest"),
+        pytest.param({"state": "starter"}, id="an-upload-that-never-finished"),
     ],
 )
-def test_a_file_only_the_release_has_is_compared_with_the_manifest(
-    tmp_path, doc, caplog, digest, warned
-):
-    """There is nothing to replace it with, so it stays, but clients would refuse it."""
+def test_a_file_only_the_release_has_must_be_the_one_the_manifest_names(tmp_path, doc, changes):
+    """There is nothing to replace it with, and a client would refuse it: no manifest names it."""
     doc, _ = bumped(doc, tmp_path)
     v1 = doc["regions"][0]["layers"]["curvature"][1]
-    asset = live_asset(v1) if digest == "the entry's" else live_asset(v1, digest=digest)
-    plan = plan_uploads(doc, tmp_path, [asset])
-    assert plan.unchanged == ["veneto/veneto-curvature.v1.sqlite"]
-    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert len(warnings) == int(warned)
-    if warned:
-        assert v1["file"] in warnings[0] and digest in warnings[0] and v1["sha256"] in warnings[0]
+    with pytest.raises(ReleaseError, match=r"veneto-curvature.v1.sqlite: .*no file to replace it"):
+        plan_uploads(doc, tmp_path, [live_asset(v1, **changes)])
 
 
 def test_a_file_neither_in_dist_nor_on_the_release_stops_the_upload(tmp_path, doc):
@@ -265,6 +294,25 @@ def test_release_notes_name_regions_layers_timestamps_and_carried(doc):
         "- veneto: basemap 2026-06-07T23:59:58Z, terrain n/a, trails 2026-10-31T20:21:00Z" in text
     )
     assert "base pack triveneto" in text and "2 entries carried from earlier releases" in text
+
+
+def test_release_notes_name_the_release_that_holds_a_kept_region(doc):
+    for entries in doc["regions"][0]["layers"].values():
+        for e in entries:
+            e["url"] = e["url"].replace("/data-2026-11/", "/data-2026-09/")
+    text = release_notes(doc, carried=carried_count(doc))
+    assert "- veneto (files of data-2026-09): basemap 2026-06-07T23:59:58Z" in text
+
+
+def test_nothing_of_a_kept_region_is_asked_for_or_uploaded(tmp_path, doc):
+    kept = copy.deepcopy(doc["regions"][0]) | {"id": "liguria"}
+    for entries in kept["layers"].values():
+        for e in entries:
+            e["file"] = e["file"].replace("veneto-", "liguria-")
+            e["url"] = e["url"].replace("veneto-", "liguria-").replace("2026-11", "2026-09")
+    write_assets(tmp_path, doc)
+    doc["regions"].append(kept)
+    assert {a.label for a in local_assets(doc, tmp_path)} == {"veneto", "base"}
 
 
 def rel(
