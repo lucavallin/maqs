@@ -269,7 +269,8 @@ extension SharedGatewaySuite {
             #expect(map.routingTable.regions.isEmpty)
             host.mapView.setCenter(TestRegion.center, zoomLevel: 14, animated: false)
             // Each answer changes the counters, so the stub's requests are looked at again after every one: the next
-            // z14 tile of the old box goes to the provider, through the stub.
+            // z14 tile of the old box goes to the provider, through the stub. The stub sees a request before its answer
+            // is counted, so the counter is waited for as well.
             let template = try #require(await maqs.onlineSources?.basemap.first?.tiles)
             var oldBox: Set<URL> = []
             for x in 8747...8751 {
@@ -277,10 +278,9 @@ extension SharedGatewaySuite {
             }
             let server = server
             try await waitUntil {
-                _ = map.gatewayCounters
-                return server.requests.contains { $0.url.map(oldBox.contains) == true }
+                map.gatewayCounters.online > 0
+                    && server.requests.contains { $0.url.map(oldBox.contains) == true }
             }
-            #expect(map.gatewayCounters.online > 0)
         }
 
         /// Hillshade is one map's choice, the gateway every map's: a second map without hillshade leaves the terrain
