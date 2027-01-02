@@ -43,6 +43,7 @@ class Expectation:
     declares. With a `bbox`, the header's bounds must be that box: MaqsUI answers every tile inside
     an installed archive's bounds from the archive, and one too wide blanks other regions. With
     `within`, they must lie inside that box, for a file that covers only a part of its region.
+    With `credits`, its metadata must hold the credits `maqs.overlay` adds.
     """
 
     min_zoom: int
@@ -54,6 +55,7 @@ class Expectation:
     terrarium: bool = False
     bbox: Bbox | None = None
     within: Bbox | None = None
+    credits: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,9 @@ def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
             metadata = read_metadata(path, header)
         except PMTilesError as exc:
             failures.append(str(exc))
+        else:
+            if expect.credits:
+                failures += _credit_failures(metadata)
     if expect.terrarium:
         failures += _terrarium_failures(metadata)
         # Only an archive that passed every other check is walked: the walk needs readable
@@ -146,6 +151,15 @@ def _validate_pmtiles(path: Path, expect: Expectation) -> OutputInfo:
         source=expect.source,
         metadata=metadata,
     )
+
+
+def _credit_failures(metadata: dict) -> list[str]:
+    missing = [
+        key
+        for key in ("attribution", "credits")
+        if not isinstance(metadata.get(key), str) or not metadata[key]
+    ]
+    return [f"metadata has no {', '.join(missing)}"] if missing else []
 
 
 def verify_failures(path: Path) -> list[str]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 from maqs.context import BuildContext
@@ -11,7 +12,7 @@ from maqs.geometry import encode_polyline
 from maqs.layers import output_name
 from maqs.osm import extract
 from maqs.osm.terrain_sampler import TerrainSampler, ascent_descent
-from maqs.overlay import build_overlay
+from maqs.overlay import build_overlay, overlay_credits
 from maqs.pmtiles_header import PMTilesError
 from maqs.sqlite_out import COUNT_TABLES, TABLES, write_sqlite
 from maqs.steps.base import Anomaly, Step, StepOutcome
@@ -134,7 +135,7 @@ class TrailsStep(Step):
             return SqliteExpectation(
                 "trails", region.id, TABLES["trails"], COUNT_TABLES["trails"], ranges
             )
-        return Expectation(TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, frozenset({"mvt"}))
+        return Expectation(TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, frozenset({"mvt"}), credits=True)
 
     def build(self, ctx: BuildContext) -> StepOutcome:
         """Merge the configured sources' trails, add ascent and descent, and write both outputs.
@@ -143,9 +144,10 @@ class TrailsStep(Step):
         the step. The overlay draws only primaries with geometry.
         """
         region = ctx.require_region()
+        credits = overlay_credits(ctx, self.layer)
         anomalies: list[Anomaly] = []
         hiking = extract.region_hiking_pbf(ctx)
-        meta = metadata_for(ctx, "trails")
+        meta = replace(metadata_for(ctx, "trails"), credits=credits["credits"])
         per_source: list[tuple[str, list[TrailRecord]]] = []
         for source in region.trail_sources:
             if source == "osm":
@@ -186,5 +188,7 @@ class TrailsStep(Step):
 
         write_sqlite(sqlite_path, "trails", meta, fill)
         features = (_trail_feature(r, i) for i, r in primaries if r.legs)
-        argv = build_overlay(features, overlay_path, "trails", TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM)
+        argv = build_overlay(
+            features, overlay_path, "trails", TRAILS_MIN_ZOOM, TRAILS_MAX_ZOOM, credits
+        )
         return StepOutcome(argv, anomalies)

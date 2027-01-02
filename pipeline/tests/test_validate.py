@@ -1,5 +1,6 @@
 import dataclasses
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -556,9 +557,30 @@ def test_every_archive_with_metadata_the_apps_read_differently_fails_validation(
 @EVERY_ARCHIVE_STEP
 def test_every_archive_with_metadata_both_read_alike_passes_validation(tmp_path, make_step):
     # The same archives with the key once and a plain number: what fails above is the metadata.
-    raw = b'{"attribution": "a", "maxzoom": 14}'
+    raw = b'{"attribution": "a", "credits": "c", "maxzoom": 14}'
     path, expect = archive_with_raw_metadata(tmp_path, make_step, raw)
-    assert validate_output(path, expect).metadata == {"attribution": "a", "maxzoom": 14}
+    read = {"attribution": "a", "credits": "c", "maxzoom": 14}
+    assert validate_output(path, expect).metadata == read
+
+
+@pytest.mark.parametrize("make_step", [TrailsStep, PlacesStep], ids=["trails", "places"])
+@pytest.mark.parametrize(
+    ("metadata", "missing"),
+    [
+        ({}, "attribution, credits"),
+        ({"attribution": "a"}, "credits"),
+        ({"credits": "c"}, "attribution"),
+        ({"attribution": "a", "credits": ""}, "credits"),
+        ({"attribution": 1, "credits": "c"}, "attribution"),
+    ],
+    ids=["neither", "no credits", "no attribution", "empty", "not a string"],
+)
+def test_an_overlay_without_its_credits_fails_validation(tmp_path, make_step, metadata, missing):
+    # One of a build before it had them, or one that stopped between tippecanoe and the credits.
+    raw = json.dumps(metadata).encode()
+    path, expect = archive_with_raw_metadata(tmp_path, lambda ctx: make_step(), raw)
+    with pytest.raises(ValidationError, match=f"metadata has no {missing}$"):
+        validate_output(path, expect)
 
 
 @pytest.mark.parametrize(
@@ -575,7 +597,9 @@ def test_every_committed_fixture_archive_passes_validation(tmp_path, make_step, 
     # The terrain fixture has its own test above.
     ctx = region_ctx(tmp_path)
     fixture = FIXTURES / name
-    assert validate_output(fixture, make_step(ctx).expectation(ctx, fixture)).file == name
+    # The overlays are older than their credits, as those of an earlier release are.
+    expect = dataclasses.replace(make_step(ctx).expectation(ctx, fixture), credits=False)
+    assert validate_output(fixture, expect).file == name
 
 
 VERIFY = validate.verify_failures

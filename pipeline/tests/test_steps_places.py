@@ -171,6 +171,7 @@ def test_build_writes_sqlite_and_overlay(ctx, tmp_path, monkeypatch):
     assert captured["argv"][-2] == "-r1"
     assert captured["argv"][-1].endswith(".geojsonseq")
     assert result.command == captured["argv"]
+    assert set(captured["metadata"]) == {"generator", "attribution", "credits"}
     conn = open_readonly(ctx.out_dir / "test-places.v1.sqlite")
     rows = conn.execute(
         "SELECT osm_id, kind, name, ele, rank_score FROM places ORDER BY rank_score DESC"

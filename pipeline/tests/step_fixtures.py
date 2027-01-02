@@ -1,6 +1,6 @@
 """Shared stand-ins for the step tests: the build context, the osmium tags-filter cut, the
-tippecanoe run and the servers the tile files come from. None of them touches a real binary or the
-network."""
+tippecanoe and pmtiles runs and the servers the tile files come from. None of them touches a real
+binary or the network."""
 
 from __future__ import annotations
 
@@ -53,19 +53,30 @@ def stub_tags_filter(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def stub_tippecanoe(
     monkeypatch: pytest.MonkeyPatch, min_zoom: int, max_zoom: int
 ) -> dict[str, Any]:
-    """Replace the tippecanoe run with a tiny MVT archive at `-o`; records argv and features."""
+    """Replace the tippecanoe run with a tiny MVT archive at `-o`, and the `pmtiles edit` after it;
+    records tippecanoe's argv and features, and the metadata the archive was given."""
     monkeypatch.setattr(tools, "find_tool", lambda name: Path(f"/usr/bin/{name}"))
     calls: dict[str, Any] = {}
 
+    def write(out: Path, metadata: dict[str, Any]) -> None:
+        write_pmtiles(out, tile_type=1, min_zoom=min_zoom, max_zoom=max_zoom, metadata=metadata)
+
     def fake_run(argv: list[Any], **kw: Any) -> subprocess.CompletedProcess[str]:
         argv = [str(a) for a in argv]
+        folder = kw.get("cwd") or Path()
+        if Path(argv[0]).name == "pmtiles":
+            calls["edit"] = argv
+            calls["metadata"] = json.loads(
+                (folder / argv[-1].removeprefix("--metadata=")).read_text(encoding="utf-8")
+            )
+            write(folder / argv[2], calls["metadata"])
+            return subprocess.CompletedProcess(argv, 0, "", "")
         calls["argv"] = argv
         calls["cwd"] = kw.get("cwd")
-        folder = kw.get("cwd") or Path()
         lines = (folder / argv[-1]).read_text(encoding="utf-8").splitlines()
         calls["features"] = [json.loads(line) for line in lines if line.strip()]
         out = folder / argv[argv.index("-o") + 1]
-        write_pmtiles(out, tile_type=1, min_zoom=min_zoom, max_zoom=max_zoom)
+        write(out, {"generator": "tippecanoe"})
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr(tools, "run", fake_run)

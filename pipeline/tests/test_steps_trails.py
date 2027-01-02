@@ -6,7 +6,7 @@ from maqs.context import BuildContext
 from maqs.geometry import decode_polyline
 from maqs.osm import extract
 from maqs.pmtiles_reader import zxy_to_tile_id
-from maqs.sqlite_out import open_readonly
+from maqs.sqlite_out import TRAILS_ATTRIBUTION, open_readonly
 from maqs.steps.base import run_step
 from maqs.trails.step import TrailsStep
 from maqs.validate import SqliteExpectation
@@ -85,6 +85,10 @@ def test_build_writes_sqlite_overlay_and_anomalies(ctx, stubs):
     result = run_step(TrailsStep(), ctx)
     assert result.status == "built", result.error
     assert result.command == stubs["argv"]
+    assert set(stubs["metadata"]) == {"generator", "attribution", "credits"}
+    credit = result.outputs[0].attribution
+    assert credit == f"{TRAILS_ATTRIBUTION}\n\n{stubs['metadata']['credits']}"
+    assert "TINITALY" in credit  # a height model of the box, with its producer's credit
     assert stubs["argv"][:2] == ["/usr/bin/tippecanoe", "-o"]
     assert "-l" in stubs["argv"]
     assert "-Z6" in stubs["argv"]

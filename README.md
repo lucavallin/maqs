@@ -905,7 +905,7 @@ pipeline/
 │   ├── propose.py                 # a new region's entry for regions.yaml, from the extract's own borders
 │   ├── surveys.py                 # where Mapterhorn has a better survey than the 30 m world model
 │   ├── context.py                 # what every step knows about the current build
-│   ├── credits.py                 # the credits a release page prints, from DATA_LICENSE.md
+│   ├── credits.py                 # the credits of a release page and an overlay, from DATA_LICENSE.md
 │   ├── layers.py                  # layer names, schema versions, versioned output names
 │   ├── tools.py                   # the only way external CLIs run: logged, pinned, shell-free
 │   ├── cache.py                   # downloads into .cache/: identifying User-Agent, streamed, verified, atomic
