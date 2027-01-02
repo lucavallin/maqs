@@ -1,7 +1,9 @@
 import Foundation
 
 /// Strict decoding of `sources.json` (`sources_version` 1). Unknown fields pass; wrong types, non-HTTPS URLs
-/// and the other promises of `config/schemas/sources.schema.json` that clients rely on fail.
+/// and the other promises of `config/schemas/sources.schema.json` that clients rely on fail. So does a host the app does
+/// not know: whoever can change the file on GitHub must not be able to send every map's requests to a server of theirs
+/// (ADR 0052).
 enum SourcesDocument {
     static let supportedVersion = 1
 
@@ -30,7 +32,8 @@ enum SourcesDocument {
         enum CodingKeys: String, CodingKey { case sourcesVersion = "sources_version" }
     }
 
-    static func decode(_ data: Data) throws -> OnlineSources {
+    /// Decodes the file, refusing one that names a host outside `hosts`.
+    static func decode(_ data: Data, hosts: Set<String>) throws -> OnlineSources {
         guard let version = try? JSONDecoder().decode(Probe.self, from: data).sourcesVersion else {
             throw SourcesError.invalid("sources_version missing or not an integer")
         }
@@ -45,10 +48,10 @@ enum SourcesDocument {
         }
         return OnlineSources(
             version: version,
-            basemap: try convert(document.layers.basemap, layer: "basemap", kind: .vector(schema: "shortbread-1.0")),
-            terrain: try convert(document.layers.terrain, layer: "terrain", kind: .terrain),
+            basemap: try convert(document.layers.basemap, layer: "basemap", kind: .vector(schema: "shortbread-1.0"), hosts: hosts),
+            terrain: try convert(document.layers.terrain, layer: "terrain", kind: .terrain, hosts: hosts),
             landcover: try document.layers.landcover.map {
-                try convert($0, layer: "landcover", kind: .vector(schema: "versatiles-landcover-1.0"))
+                try convert($0, layer: "landcover", kind: .vector(schema: "versatiles-landcover-1.0"), hosts: hosts)
             } ?? [])
     }
 
@@ -65,6 +68,16 @@ enum SourcesDocument {
         guard string.lowercased().hasPrefix("https://"), let components = URLComponents(string: string),
               let host = components.host, !host.isEmpty else { return false }
         return components.user == nil && components.password == nil
+    }
+
+    private static let hostReason = "host not allowed"
+
+    /// Everything between `https://` and the next `/` is one of `hosts`, byte for byte. Nothing is parsed, so a port, a
+    /// user name or a spelling that two URL parsers read differently is another host.
+    private static func isOnHost(_ url: String, _ hosts: Set<String>) -> Bool {
+        let rest = url.utf8.dropFirst("https://".utf8.count)
+        guard let end = rest.firstIndex(of: UInt8(ascii: "/")) else { return false }
+        return hosts.contains { $0.utf8.elementsEqual(rest[..<end]) }
     }
 
     /// The bytes RFC 3986 keeps as written in a path, besides `%` with two hex digits: letters, digits, `-._~`, the
@@ -114,7 +127,7 @@ enum SourcesDocument {
         }
     }
 
-    private static func convert(_ sources: [Document.Source], layer: String, kind: Kind) throws -> [TileSource] {
+    private static func convert(_ sources: [Document.Source], layer: String, kind: Kind, hosts: Set<String>) throws -> [TileSource] {
         if sources.isEmpty { throw SourcesError.invalid("\(layer): must not be empty") }
         return try sources.enumerated().map { index, source in
             func fail(_ field: String, _ reason: String) -> SourcesError {
@@ -161,6 +174,8 @@ enum SourcesDocument {
             let probe = ["{z}", "{x}", "{y}"].reduce(source.tiles) { $0.replacingOccurrences(of: $1, with: "0") }
             guard isPlainHTTPS(probe) else { throw fail("tiles", urlReason) }
             guard isPlainHTTPS(source.tilejson), let tilejson = URL(string: source.tilejson) else { throw fail("tilejson", urlReason) }
+            guard isOnHost(source.tiles, hosts) else { throw fail("tiles", hostReason) }
+            guard isOnHost(source.tilejson, hosts) else { throw fail("tilejson", hostReason) }
             switch kind {
             case .terrain:
                 if source.schema != "terrarium" { throw fail("schema", "must be terrarium") }

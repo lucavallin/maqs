@@ -298,8 +298,8 @@ def test_min_zoom_above_max_zoom_is_rejected():
 URL_PATHS = {"tiles": "/{z}/{x}/{y}", "tilejson": "/tiles.json"}
 
 
-# ADR 0031: what the client refuses, or would turn into a host only once {z}, {x} and {y} are
-# replaced, and the stricter host the schema asks for (lowercase, no port).
+# What the client refuses: any host but the ones it knows (ADR 0052), and what would turn into one
+# only once {z}, {x} and {y} are replaced (ADR 0031).
 @pytest.mark.parametrize("field", ["tiles", "tilejson"])
 @pytest.mark.parametrize(
     "authority",
@@ -312,6 +312,13 @@ URL_PATHS = {"tiles": "/{z}/{x}/{y}", "tilejson": "/tiles.json"}
         "t.example:8443",
         "T.example",
         "t .example",
+        "t.example",
+        "tiles.versatiles.org.t.example",
+        "xtiles.versatiles.org",
+        "tilesXversatiles.org",
+        "tiles.versatiles.org:8443",
+        "tiles.versatiles.org@t.example",
+        "TILES.versatiles.org",
     ],
     ids=[
         "credentials",
@@ -322,35 +329,60 @@ URL_PATHS = {"tiles": "/{z}/{x}/{y}", "tilejson": "/tiles.json"}
         "port",
         "uppercase",
         "whitespace",
+        "another host",
+        "known host as a prefix",
+        "known host as a suffix",
+        "a dot is a dot",
+        "known host with a port",
+        "known host as a user",
+        "known host in uppercase",
     ],
 )
-def test_a_url_whose_authority_is_not_a_plain_lowercase_host_is_rejected(field, authority):
+def test_a_url_on_another_host_than_the_clients_know_is_rejected(field, authority):
     doc = broken(SOURCES, ["layers", "basemap", 0, field], f"https://{authority}{URL_PATHS[field]}")
     with pytest.raises(SchemaError) as exc:
         validate(doc, "sources")
     assert exc.value.path == f"/layers/basemap/0/{field}", exc.value.message
 
 
-@pytest.mark.parametrize(
-    "tilejson", ["https://t-1.example?v=2", "https://t-1.example#t.json"], ids=["query", "fragment"]
-)
-def test_a_host_with_digits_and_hyphens_then_a_tilejson_query_or_fragment_is_accepted(tilejson):
-    # ADR 0031 keeps `?` and `#` after the host allowed in `tilejson`, which no client fetches;
+@pytest.mark.parametrize("host", ["tiles.mapterhorn.com", "vector.openstreetmap.org"])
+def test_the_servers_to_fall_back_on_are_accepted(host):
+    # A provider can be replaced by an edit of sources.json alone only on these hosts (ADR 0052).
     # `tiles` may go on after {y}, here with a file extension.
-    doc = broken(SOURCES, ["layers", "terrain", 0, "tiles"], "https://t-1.example/{z}/{x}/{y}.webp")
-    doc = broken(doc, ["layers", "terrain", 0, "tilejson"], tilejson)
+    doc = broken(
+        SOURCES, ["layers", "terrain", 0, "tiles"], f"https://{host}/v1/{{z}}/{{x}}/{{y}}.webp"
+    )
+    doc = broken(doc, ["layers", "terrain", 0, "tilejson"], f"https://{host}/tilejson.json")
     validate(doc, "sources")
+
+
+@pytest.mark.parametrize("rest", ["/tiles.json?v=2", "/#t.json"], ids=["query", "fragment"])
+def test_a_tilejson_url_may_have_a_query_or_fragment_after_its_path(rest):
+    # ADR 0031 keeps both allowed in `tilejson`, which no client fetches.
+    url = f"https://tiles.versatiles.org{rest}"
+    validate(broken(SOURCES, ["layers", "terrain", 0, "tilejson"], url), "sources")
+
+
+@pytest.mark.parametrize("rest", ["?v=2", "#t.json", "?@t.example/tiles.json", ""])
+def test_a_tilejson_url_needs_a_path_after_its_host(rest):
+    # The client reads the host up to the first `/` (ADR 0052).
+    doc = broken(
+        SOURCES, ["layers", "terrain", 0, "tilejson"], f"https://tiles.versatiles.org{rest}"
+    )
+    with pytest.raises(SchemaError) as exc:
+        validate(doc, "sources")
+    assert exc.value.path == "/layers/terrain/0/tilejson", exc.value.message
 
 
 @pytest.mark.parametrize(
     "tiles",
     [
-        "https://t.example?z={z}&x={x}&y={y}",
-        "https://t.example#{z}/{x}/{y}",
-        "https://t.example/t?/{z}/{x}/{y}",
-        "https://t.example/{z}/{x}#/{y}",
-        "https://t.example/{z}/{x}/{y}?key=1",
-        "https://t.example/{z}/{x}/{y}.webp#top",
+        "https://tiles.versatiles.org?z={z}&x={x}&y={y}",
+        "https://tiles.versatiles.org#{z}/{x}/{y}",
+        "https://tiles.versatiles.org/t?/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}#/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}?key=1",
+        "https://tiles.versatiles.org/{z}/{x}/{y}.webp#top",
     ],
     ids=[
         "query after the host",
@@ -399,14 +431,14 @@ def test_a_tiles_template_with_a_line_terminator_is_rejected(template, terminato
 @pytest.mark.parametrize(
     "tiles",
     [
-        "https://t.example/{z}/{z}/{x}/{y}",
-        "https://t.example/{z}/{x}/{x}/{y}",
-        "https://t.example/{z}/{x}/{y}/{y}",
-        "https://t.example/{z}/{x}/{y}{z}.webp",
-        "https://t.example/{s}/{z}/{x}/{y}",
-        "https://t.example/{z}/{x}/{y}@{ratio}",
-        "https://t.example/{z}/{x}/{y}}",
-        "https://t.example/{{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}{z}.webp",
+        "https://tiles.versatiles.org/{s}/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}@{ratio}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}}",
+        "https://tiles.versatiles.org/{{z}/{x}/{y}",
     ],
     ids=[
         "{z} twice",
@@ -543,22 +575,22 @@ def test_the_manifest_schema_caps_ids_at_the_config_limit():
 @pytest.mark.parametrize(
     "tiles",
     [
-        "https://t.example/a b/{z}/{x}/{y}",
-        "https://t.example/café/{z}/{x}/{y}",
-        "https://t.example/́{z}/{x}/{y}",
-        "https://t.example/{z}/{x}/{y}\t",
-        'https://t.example/"{z}"/{x}/{y}',
-        "https://t.example/<{z}>/{x}/{y}",
-        "https://t.example/a|b\\c^d`e/{z}/{x}/{y}",
-        "https://t.example/[{z}]/{x}/{y}",
-        "https://t.example/{z}/{x}/{y}\x7f",
-        "https://t.example/a%zz/{z}/{x}/{y}",
-        "https://t.example/{z}/{x}/{y}%4",
-        "https://t.example/100%/{z}/{x}/{y}",
-        "https://t.example/{z}/{x}/{y}2x.png",
-        "https://t.example/{z}0/{x}/{y}",
-        "https://t.example/{z}{x}/{y}",
-        "https://t.example/{z}/{x}{y}",
+        "https://tiles.versatiles.org/a b/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/café/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/́{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}\t",
+        'https://tiles.versatiles.org/"{z}"/{x}/{y}',
+        "https://tiles.versatiles.org/<{z}>/{x}/{y}",
+        "https://tiles.versatiles.org/a|b\\c^d`e/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/[{z}]/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}\x7f",
+        "https://tiles.versatiles.org/a%zz/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}%4",
+        "https://tiles.versatiles.org/100%/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}/{y}2x.png",
+        "https://tiles.versatiles.org/{z}0/{x}/{y}",
+        "https://tiles.versatiles.org/{z}{x}/{y}",
+        "https://tiles.versatiles.org/{z}/{x}{y}",
     ],
     ids=[
         "space",
@@ -589,10 +621,10 @@ def test_a_tiles_template_the_gateway_cannot_route_is_rejected(tiles):
 @pytest.mark.parametrize(
     "tiles",
     [
-        "https://t.example/A-Z_a.z~!$&'()*+,;=:@/%2F%7e%41/{z}/{x}/{y}",
-        "https://t.example/{z}-{x}_{y}.webp",
-        "https://t.example/v1/{z}/{x}/{y}@2x.png",
-        "https://t.example/{z}/{x}/{y}%41",
+        "https://tiles.versatiles.org/A-Z_a.z~!$&'()*+,;=:@/%2F%7e%41/{z}/{x}/{y}",
+        "https://tiles.versatiles.org/{z}-{x}_{y}.webp",
+        "https://tiles.versatiles.org/v1/{z}/{x}/{y}@2x.png",
+        "https://tiles.versatiles.org/{z}/{x}/{y}%41",
     ],
     ids=["every path character", "one segment", "text after {y}", "an escape after {y}"],
 )

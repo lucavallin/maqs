@@ -739,6 +739,23 @@ extension Maqs: PackInstalling {}
         #expect(cached.meta.etag == "\"s1\"")
     }
 
+    @Test("sources.json may name only the hosts of the configuration", arguments: [true, false])
+    func tileHosts(_ listed: Bool) async throws {
+        var configuration = try maqs().configuration
+        if listed { configuration.tileHosts.insert("tiles.mine.example") }
+        let maqs = try Maqs(configuration: configuration)
+        server.route(configuration.sourcesURL, body: try bundledSources(replacing: "tiles.versatiles.org", with: "tiles.mine.example"))
+        if listed {
+            _ = try await maqs.refreshOnlineSources(policy: .always)
+        } else {
+            await #expect(throws: MaqsError.sources(.invalid("basemap.[0].tiles: host not allowed"))) {
+                _ = try await maqs.refreshOnlineSources(policy: .always)
+            }
+        }
+        let host = listed ? "tiles.mine.example" : "tiles.versatiles.org"
+        #expect(await maqs.onlineSources?.terrain.first?.tiles == "https://\(host)/tiles/elevation/{z}/{x}/{y}")
+    }
+
     @Test("a failed sources refresh is a typed error that leaves the catalog, lastRefreshError and the sources in use")
     func refreshSourcesFails() async throws {
         let maqs = try maqs()

@@ -7,6 +7,8 @@ struct SourcesClient: Sendable {
     let cache: CachedDocument
     let url: URL
     let bundled: URL
+    /// The hosts a fetched or cached file may name (`MaqsConfiguration.tileHosts`).
+    let hosts: Set<String>
     let maxAge: Duration
     let now: @Sendable () -> Date
 
@@ -20,8 +22,8 @@ struct SourcesClient: Sendable {
     /// The best copy available without a request: cached if it decodes, else bundled. `nil` means no readable
     /// copy exists, neither cached nor bundled.
     func current() -> OnlineSources? {
-        if let stored = cache.read(), let sources = try? SourcesDocument.decode(stored.data) { return sources }
-        guard let data = try? Data(contentsOf: bundled), let sources = try? SourcesDocument.decode(data) else {
+        if let stored = cache.read(), let sources = try? SourcesDocument.decode(stored.data, hosts: hosts) { return sources }
+        guard let data = try? Data(contentsOf: bundled), let sources = try? SourcesDocument.decode(data, hosts: MaqsConfiguration.defaultTileHosts) else {
             logger.error("bundled sources.json unreadable")
             return nil
         }
@@ -36,7 +38,7 @@ struct SourcesClient: Sendable {
     func refresh(policy: RefreshPolicy) async throws -> OnlineSources {
         let started = now()
         let stored = cache.read()
-        let cached = stored.flatMap { entry in (try? SourcesDocument.decode(entry.data)).map { (sources: $0, etag: entry.meta.etag, fetchedAt: entry.meta.fetchedAt) } }
+        let cached = stored.flatMap { entry in (try? SourcesDocument.decode(entry.data, hosts: hosts)).map { (sources: $0, etag: entry.meta.etag, fetchedAt: entry.meta.fetchedAt) } }
         if policy == .ifStale, let cached {
             let age = started.timeIntervalSince(cached.fetchedAt)
             if age >= 0, age < maxAge.seconds { return cached.sources }
@@ -69,7 +71,7 @@ struct SourcesClient: Sendable {
         case .ok(let data, let etag):
             let sources: OnlineSources
             do {
-                sources = try SourcesDocument.decode(data)
+                sources = try SourcesDocument.decode(data, hosts: hosts)
             } catch let error as SourcesError {
                 // The case and its field path; a SourcesError carries no document content and no URL.
                 logger.error("sources.json rejected: \(String(describing: error), privacy: .public)")

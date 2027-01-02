@@ -541,7 +541,7 @@ MaqsCore/
 │   ├── HTTPSOnlyRedirects.swift   # the document fetches follow a redirect only to another https URL
 │   ├── ManifestClient.swift       # fetches, validates and caches manifest.json; a failure keeps the cache
 │   ├── SourcesClient.swift        # sources.json: cached first, the bundled copy as the fallback
-│   ├── SourcesDocument.swift      # strict decoding of sources.json: HTTPS only, the schema's promises
+│   ├── SourcesDocument.swift      # strict decoding of sources.json: HTTPS, known hosts only, the schema's promises
 │   └── TransferError.swift        # why one transfer did not complete
 ├── Storage/
 │   ├── StorageLayout.swift        # every path under the storage root; nothing else builds a path
@@ -1135,7 +1135,7 @@ request's commits must not carry `[skip ci]`.
   `config/`, `DATA_LICENSE.md`, a workflow, `.github/dependabot.yml`,
   `.github/rulesets/` or the script.
 - **`swift.yml`**, when the change touches the package, the tests, the fixture,
-  golden and map-asset scripts, the examples or `config/sources.json`:
+  golden and map-asset scripts, the examples, `config/sources.json` or its schema:
   - `guards`: the checks above;
   - `macos`: `swift build` and `swift test` with warnings as errors;
   - `ios-simulator`: the tests on the iOS Simulator, then the demo app's build
@@ -1267,6 +1267,12 @@ The package makes these requests, and nothing else:
 | region-pack files from a release | `MaqsCore`, when the app installs a pack | no position |
 | map tiles from the `sources.json` provider | `MaqsUI`, outside installed regions | the area on screen, or in a still picture |
 | terrain tiles from the `sources.json` provider | `MaqsTerrain`, outside installed regions | for a line-of-sight look, the observer's position to about 500 m |
+
+The `sources.json` provider can only be one of the hosts in
+`MaqsConfiguration.tileHosts`: VersaTiles, and OpenStreetMap's and Mapterhorn's
+own servers as a way out if it fails. A `sources.json` that names any other host
+is refused. An app that reads its own `sources.json` (`sourcesURL`) adds its
+host there.
 
 Every request names the app (`userAgent`) and the package version. Inside an
 installed region the map and the terrain make no request at all. An app that

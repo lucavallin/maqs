@@ -105,8 +105,8 @@ public actor Maqs {
         self.store = store
         self.manifestClient = manifestClient
         sourcesClient = SourcesClient(http: http, cache: store.layout.sources, url: configuration.sourcesURL,
-                                      bundled: SourcesClient.bundledURL, maxAge: configuration.catalogMaxAge,
-                                      now: configuration.now)
+                                      bundled: SourcesClient.bundledURL, hosts: configuration.tileHosts,
+                                      maxAge: configuration.catalogMaxAge, now: configuration.now)
         self.downloadSession = downloadSession
         installer = Installer(store: store, session: downloadSession)
         manifest = cached

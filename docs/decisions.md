@@ -2488,6 +2488,8 @@ The third costs some 25 minutes more, all of them for extracts that regions of t
 - **A fixed third by position or by a hash of the id:** a region added in the middle moves the others, or the thirds become uneven, and a failed run is lost for a quarter.
 - **Copying the unchanged files into each release (0036):** each release would be complete and could outlive the others, for 13.6 GB and a whole download on the release job's disk every month. The two reasons 0036 gave against links are answered here: the window no longer depends on the tag, and which releases are in use can be read from the manifest.
 
+---
+
 ## 0051 — A trail's path leaves out lifts and ferries
 
 **Date:** 2027-01-01 · **Status:** accepted (owner decision); not yet in a data release. Amends 0006 and the brief's item 4, under which every member way was kept.
@@ -2511,3 +2513,54 @@ Counted on the north-east Italy extract of 24 November 2026: 13 ways in 8 of 11,
 - **Not covered:** railways. The five relations of this extract with a `railway` way that is no `highway` walk a platform or a line that is gone, so nothing there rides. A funicular in another region would still be drawn.
 - The committed fixture is from before: its one affected trail, Munich to Venice, keeps the rides until the fixtures are next rebuilt.
 - **Rollback:** revert, then publish the affected regions again.
+
+---
+
+## 0052 — The package knows which hosts may serve tiles
+
+**Date:** 2027-01-01 · **Status:** proposed, accepted with the merge of its pull request. Adds to 0025 (what the package accepts from the network) and 0031 (the schema as strict as the client).
+
+**Context.** Every app reads `config/sources.json` from `main` at runtime, and the map asks the server it names for the tiles on screen. The client took any https host. So one push to `main`, for instance with a stolen GitHub login, could send the map requests of every phone to another server within a day, the age at which a cached copy is fetched again. Those requests say roughly where people look and, for the terrain around an observer, where they are. The file has to stay changeable, because it is how the map moves when a provider fails.
+
+**The two ways.**
+
+| | A list of hosts in the package | A signed `sources.json` |
+|---|---|---|
+| Stolen GitHub login | can choose between the listed hosts only | can change nothing without the key, but can put back any older signed file |
+| Something new to keep | nothing | a private key, outside GitHub, since a key in Actions is in reach of the same login. Lost: no change until every app has an update. Stolen: as open as today |
+| Every edit of the file | as now, by pull request | signed by hand on the maintainer's machine, and the signature published with it |
+| Move to a host chosen in advance | edit `sources.json`; phones follow within a day | the same |
+| Move to any other host | a package version and an app update | edit and sign; phones follow within a day |
+| Code | a comparison | key handling, a second file or an envelope, a version number against old files, and a key rotation |
+
+**Decision: the list.** It closes the hole with nothing to keep secret, and its one weakness, a host nobody thought of, is answered by listing the ways out now.
+
+1. **`MaqsConfiguration.tileHosts`** holds the hosts a fetched or cached `sources.json` may name. Everything between `https://` and the next `/` of `tiles` and of `tilejson` has to equal one of them byte for byte. Nothing is parsed, so a port, a user name, a dot at the end or a longer name that starts the same is another host.
+2. **Three hosts by default,** each run by the project that makes its tiles, where nobody else can publish files. All three answered on 2027-01-01.
+   - `tiles.versatiles.org`, the provider of all three layers (0004).
+   - `vector.openstreetmap.org`, the OpenStreetMap Foundation's Shortbread tiles (0001), for the basemap.
+   - `tiles.mapterhorn.com`, the terrain at its source, WebP in Terrarium encoding at 512 px like ours.
+
+   A listed host gets no request until `sources.json` names it. Shared hosts such as `s3.amazonaws.com` or a CDN's common name never belong here, since anybody can have a folder there.
+3. **A file with another host is refused whole,** as `SourcesError.invalid("basemap.[0].tiles: host not allowed")`. The last good copy stays, or the built-in one if there is none. A copy that an older version cached is checked again when it is read, so an update of the app also drops a bad one. Plain http, damaged JSON and a file cut short end the same way, as before.
+4. **The built-in copy** is checked against the default list whatever the app sets, so there is always a server.
+5. **The schema has the same list** (0031), so a file that the apps would refuse fails in CI. A Swift test compares the two, and a change to either runs it.
+6. **An app with its own `sourcesURL`** adds its host to `tileHosts`. That is the one case in which an app of today has to change something.
+
+**If VersaTiles fails.**
+- Basemap or terrain: an edit of `sources.json` to one of the other two, by pull request. The OpenStreetMap Foundation's server has a usage policy (0001). Read both projects' terms on the day, and ask them before staying. Their templates (`…/shortbread_v1/{z}/{x}/{y}.mvt`, `…/{z}/{x}/{y}.webp`) fit the format.
+- Land cover has no second server. Leave `landcover` out of the file, and the map draws without it outside downloaded regions.
+- Any other host: add it to the list and the schema, release the package, and let the apps update; only then edit `sources.json`, because an older app refuses the file and stays on the last good copy. Downloaded regions keep working all the while.
+
+**Consequences.**
+- Phones are covered from the app version that has this package version. Older ones go on accepting any https host, and nothing on the server side can change that.
+- Somebody with the login can still switch the map to another listed host, or to a wrong path on one, and so blank the online map until the file is corrected. They learn nothing by it.
+- The manifest and the region files are not covered. They come from this repository's releases, their checksums are in the manifest, and the same login could replace both. Those requests carry no position.
+- `tileHosts` and `defaultTileHosts` are new public API, and additive.
+
+**Rejected.**
+- **A signature as well as the list:** two things to run for the one gain of moving to a host nobody listed without an app update.
+- **Dropping the file and building the server in:** the safest, but a provider that fails would then need an update of every app.
+- **A host name of the project's own that points to the provider of the day:** it would allow any move without an app update. But it needs a domain, a certificate at each provider and another login to guard, and whoever gets that login has the whole hole back. The maintainer can still add one to the list later.
+
+**Rollback.** Revert; the file on `main` is the same either way.

@@ -16,8 +16,13 @@ public struct MaqsConfiguration: Sendable {
     public var backgroundSessionIdentifier: String?
     /// Where the latest manifest is read from. Only this file is read through `latest`.
     public var manifestURL = Self.literalURL("https://github.com/lucavallin/maqs/releases/latest/download/manifest.json")
-    /// Where the online providers file is read from.
+    /// Where the online providers file is read from. An app that serves its own file also has to add the hosts it names
+    /// to ``tileHosts``; otherwise the file is refused and the map streams from the built-in provider.
     public var sourcesURL = Self.literalURL("https://raw.githubusercontent.com/lucavallin/maqs/main/config/sources.json")
+    /// The servers ``sourcesURL`` may send the map to, each as it is written between `https://` and the next `/`: a
+    /// lowercase host, with its port if it has one. A file that names any other is refused like a damaged one, and the
+    /// last good copy or the built-in one stays in use. An app with a tile server of its own adds its host.
+    public var tileHosts: Set<String> = Self.defaultTileHosts
     /// The storage root. `nil` means `Application Support/Maqs` in the app's container.
     public var storageDirectory: URL?
     /// How old a cached manifest may be before ``RefreshPolicy/ifStale`` fetches again.
@@ -27,6 +32,11 @@ public struct MaqsConfiguration: Sendable {
     var urlSessionConfiguration: URLSessionConfiguration = .default
     /// Test seam: the clock used for staleness.
     var now: @Sendable () -> Date = { Date() }
+
+    /// The server in use, and one each for the basemap and the terrain that the file can move every app to without an
+    /// update, should that one fail (ADR 0052). Only hosts where nobody else can publish files belong here.
+    /// `config/schemas/sources.schema.json` has the same list.
+    public static let defaultTileHosts: Set<String> = ["tiles.versatiles.org", "vector.openstreetmap.org", "tiles.mapterhorn.com"]
 
     /// Creates a configuration with the two required values; every other field has a default.
     public init(layers: Set<Layer>, userAgent: String) {
